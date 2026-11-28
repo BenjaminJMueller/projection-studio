@@ -1,5 +1,5 @@
 // Rechenteil der Kamera-Kalibrierung im Hintergrund: Strahlen aufs Modell, Kamera-Standort, Projektor-Lösung.
-import { buildRaycaster, cameraFromReference, projectorPoints, robustSolve, coverageReport, selfCalibrate } from '../core/autocal.js';
+import { buildRaycaster, cameraFromReference, projectorPoints, robustSolve, coverageReport, selfCalibrate, globalCalibrate } from '../core/autocal.js';
 
 let intersect = null;
 
@@ -11,6 +11,7 @@ self.onmessage = (e) => {
     else if (!intersect) throw new Error('Kein 3D-Modell geladen.');
     else if (kind === 'pose') result = cameraFromReference(e.data.cells, e.data.ref, intersect, e.data.camW, e.data.camH);
     else if (kind === 'points') result = projectorPoints(e.data.cells, e.data.cam, intersect);
+    else if (kind === 'global') result = globalCalibrate(e.data.opts, intersect);
     else if (kind === 'self') {
       const res = selfCalibrate(e.data.opts, intersect);
       result = res.ok ? { ...res, report: coverageReport(res.points.map((p) => p.image), e.data.opts.width, e.data.opts.height) } : res;

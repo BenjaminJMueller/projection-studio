@@ -58,3 +58,11 @@ test('Neue Texte: Kamera ohne Bezugsprojektor', () => {
   assert.equal(tr('Grobe Punkte dieses Projektors'), 'Rough points of this projector');
   setLang('de');
 });
+
+test('Neue Texte: Gesamtausgleich', () => {
+  setLang('en');
+  assert.equal(tr('um 12,3 px verschoben · 63 % abgedeckt'), 'moved by 12,3 px · 63 % covered');
+  assert.equal(tr('Gesamtausgleich: 4 Projektoren übernommen'), 'Global adjustment: 4 projectors applied');
+  assert.equal(tr('2 Kamera-Standort(e) · Kamera 0,32 px'), '2 camera position(s) · camera 0,32 px');
+  setLang('de');
+});
