@@ -423,6 +423,16 @@ export function selfCalibrate(o, intersect) {
 export function globalAdjust(o, intersect) {
   const t0 = Date.now();
   const cl = o.camLens || cameraLens();
+  // Erst jeden Projektor für sich mit seinen eigenen Aufnahmen verbessern (mehrere Startwerte wie
+  // beim ersten Projektor). Ein grob gesetzter Projektor würde sonst als Ganzes als Ausreißer gelten.
+  if (o.refine !== false) {
+    o = { ...o, projectors: o.projectors.map((p) => {
+      const own = o.sessions.flatMap((s) => s.views.filter((v) => v.id === p.id && v.cells.length >= 12).map((v) => ({ cells: v.cells, camW: s.camW, camH: s.camH, group: s.group })));
+      if (!p.start || !own.length) return p;
+      const j = jointSolve({ start: p.start, sessions: own, manual: p.manual, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, camLens: cl }, intersect);
+      return j.ok && j.camRms < 2 ? { ...p, start: { ...j.projector, rms: p.start.rms }, original: p.start } : p;
+    }) };
+  }
   const mwDefault = 1 / (o.manualSigma || 80);
   // nur Projektoren, die mindestens ein Standort sieht
   const seen = new Set(o.sessions.flatMap((s) => s.views.filter((v) => v.cells.length).map((v) => v.id)));
@@ -587,8 +597,9 @@ export function globalAdjust(o, intersect) {
     const errs = blocks.map((b, bi) => { const C = camOf(x, b.k); return b.cells.map((c, i) => { const X = cur.hits[bi][i]; if (!X) return Infinity; const q = projectPoint(C, X); return q.z > 0 ? Math.hypot(q.u - c.x, q.v - c.y) : Infinity; }); });
     const all = errs.flat().filter(Number.isFinite).sort((a, b) => a - b);
     if (all.length < 12) return { ok: false, message: 'Die Kamera sieht zu wenig von den Projektorbildern auf dem Modell.' };
-    const lim = Math.max(1.5, 3.5 * all[Math.floor(all.length / 2)]);
-    const next = blocks.map((b, bi) => ({ ...b, cells: b.cells.filter((_, i) => errs[bi][i] <= lim) }));
+    const med = (a) => { const f = a.filter(Number.isFinite).sort((x, y) => x - y); return f.length ? f[Math.floor(f.length / 2)] : Infinity; };
+    // Grenze je Block (Standort × Projektor): ein schlecht passender Projektor verliert so nicht alle Zellen
+    const next = blocks.map((b, bi) => { const lim = Math.max(1.5, 3.5 * med(errs[bi])); return { ...b, cells: b.cells.filter((_, i) => errs[bi][i] <= lim) }; });
     if (next.every((b, bi) => b.cells.length === blocks[bi].cells.length)) break;
     blocks = next.filter((b) => b.cells.length);
     cur = lm(30);

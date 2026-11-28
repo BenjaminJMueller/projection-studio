@@ -429,8 +429,13 @@ for (const [k, pair] of [['P1', 'P2'], ['P2', 'P4'], ['P3', 'P1'], ['P4', 'P3']]
 }
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '15-gesamtausgleich-2.png') });
+const globalInfo = await win.evaluate(() => {
+  const W = window.__app.camcal.state;
+  return { sessions: W.sessions.map((x) => x.views.map((v) => `${v.id}:${v.cells.length}`).join(' ')), results: Object.fromEntries(Object.entries(W.result?.results || {}).map(([id, r]) => [id, r.ok ? `${r.used} Punkte, ${r.solution.rms.toFixed(2)} px` : r.message])) };
+});
+console.log('Gesamtausgleich Messungen:', JSON.stringify(globalInfo));
 await win.click('#btnCamApply');
-await win.waitForFunction(() => window.__app.S.project.projectors.slice(0, 4).every((p) => p.autoPoints.length), null, { timeout: 30000 });
+await win.waitForFunction(() => window.__app.S.project.projectors.slice(0, 4).every((p) => p.autoPoints.length), null, { timeout: 30000 }).catch(() => errors.push('error: Gesamtausgleich hat nicht alle Projektoren übernommen ' + JSON.stringify(globalInfo)));
 await win.waitForTimeout(2500);
 const afterAll = await errAll();
 console.log('Gesamtausgleich: grob', JSON.stringify(roughAll), '→', JSON.stringify(afterAll), `${((Date.now() - tAll) / 1000).toFixed(1)} s`);
