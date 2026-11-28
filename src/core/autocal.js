@@ -218,6 +218,46 @@ const HUBER = 3; // Kamerapixel: größere Abweichungen zählen nur noch linear 
  */
 export function jointSolve(o, intersect) {
   const t0 = Date.now();
+  if (!o.start) return { ok: false, message: 'Erst grobe Punkte von Hand setzen.' };
+  const W = o.width, H = o.height;
+  const manual = (o.manual || []).filter((m) => m.world && m.image && m.enabled !== false);
+  // Mehrere Startwerte: die grobe Lösung und Varianten mit anderer Brennweite (Brennweite und
+  // Abstand lassen sich aus wenigen groben Punkten kaum trennen)
+  const starts = [o.start];
+  if (manual.length >= 4) {
+    for (const k of [0.9, 1.1]) {
+      const r = solveProjector({ points: manual, width: W, height: H, lens: o.lens, mountMode: o.mountMode, fixFocal: true, focal: o.start.f * k, pixelSigma: 20, previous: o.start });
+      if (r.ok && !!r.solution.mirror === !!o.start.mirror) starts.push(r.solution);
+    }
+  }
+  // Standorte nacheinander dazunehmen (der mit den meisten Zellen zuerst): jeder neue Standort
+  // bekommt seinen Startwert von der schon verbesserten Projektor-Lösung
+  const order = o.sessions.map((s, i) => i).sort((a, b) => o.sessions[b].cells.length - o.sessions[a].cells.length);
+  let best = null, lastError = null;
+  // Je Startwert zwei Wege: alle Standorte auf einmal, und nacheinander dazunehmen
+  for (const st of starts) for (const stepwise of order.length > 1 ? [false, true] : [false]) {
+    let cur = null;
+    for (let n = stepwise ? 1 : order.length; n <= order.length; n++) {
+      const sub = order.slice(0, n).map((i) => o.sessions[i]);
+      cur = jointOnce({ ...o, start: cur ? cur.projector : st, sessions: sub }, intersect, cur ? cur.cameras : null);
+      if (!cur.ok) break;
+    }
+    if (!cur.ok) { lastError = cur; continue; }
+    // Bewertung: Passung der Kamerabilder, dazu die groben Punkte mit realistischer Klickgenauigkeit.
+    // So gewinnt bei zwei gleich gut passenden Lagen die, die zu den Punkten von Hand passt.
+    let score = cur.camRms ** 2 * cur.used + 9 * cur.dropped;
+    for (const m of manual) { const q = projectPoint(cur.projector, m.world); score += q.z > 0 ? ((q.u - m.image[0]) ** 2 + (q.v - m.image[1]) ** 2) / 900 : 1e6; }
+    if (!best || score < best.score) best = { ...cur, score };
+  }
+  if (!best) return lastError || { ok: false, message: 'Keine Lösung gefunden.' };
+  // zurück in die Reihenfolge der Standorte
+  const back = new Array(order.length);
+  order.forEach((i, k) => { back[i] = k; });
+  return { ...best, cameras: back.map((k) => best.cameras[k]), cells: back.map((k) => best.cells[k]), ms: Date.now() - t0 };
+}
+
+function jointOnce(o, intersect, camInit = null) {
+  const t0 = Date.now();
   const W = o.width, H = o.height, lens = o.lens, cl = o.camLens || cameraLens();
   const start = o.start;
   if (!start) return { ok: false, message: 'Erst grobe Punkte von Hand setzen.' };
@@ -227,6 +267,7 @@ export function jointSolve(o, intersect) {
   for (const s of o.sessions) {
     const key = s.group ?? `${s.camW}x${s.camH}`;
     if (!gIndex.has(key)) { gIndex.set(key, groups.length); groups.push({ w: s.camW, h: s.camH }); }
+    if (camInit?.[cams.length]) { cams.push(camInit[cams.length]); continue; }
     const c = cameraFromReference(s.cells, start, intersect, s.camW, s.camH, { lens: cl });
     if (!c.ok) return { ok: false, message: c.message };
     cams.push(c.solution);

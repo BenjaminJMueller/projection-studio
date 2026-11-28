@@ -14,7 +14,7 @@ function lookAt(C, target, up, f, cx, cy) {
 }
 
 /** truths: { [projectorId]: { solution, resolution } } — so beleuchten die Projektoren wirklich. */
-export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, below = 2.4 } = {}) {
+export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, below = 2.4, offset = null } = {}) {
   const g = model.geometry;
   const intersect = buildRaycaster(g.attributes.position.array, g.index?.array || null);
   const ids = Object.keys(truths);
@@ -46,7 +46,7 @@ export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, belo
     setCamera(hit.point);
   }
   function setCamera(aim) {
-    cam = lookAt(sub3(aim, [0.3, below, 0.2]), aim, [0, 0, 1], f, w / 2 + 2, h / 2 - 1);
+    cam = lookAt(sub3(aim, offset || [0.3, below, 0.2]), aim, [0, 0, 1], f, w / 2 + 2, h / 2 - 1);
     const Cc = cameraCenter(cam.R, cam.t);
     pts = new Array(n);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let s = 0; s < S * S; s++) {
