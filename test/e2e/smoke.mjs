@@ -374,6 +374,72 @@ const self3 = await errOf('solution');
 const selfInfo = await win.evaluate(() => ({ off: window.__app.S.project.projectors[2].points.filter((x) => !x.enabled).length, joint: window.__app.camcal.state.result?.joint }));
 console.log(`Erster Projektor: grob ${rough3.toFixed(1)} px → 1 Standort ${self1.toFixed(2)} px → 3 Standorte ${self2.toFixed(2)} px → übernommen ${self3.toFixed(2)} px`, JSON.stringify(selfInfo));
 if (!(self2 < 3 && self3 < 3 && self2 < rough3 / 3)) errors.push(`error: Kamera ohne Bezug grob ${rough3} → ${self1} → ${self2} → ${self3}`);
+// Gesamtausgleich: P1–P4 nur grob (4 Punkte ±25 px, keine Kamera-Punkte), Kamera an 4 Standorten
+await win.evaluate(async (simUrl) => {
+  const { makeSimSource } = await import(simUrl);
+  const { S, camcal, refresh, scheduleSolve } = window.__app;
+  const ps = S.project.projectors.slice(0, 4);
+  window.__truthAll = Object.fromEntries(ps.map((p) => [p.id, JSON.parse(JSON.stringify(p.solution))]));
+  let r = 5;
+  const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647 - 0.5);
+  const { projectPoint } = await import('../core/solver.js');
+  for (const p of ps) {
+    // 5 Punkte an Modellecken, die der (wahre) Projektor trifft, grob daneben geklickt
+    const t = window.__truthAll[p.id], V = S.model.featureVertices, vis = [];
+    for (let i = 0; i < V.length; i += 3) { const X = [V[i], V[i + 1], V[i + 2]], q = projectPoint(t, X); if (q.z > 0 && q.u > 60 && q.u < 1860 && q.v > 60 && q.v < 1020) vis.push({ X, q }); }
+    p.points = [[0.12, 0.15], [0.88, 0.15], [0.5, 0.5], [0.2, 0.88], [0.8, 0.85]].map(([a, b], k) => {
+      const best = vis.reduce((m, v) => { const d = Math.hypot(v.q.u - a * 1920, v.q.v - b * 1080); return d < m.d ? { d, v } : m; }, { d: Infinity }).v;
+      return { id: k + 1, world: best.X, image: [best.q.u + 50 * rnd(), best.q.v + 50 * rnd()], enabled: true };
+    });
+    p.autoPoints = []; p.autoCal = null; p.solution = null;
+    scheduleSolve(p);
+  }
+  const src = makeSimSource(S.model, Object.fromEntries(ps.map((p) => [p.id, { solution: window.__truthAll[p.id], resolution: p.resolution }])));
+  window.__sim = src;
+  src.aimAt('P1', 'P2');
+  camcal.useSource(src);
+  refresh();
+}, new URL('./simCamera.js', import.meta.url).href);
+await win.waitForFunction(() => window.__app.S.project.projectors.slice(0, 4).every((p) => p.solution), null, { timeout: 30000 });
+const errAll = () => win.evaluate(async () => {
+  const { projectPoint } = await import('../core/solver.js');
+  const { S } = window.__app, pos = S.model.geometry.attributes.position.array, out = {};
+  for (const p of S.project.projectors.slice(0, 4)) {
+    let se = 0, n = 0;
+    for (let i = 0; i < pos.length; i += 3 * 29) {
+      const X = [pos[i], pos[i + 1], pos[i + 2]], a = projectPoint(window.__truthAll[p.id], X);
+      if (a.z <= 0 || a.u < 0 || a.v < 0 || a.u >= p.resolution[0] || a.v >= p.resolution[1]) continue;
+      const b = projectPoint(p.solution, X);
+      se += (a.u - b.u) ** 2 + (a.v - b.v) ** 2; n++;
+    }
+    out[p.id] = +Math.sqrt(se / n).toFixed(2);
+  }
+  return out;
+});
+const roughAll = await errAll();
+await win.click('#btnCamGlobal');
+await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '15-gesamtausgleich-1.png') });
+const tAll = Date.now();
+for (const [k, pair] of [['P1', 'P2'], ['P2', 'P4'], ['P3', 'P1'], ['P4', 'P3']].entries()) {
+  if (k) { await win.evaluate((pr) => window.__sim.aimAt(...pr), pair); await win.click('#btnCamAnother'); await win.waitForSelector('#btnCamMeasure:not([disabled])'); }
+  await win.click('#btnCamMeasure');
+  await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
+}
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '15-gesamtausgleich-2.png') });
+const globalInfo = await win.evaluate(() => {
+  const W = window.__app.camcal.state;
+  return { sessions: W.sessions.map((x) => x.views.map((v) => `${v.id}:${v.cells.length}`).join(' ')), results: Object.fromEntries(Object.entries(W.result?.results || {}).map(([id, r]) => [id, r.ok ? `${r.used} Punkte, ${r.solution.rms.toFixed(2)} px` : r.message])) };
+});
+console.log('Gesamtausgleich Messungen:', JSON.stringify(globalInfo));
+await win.click('#btnCamApply');
+await win.waitForFunction(() => window.__app.S.project.projectors.slice(0, 4).every((p) => p.autoPoints.length), null, { timeout: 30000 }).catch(() => errors.push('error: Gesamtausgleich hat nicht alle Projektoren übernommen ' + JSON.stringify(globalInfo)));
+await win.waitForTimeout(2500);
+const afterAll = await errAll();
+console.log('Gesamtausgleich: grob', JSON.stringify(roughAll), '→', JSON.stringify(afterAll), `${((Date.now() - tAll) / 1000).toFixed(1)} s`);
+if (!Object.keys(afterAll).every((id) => afterAll[id] < 3 && afterAll[id] < roughAll[id])) errors.push('error: Gesamtausgleich ' + JSON.stringify({ roughAll, afterAll }));
 await win.evaluate(() => { const a = window.__app; a.S.activeId = 'P1'; a.S.project.view.outputMode = 'grid'; a.refresh(); });
 
 // Videowiedergabe: Testvideo auf dem Modell, Zeit muss laufen

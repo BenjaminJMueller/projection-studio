@@ -1652,7 +1652,9 @@ function cameraGroup(p) {
         el('button', { class: 'link quiet', id: 'btnCamClear', onclick: () => { p.autoPoints = []; p.autoCal = null; scheduleSolve(p); markDirty(); refresh(); } }, 'Entfernen')),
       { sub: tr(`${p.autoCal?.positions || 1} Standort(e) · ${new Date(p.autoCal?.date || Date.now()).toLocaleDateString(locale())}`), tip: 'Punkte aus der Kamera-Kalibrierung. Sie werden zusammen mit den Punkten von Hand verwendet.' }) : null,
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch', el('span', { class: 'sub' }, 'mit Webcam und Testmustern'))),
-        el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …')))),
+        el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …'))),
+      r('Gesamtausgleich', el('button', { class: 'btn', id: 'btnCamGlobal', disabled: !S.model || !S.project.projectors.some((x) => x.solution), onclick: () => camcal.openGlobal() }, 'Alle ausgleichen …'),
+        { sub: 'alle Projektoren mit der Kamera', tip: 'Misst an jedem Kamera-Standort alle Projektoren, die die Kamera sieht, und löst dann alle Projektoren gemeinsam. Überschneidungen passen danach genau zueinander. Grobe Lösungen von Hand reichen als Start.' })),
   ];
 }
 function tuningGroup() {

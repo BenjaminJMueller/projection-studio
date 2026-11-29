@@ -116,9 +116,14 @@ export function createCamcal(h) {
   const stopLive = () => { W.live = false; };
 
   // ------------------------------------------------------------ Ablauf
-  async function open(projectorId) {
-    W.targetId = projectorId || active().id;
-    const r = refs();
+  // Gesamtausgleich: alle kalibrierten Projektoren, je Standort alle, die die Kamera sieht
+  const calibrated = () => S.project.projectors.filter((p) => p.solution && p.enabled !== false);
+  async function openGlobal() { await open(null, true); }
+
+  async function open(projectorId, global = false) {
+    W.global = global;
+    W.targetId = global ? null : projectorId || active().id;
+    const r = global ? [] : refs();
     Object.assign(W, { step: 'setup', sessions: [], pose: null, result: null, blur: null, message: '', busy: false, progress: null, level: 255 });
     W.refId = r.some((p) => p.id === W.refId) ? W.refId : nearestRef(r)?.id || SELF;
     W.start = null;
@@ -138,7 +143,7 @@ export function createCamcal(h) {
   }
   async function showAim() {
     // Ziel und Bezug zeigen das Fokusbild: so lässt sich die Kamera ausrichten und scharfstellen
-    const ids = [W.targetId, W.pose || selfMode() ? null : W.refId].filter(Boolean);
+    const ids = W.global ? calibrated().map((p) => p.id) : [W.targetId, W.pose || selfMode() ? null : W.refId].filter(Boolean);
     await show(ids, { kind: 'focus' });
     W.best = 0;
     liveLoop();
@@ -258,7 +263,61 @@ export function createCamcal(h) {
     });
   }
 
+  /** Welche Projektoren sieht die Kamera? Je Projektor Weiß gegen Schwarz. */
+  async function visible(ids) {
+    const src = W.source, out = [];
+    await showOrFail(ids, { kind: 'black' }); await wait(W.simulated ? 0 : W.settle);
+    const b = await src.grab(1);
+    for (const id of ids) {
+      if (W.abort) throw new Error('abort');
+      await showOrFail([id], { kind: 'white' }); await wait(W.simulated ? 0 : W.settle);
+      const w = await src.grab(1);
+      let lit = 0, n = 0;
+      for (let i = 0; i < w.length; i += 3) { n++; if (w[i] - b[i] > 20) lit++; }
+      if (lit / n > 0.005) out.push(id);
+    }
+    return out;
+  }
+
+  async function measureGlobal() {
+    stopLive();
+    Object.assign(W, { busy: true, message: '', abort: false, step: 'measure' });
+    render();
+    try {
+      await ensureMesh();
+      const all = calibrated().map((p) => p.id);
+      await prepare(all);
+      W.progress = { text: tr('Sichtbare Projektoren werden gesucht …'), value: 0 }; updateProgress();
+      const ids = await visible(all);
+      if (!ids.length) throw new Error(tr('Die Kamera sieht keinen kalibrierten Projektor. Kamera auf die Projektionsfläche richten.'));
+      const src = W.source, views = [];
+      let sharp = 1, map = null, white = null;
+      for (const id of ids) {
+        const p = S.project.projectors.find((x) => x.id === id);
+        const t = await captureChecked(p, displayName(p));
+        views.push({ id, cells: thinCells(filterCells(t.dec.cells(t.assess.drop)), p.resolution[0], p.resolution[1], 300) });
+        if (t.assess.sharp < sharp || !map) { sharp = t.assess.sharp; map = t.dec.sharpnessMap(t.assess.probe); white = { data: t.white, w: src.width, h: src.height }; }
+      }
+      W.sessions.push({ views, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}`, sharp, map, white });
+      W.progress = { text: tr('Alle Projektoren und Standorte werden gemeinsam berechnet …'), value: 1 }; updateProgress();
+      const before = W.result;
+      await solve();
+      if (!W.result?.ok) {
+        const msg = W.result?.message;
+        W.sessions.pop(); W.result = before;
+        throw new Error(msg || tr('Keine Lösung gefunden.'));
+      }
+      W.step = 'result';
+    } catch (e) {
+      W.step = W.sessions.length && W.result?.ok && e.message === 'abort' ? 'result' : 'setup';
+      if (e.message !== 'abort') W.message = e.message;
+    }
+    W.busy = false; W.progress = null;
+    if (!root().classList.contains('hidden')) { await show([], { kind: 'black' }); render(); if (W.step === 'setup') showAim(); }
+  }
+
   async function measure() {
+    if (W.global) return measureGlobal();
     const p = target();
     const self = selfMode();
     const ref = W.pose || self ? null : S.project.projectors.find((x) => x.id === W.refId);
@@ -316,6 +375,14 @@ export function createCamcal(h) {
   }
 
   async function solve() {
+    if (W.global) {
+      W.start ||= Object.fromEntries(calibrated().map((p) => [p.id, p.solution])); // Startwerte bleiben für alle Standorte gleich
+      W.result = await run({ kind: 'global', opts: {
+        projectors: calibrated().filter((p) => W.start[p.id]).map((p) => ({ id: p.id, start: W.start[p.id], manual: p.points, width: p.resolution[0], height: p.resolution[1], lens: lensFor(p, S.project), mountMode: p.mountMode })),
+        sessions: W.sessions.map(({ views, camW, camH, group }) => ({ views, camW, camH, group })),
+      } });
+      return;
+    }
     const p = target();
     if (selfMode()) {
       W.result = await run({ kind: 'self', opts: {
@@ -332,27 +399,57 @@ export function createCamcal(h) {
   function another() {
     W.pose = null;
     W.step = 'setup';
+    if (W.global) { render(); showAim(); return; }
     if (!selfMode()) W.refId = nearestRef(refs())?.id || '';
     render();
     showAim();
   }
 
+  /** Punkte von Hand, die nicht zur Kamera-Lösung passen, abwählen (sie würden sie nur verziehen). */
+  function dropMisfits(p, sol) {
+    let off = 0;
+    const lim = Math.max(4, 3 * sol.rms);
+    for (const x of p.points) {
+      if (!x.enabled || !x.world || !x.image) continue;
+      const q = projectPoint(sol, x.world);
+      if (!(q.z > 0) || Math.hypot(q.u - x.image[0], q.v - x.image[1]) > lim) { x.enabled = false; off++; }
+    }
+    return off;
+  }
+  const storePoints = (p, res) => {
+    const pts = thinCells(res.points.map((x) => ({ u: x.image[0], v: x.image[1], x: 0, y: 0, pt: x })), p.resolution[0], p.resolution[1], 400).map((c) => c.pt);
+    p.autoPoints = pts.map((x) => ({ world: x.world.map((v) => +v.toFixed(5)), image: [+x.image[0].toFixed(2), +x.image[1].toFixed(2)] }));
+    return pts.length;
+  };
+
+  function applyGlobal() {
+    const res = W.result;
+    if (!res?.ok) return;
+    let n = 0, off = 0;
+    for (const [id, r] of Object.entries(res.results)) {
+      const p = S.project.projectors.find((x) => x.id === id);
+      if (!p || !r.ok) continue;
+      storePoints(p, r);
+      p.autoCal = { date: new Date().toISOString(), positions: W.sessions.filter((s) => s.views.some((v) => v.id === id)).length, sharp: +Math.min(...W.sessions.map((s) => s.sharp)).toFixed(2), global: true };
+      off += dropMisfits(p, r.solution);
+      scheduleSolve(p);
+      n++;
+    }
+    markDirty();
+    close();
+    refresh();
+    toast(tr(`Gesamtausgleich: ${n} Projektoren übernommen`) + (off ? ` · ${tr(`${off} Punkte von Hand abgewählt`)}` : ''));
+  }
+
   function apply() {
+    if (W.global) return applyGlobal();
     const p = target(), res = W.result;
     if (!res?.ok) return;
     const pts = thinCells(res.points.map((x) => ({ u: x.image[0], v: x.image[1], x: 0, y: 0, pt: x })), p.resolution[0], p.resolution[1], 400).map((c) => c.pt);
     p.autoPoints = pts.map((x) => ({ world: x.world.map((v) => +v.toFixed(5)), image: [+x.image[0].toFixed(2), +x.image[1].toFixed(2)] }));
     p.autoCal = { date: new Date().toISOString(), positions: W.sessions.length, sharp: +Math.min(...W.sessions.map((s) => s.sharp)).toFixed(2), ...(selfMode() ? { self: true } : {}) };
     // Erster Projektor: die groben Startpunkte würden die Kamera-Lösung nur verziehen, sie werden abgewählt
-    let off = 0;
-    if (selfMode()) {
-      const lim = Math.max(4, 3 * res.solution.rms);
-      for (const x of p.points) {
-        if (!x.enabled || !x.world || !x.image) continue;
-        const q = projectPoint(res.solution, x.world);
-        if (!(q.z > 0) || Math.hypot(q.u - x.image[0], q.v - x.image[1]) > lim) { x.enabled = false; off++; }
-      }
-    }
+    const off = selfMode() ? dropMisfits(p, res.solution) : 0;
     scheduleSolve(p);
     markDirty();
     close();
@@ -372,7 +469,58 @@ export function createCamcal(h) {
   }
   const pname = (id) => displayName(S.project.projectors.find((x) => x.id === id));
 
+  function globalSetupStep() {
+    const outputsOk = S.openOutputs?.size > 0, n = calibrated().length;
+    const camRow = W.simulated ? null : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera')),
+      el('div', { class: 'ctl' }, el('select', { onchange: (e) => { W.cameraId = e.target.value; openCamera(e.target.value).then(showAim); } },
+        ...(W.cameras.length ? W.cameras : [{ deviceId: '', label: 'Standardkamera' }]).map((c) => el('option', { value: c.deviceId, selected: c.deviceId === W.cameraId }, c.label || 'Kamera')))));
+    const notes = [];
+    if (!n) notes.push('Erst Projektoren kalibrieren, von Hand oder mit Kamera. Grobe Lösungen reichen.');
+    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen. Zum Messen müssen die Projektoren Bild bekommen.');
+    return [
+      el('h1', {}, 'Alle Projektoren ausgleichen'),
+      el('p', { class: 'lead' }, W.sessions.length
+        ? 'Kamera an einen neuen Standort stellen, so dass sie andere Projektoren oder deren Überschneidungen sieht.'
+        : 'Kamera fest aufstellen (Stativ), am besten so, dass sie Teile mehrerer Projektoren und ihre Überschneidungen sieht. Alle kalibrierten Projektoren zeigen jetzt ein Schachbrett.'),
+      preview(),
+      el('div', { class: 'group' }, camRow,
+        el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Projektoren'),
+          h.infoBtn('Pro Standort werden alle Projektoren gemessen, die die Kamera sieht. Danach werden alle Projektoren und alle Kamera-Standorte gemeinsam gelöst. Wo sich Bilder überschneiden, passen sie danach genau zueinander, und Fehler wandern nicht mehr von einem Projektor zum nächsten.')),
+          el('div', { class: 'ctl' }, el('span', { class: 'muted' }, tr(`${n} kalibriert`)))),
+        focusBar()),
+      notes.length ? el('div', { class: 'notes cam-notes' }, ...notes.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
+      !outputsOk ? el('button', { class: 'btn', onclick: async () => { await toggleOutputs(true); render(); showAim(); } }, 'Ausgänge öffnen') : null,
+      W.message ? el('p', { class: 'lead tune-msg bad' }, W.message) : null,
+    ];
+  }
+  function globalResultStep() {
+    const res = W.result;
+    const rows = calibrated().map((p) => {
+      const r = res?.results?.[p.id];
+      const sub = !r ? 'von keinem Standort gesehen' : !r.ok ? r.message : tr(`um ${nf(r.shift?.rms ?? 0, 1)} px verschoben · ${Math.round(r.report.filled * 100)} % abgedeckt`);
+      return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, displayName(p), el('span', { class: 'sub' }, sub))),
+        el('div', { class: 'ctl' }, el('span', { class: 'muted' }, r?.ok ? tr(`Fehler ${nf(r.solution.rms, 2)} px`) : '–')));
+    });
+    const unseen = calibrated().filter((p) => !res?.results?.[p.id]).length;
+    const tips = [];
+    if (unseen) tips.push('Projektoren ohne Messung bleiben, wie sie sind. Für sie einen weiteren Standort hinzufügen.');
+    if (res?.ok && res.camRms > 1.5) tips.push(tr(`Kamera-Bilder passen nicht gut zusammen (${nf(res.camRms, 1)} px). Stand die Kamera bei jeder Messung fest?`));
+    if (res?.ok && W.sessions.length === 1) tips.push('Mit weiteren Standorten wird der Ausgleich genauer, besonders an den Bildrändern.');
+    const last = W.sessions.at(-1);
+    return [
+      el('h1', {}, 'Ergebnis'),
+      el('div', { class: `status ${res?.ok && !tips.length ? 'ok' : 'warn'}` },
+        el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(res?.ok ? 'check' : 'alert', 16)),
+          el('div', {}, el('b', {}, res?.ok ? tr(`${Object.values(res.results).filter((r) => r.ok).length} Projektoren ausgeglichen`) : 'Keine Lösung'),
+            el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e) · Kamera ${nf(res.camRms, 2)} px`) : res?.message || '')))),
+      el('div', { class: 'group' }, ...rows),
+      last ? el('div', { class: 'cam-maps' }, el('div', {}, el('b', {}, 'Schärfe im Kamerabild (letzter Standort)'), sharpMap(last))) : null,
+      tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
+    ];
+  }
+
   function setupStep() {
+    if (W.global) return globalSetupStep();
     const p = target(), r = refs();
     const outputsOk = S.openOutputs?.size > 0;
     const camRow = W.simulated ? null : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera')),
@@ -442,6 +590,7 @@ export function createCamcal(h) {
     ];
   }
   function resultStep() {
+    if (W.global) return globalResultStep();
     const res = W.result, p = target();
     const last = W.sessions.at(-1);
     const rep = res?.report;
@@ -492,7 +641,7 @@ export function createCamcal(h) {
     const r = root();
     if (!r || r.classList.contains('hidden')) return;
     const body = W.step === 'setup' ? setupStep() : W.step === 'measure' ? measureStep() : resultStep();
-    const canMeasure = !!W.source && (W.pose || (selfMode() ? canSelf() : refs().some((x) => x.id === W.refId))) && S.openOutputs?.size > 0;
+    const canMeasure = !!W.source && (W.global ? calibrated().length > 0 : W.pose || (selfMode() ? canSelf() : refs().some((x) => x.id === W.refId))) && S.openOutputs?.size > 0;
     const foot = W.blur
       ? [el('button', { class: 'btn', onclick: () => W.blur.resolve('cancel') }, 'Abbrechen'),
         el('button', { class: 'btn', onclick: () => W.blur.resolve('use') }, 'Trotzdem verwenden'),
@@ -511,5 +660,5 @@ export function createCamcal(h) {
     updateProgress();
   }
 
-  return { open, close, render, onShown, useSource, state: W };
+  return { open, openGlobal, close, render, onShown, useSource, state: W };
 }

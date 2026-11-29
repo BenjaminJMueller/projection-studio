@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildRaycaster, cameraFromReference, projectorPoints, robustSolve, cameraLens, coverageReport, jointSolve, selfCalibrate } from '../src/core/autocal.js';
+import { buildRaycaster, cameraFromReference, projectorPoints, robustSolve, cameraLens, coverageReport, jointSolve, selfCalibrate, globalCalibrate } from '../src/core/autocal.js';
 import { patternPlan, patternValue, GrayDecoder, filterCells, thinCells } from '../src/shared/graycode.js';
 import { projectPoint, cameraCenter, pixelRay, solveProjector } from '../src/core/solver.js';
 import { getLensPreset } from '../src/core/lenses.js';
@@ -177,4 +177,41 @@ for (const mirror of [false, true]) test(`Erster Projektor${mirror ? ' (über Sp
   assert.ok(e3.rms < 1.5 && e3.worst < 5, `3 Standorte ${e3.rms} / ${e3.worst}`);
   assert.ok(all.joint.camRms < 1);
   assert.equal(all.solution.mirror, mirror);
+});
+
+test('Gesamtausgleich: zwei Projektoren mit groben Startwerten, Kamera an 3 Standorten', { timeout: 240000 }, () => {
+  const A = proj([0.5, -2.2, -3.2], [0.8, 1.8, -2.2]);
+  const B = proj([2.6, -2.0, -2.4], [3.0, 1.8, -1.2], true); // über Spiegel
+  const fCam = CW / (2 * Math.tan((67 * Math.PI) / 360));
+  const cams = [[[0.7, -0.3, -3.2], [0.7, 2.0, -4.2]], [[0.5, -0.3, -3.0], [-1.6, 1.8, -3.4]], [[1.4, -0.3, -3.0], [2.4, 1.8, -3.6]]]
+    .map(([C, T]) => lookAt(C, T, [0, 1, 0.1], fCam, CW / 2 + 3, CH / 2 - 2));
+  const truths = { A, B };
+  const sessions = cams.map((c, k) => ({
+    camW: CW, camH: CH,
+    views: Object.entries(truths).map(([id, t], j) => {
+      const d = decode(lightMap(c, t), 3, 7 + 31 * k + 13 * j);
+      const cells = d.litFraction > 0.002 ? thinCells(filterCells(d.cells(d.assess().drop)), PW, PH, 300) : [];
+      return { id, cells };
+    }),
+  }));
+  // grobe Startwerte: Lösung aus 5 Punkten, ±20 px daneben
+  let r = 11;
+  const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647 - 0.5);
+  const rough = (t) => {
+    const vis = mesh.verts.filter((X) => { const q = projectPoint(t, X); return q.z > 0 && q.u > 0 && q.u < PW && q.v > 0 && q.v < PH; });
+    const near = (u, v) => vis.reduce((b, X) => { const q = projectPoint(t, X); const d = Math.hypot(q.u - u, q.v - v); return d < b.d ? { d, X } : b; }, { d: Infinity }).X;
+    const manual = [[200, 150], [1700, 150], [1700, 950], [200, 950], [960, 540]].map(([u, v]) => { const X = near(u, v), q = projectPoint(t, X); return { world: X, image: [q.u + 40 * rnd(), q.v + 40 * rnd()] }; });
+    return { manual, start: solveProjector({ points: manual, width: PW, height: PH, lens, pixelSigma: 20 }).solution };
+  };
+  const projectors = Object.entries(truths).map(([id, t]) => ({ id, width: PW, height: PH, lens, ...rough(t) }));
+  const res = globalCalibrate({ projectors, sessions, camLens: cameraLens(67) }, intersect);
+  assert.ok(res.ok, res.message);
+  const msg = [];
+  for (const p of projectors) {
+    const before = imageError(truths[p.id], p.start), after = imageError(truths[p.id], res.results[p.id].solution);
+    msg.push(`${p.id}: ${before.rms.toFixed(1)} → ${after.rms.toFixed(2)} px (max ${after.worst.toFixed(1)}), Verschiebung ${res.results[p.id].shift.rms.toFixed(1)} px`);
+    assert.ok(after.rms < 1.5 && after.worst < 5, msg.at(-1));
+    assert.equal(res.results[p.id].solution.mirror, truths[p.id].mirror);
+  }
+  console.log(msg.join(' · '), `· Kamera ${res.camRms.toFixed(2)} px, ${res.ms} ms`);
 });
