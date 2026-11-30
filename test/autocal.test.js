@@ -179,7 +179,7 @@ for (const mirror of [false, true]) test(`Erster Projektor${mirror ? ' (über Sp
   assert.equal(all.solution.mirror, mirror);
 });
 
-test('Gesamtausgleich: zwei Projektoren mit groben Startwerten, Kamera an 3 Standorten', { timeout: 240000 }, () => {
+function globalScenario(spoil) {
   const A = proj([0.5, -2.2, -3.2], [0.8, 1.8, -2.2]);
   const B = proj([2.6, -2.0, -2.4], [3.0, 1.8, -1.2], true); // über Spiegel
   const fCam = CW / (2 * Math.tan((67 * Math.PI) / 360));
@@ -204,6 +204,7 @@ test('Gesamtausgleich: zwei Projektoren mit groben Startwerten, Kamera an 3 Stan
     return { manual, start: solveProjector({ points: manual, width: PW, height: PH, lens, pixelSigma: 20 }).solution };
   };
   const projectors = Object.entries(truths).map(([id, t]) => ({ id, width: PW, height: PH, lens, ...rough(t) }));
+  spoil?.(projectors, truths);
   const res = globalCalibrate({ projectors, sessions, camLens: cameraLens(67) }, intersect);
   assert.ok(res.ok, res.message);
   const msg = [];
@@ -214,4 +215,22 @@ test('Gesamtausgleich: zwei Projektoren mit groben Startwerten, Kamera an 3 Stan
     assert.equal(res.results[p.id].solution.mirror, truths[p.id].mirror);
   }
   console.log(msg.join(' · '), `· Kamera ${res.camRms.toFixed(2)} px, ${res.ms} ms`);
+}
+test('Gesamtausgleich: zwei Projektoren mit groben Startwerten, Kamera an 3 Standorten', { timeout: 240000 }, () => globalScenario());
+// Aus wenigen groben Punkten wählt der Solver manchmal die falsche Spiegelung (im E2E-Test zeitweise
+// 50–100 px daneben). Die Kamerabilder müssen das korrigieren.
+test('Gesamtausgleich: grober Startwert falsch gespiegelt', { timeout: 240000 }, () => globalScenario((projectors) => {
+  const p = projectors[0];
+  const r = solveProjector({ points: p.manual, width: PW, height: PH, lens, pixelSigma: 20, mirror: !p.start.mirror });
+  assert.ok(r.ok);
+  p.start = r.solution;
+}));
+
+
+import { cellsInCovered } from '../src/core/autocal.js';
+test('Weiterer Standort ohne Bezug: nur Zellen im schon gemessenen Teil des Projektorbilds', () => {
+  const images = [[100, 100], [300, 120], [200, 500]];
+  const cells = [{ u: 110, v: 90 }, { u: 1800, v: 1000 }, { u: 210, v: 510 }, { u: 960, v: 540 }];
+  assert.deepEqual(cellsInCovered(cells, images, 1920, 1080).map((c) => c.u), [110, 210]);
+  assert.equal(cellsInCovered(cells, [], 1920, 1080).length, 0);
 });

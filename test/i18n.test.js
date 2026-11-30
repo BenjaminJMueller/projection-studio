@@ -82,3 +82,10 @@ test('Neue Texte: Kamera sieht kein Licht', () => {
   assert.match(tr('Die Kamera sieht kein Licht von Projektor 4. Zeigt die Fläche dieses Projektors gerade Streifen? Wenn nicht: Zuordnung unter „Einrichten“ prüfen. Wenn ja: Kamera so drehen, dass sie mehr von dieser Fläche sieht.'), /^The camera sees no light from Projector 4\. Does/);
   setLang('de');
 });
+
+test('Neue Texte: weiterer Standort ohne Bezug', () => {
+  setLang('en');
+  assert.equal(tr('Schon gemessenen Teil dieses Projektors'), 'Already measured part of this projector');
+  assert.match(tr('Die Kamera sieht zu wenig vom schon gemessenen Teil von Projektor 2. Kamera so drehen, dass sich das Bild etwas mit dem vorigen Standort überschneidet, oder einen kalibrierten Projektor als Bezug wählen.'), /^The camera sees too little of the already measured part of Projector 2\./);
+  setLang('de');
+});
