@@ -14,7 +14,7 @@
     "test:e2e": "node test/e2e/smoke.mjs test-output",
     "dist": "electron-builder --publish never"
   },
-  "author": "Benny",
+  "author": "Prof. Dr.-Ing. Benjamin Müller",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "updateFeed": "https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/latest.json",
@@ -33,6 +33,7 @@
     "afterPack": "scripts/mac-afterpack.cjs",
     "afterSign": "scripts/mac-aftersign.cjs",
     "productName": "Projection Studio",
+    "copyright": "Copyright © 2026 Prof. Dr.-Ing. Benjamin Müller",
     "files": [
       "src/**/*",
       "td/**/*",

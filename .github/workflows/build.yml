@@ -23,8 +23,11 @@ jobs:
         if: always()
         with: { name: screenshots, path: test-output/ }
 
+  # DMG/EXE nur für Releases bauen (Push auf main, Tag, von Hand). Im PR prüft der Mac-Job das Verpacken
+  # schon mit einem App-Ordner, die fertigen Installer würden dort nur weggeworfen.
   build:
     needs: test
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -35,7 +38,6 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm test
       - name: Versionsnummer setzen (Tag v* oder fortlaufend x.y.<Lauf>)
         shell: bash
         run: |
@@ -62,8 +64,10 @@ jobs:
 
   # Mehrrechner-Verbund und Update auf echtem macOS: eigene Programm-UUID, Signatur, Firewall, LAN; App ersetzen.
   # Blockiert das Release nicht, das Ergebnis steht in der Zusammenfassung des Laufs.
+  # Läuft im PR (und von Hand); nach dem Merge auf main nicht noch einmal.
   mac-network:
     needs: test
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

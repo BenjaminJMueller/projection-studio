@@ -704,7 +704,7 @@ if (!custom.startsWith('custom:')) errors.push('error: eigener Typ ' + custom);
   await win.waitForTimeout(300);
   await win.evaluate(() => window.__app.toggleOutputs(true));
   const t0 = Date.now();
-  while (Date.now() - t0 < 15000 && !(opened.at(-1)?.some((w) => w.outputId === 'B' && w.displayId === 77) && client.status().files.total && client.status().files.done === client.status().files.total)) await new Promise((r) => setTimeout(r, 100));
+  while (Date.now() - t0 < 15000 && !(opened.at(-1)?.some((w) => w.outputId === 'B' && w.displayId === 77) && client.status().files.total && client.status().files.done === client.status().files.total && client.status().offset != null)) await new Promise((r) => setTimeout(r, 100));
   if (!opened.at(-1)?.some((w) => w.outputId === 'B' && w.displayId === 77)) errors.push('error: Ausgaberechner öffnet HDMI B nicht ' + JSON.stringify(opened.at(-1)));
   const st = client.status();
   if (!(st.files.total >= 1 && st.files.done === st.files.total)) errors.push('error: Dateien nicht übertragen ' + JSON.stringify(st.files));
