@@ -193,6 +193,8 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
     for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] > 100 && d[i + 1] < 170 && d[i + 2] > 220) n++;
     return n;
   });
+  // Zustand merken und danach wiederherstellen, damit die folgenden Schritte unverändert laufen
+  const before = await win.evaluate(() => { const { S } = window.__app; return { mode: S.mode, activeId: S.activeId, activePointId: S.activePointId, outputMode: S.project.view.outputMode }; });
   await win.click('#modes button[data-mode=calibrate]');
   await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P1'; S.activePointId = 3; S.project.view.outputMode = 'video'; refresh(); });
   await outWin.waitForTimeout(1200);
@@ -216,8 +218,11 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await win.click('#btnAddPoint');
   await win.waitForTimeout(200);
   await win.screenshot({ path: path.join(outDir, '07f-punkt-hinzufuegen.png') });
-  await win.keyboard.press('Escape');
-  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.outputMode = 'grid'; refresh(); });
+  await win.click('#btnAddPoint');
+  if (await win.evaluate(() => window.__app.S.pendingAdd)) errors.push('error: Plus-Knopf schaltet nicht wieder aus');
+  await win.click(`#modes button[data-mode=${before.mode}]`);
+  await win.evaluate((b) => { const { S, refresh } = window.__app; S.activeId = b.activeId; S.activePointId = b.activePointId; S.project.view.outputMode = b.outputMode; refresh(); }, before);
+  await win.waitForTimeout(300);
 }
 
 // Maus springt mit: Klick auf eine Modellecke setzt Punkt, Maus landet auf dessen Stelle am Ausgang
