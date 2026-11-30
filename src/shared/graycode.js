@@ -266,6 +266,23 @@ export class GrayDecoder {
  * Ausreißer entfernen: Jede Zelle muss zu ihren Nachbarn passen (örtlich affine Abbildung
  * Projektor → Kamera). Funktioniert auch auf gewölbten Flächen, wo eine globale Homographie nicht gilt.
  */
+/**
+ * Wartezeit nach einem Musterwechsel, bis die Kamera ihn sicher zeigt (Projektor-, Controller- und
+ * Kameraverzögerung). b0: mittlere Helligkeit bei Schwarz, samples: [[ms, Helligkeit], …] nach dem
+ * Umschalten auf Weiß. Gemessen wird bis zum Spitzenwert, nicht bis zum letzten Wert: eine Kamera mit
+ * automatischer Belichtung regelt das Weiß gleich wieder herunter, dann läge der letzte Wert fast beim
+ * Schwarz und die Wartezeit wäre viel zu kurz (Kamera „sieht kein Licht“).
+ * Ohne erkennbaren Sprung: vorsichtiger Standardwert.
+ */
+export function estimateSettle(b0, samples, { min = 100, max = 1500, fallback = 700, margin = 120 } = {}) {
+  let peak = -Infinity, at = 0;
+  for (const [t, m] of samples) if (m > peak) { peak = m; at = t; }
+  if (!samples.length || peak - b0 < 4) return fallback;
+  const hit = samples.find(([, m]) => m >= b0 + 0.8 * (peak - b0));
+  const t = Math.min(hit?.[0] ?? at, at);
+  return Math.round(Math.max(min, Math.min(max, t + margin)));
+}
+
 export function filterCells(cells, maxErr = 2.5) {
   if (cells.length < 8) return cells;
   const key = (c) => `${c.u},${c.v}`;
