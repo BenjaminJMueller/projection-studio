@@ -618,6 +618,8 @@ export function createCamcal(h) {
     return [
       el('h1', {}, 'Misst …'),
       el('p', { class: 'lead' }, 'Die Projektoren zeigen nacheinander Streifenmuster. Kamera nicht bewegen, Licht nicht verändern.'),
+      // Live-Bild der Kamera auch beim Messen: eigenes Video am selben Stream, kostet keine Rechenzeit
+      W.source?.video ? preview() : null,
       el('div', { class: 'meter big cam-prog', id: 'camProg' }, el('i')),
       el('p', { class: 'lead tune-msg', id: 'camProgText' }, W.progress?.text || ''),
       W.message ? el('p', { class: 'lead tune-msg' }, W.message) : null,
