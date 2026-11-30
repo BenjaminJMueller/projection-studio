@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeCoverageMaterial, frustumLines, viewProjMatrix, applySolutionToCamera } from '../shared/scene.js';
 import { lensFor } from '../core/lenses.js';
 import { BlendGPU } from '../shared/blendgpu.js';
+import { nearestPoint } from '../shared/pointmarks.js';
 
 export class View3D {
   constructor(canvas, handlers) {
@@ -334,6 +335,9 @@ export class View3D {
       const dt = performance.now() - down.t;
       down = null;
       if (e.button !== 0 || moved > 5 || dt > 600) return;
+      // Klick auf einen vorhandenen Punkt wählt ihn aus, statt dort einen neuen anzulegen
+      const id = this.pointAt(e);
+      if (id != null) return this.h.onSelectPoint?.(id);
       const hit = this.pick(e, !e.altKey && this.snap);
       if (hit) this.h.onPick(hit.point, hit.snapped);
     });
@@ -349,6 +353,27 @@ export class View3D {
   _ndc(e) {
     const r = this.canvas.getBoundingClientRect();
     return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  }
+
+  /**
+   * Nummer des Punkts (gewählter Projektor) unter der Maus, sonst null. Nicht beim Neu-Setzen,
+   * nach „+“ und in der Projektor-Sicht. Radius wie der sichtbare Marker plus etwas Spielraum.
+   */
+  pointAt(e) {
+    if (this.pendingRepick || this.addMode || this.calibrating === false || !this.project) return null;
+    const cam = this._activeCamera();
+    if (cam === this.projCam) return null;
+    const p = this.project.projectors.find((x) => x.id === this.activeId);
+    if (!p?.points?.length) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const v = new THREE.Vector3(), pts = [];
+    for (const pt of p.points) {
+      if (!pt.world) continue;
+      v.set(...pt.world).project(cam);
+      if (v.z > 1) continue; // hinter der Kamera
+      pts.push({ id: pt.id, x: ((v.x + 1) / 2) * r.width, y: ((1 - v.y) / 2) * r.height });
+    }
+    return nearestPoint(pts, e.clientX - r.left, e.clientY - r.top, 18);
   }
 
   pick(e, snap) {
@@ -382,6 +407,10 @@ export class View3D {
   _hover(e) {
     const g = this.groups.hover;
     g.clear();
+    // über einem vorhandenen Punkt: Hand statt Einrast-Kugel, Klick wählt ihn aus
+    const over = this.pointAt(e) != null;
+    this.canvas.style.cursor = over ? 'pointer' : '';
+    if (over) { this.h.onHover?.(null); return this.requestRender(); }
     const hit = this.pick(e, !e.altKey && this.snap);
     if (hit) {
       const r = this.markerSize * (hit.snapped ? 1.3 : 0.8);

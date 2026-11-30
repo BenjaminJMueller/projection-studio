@@ -209,6 +209,7 @@ function rotationAngleDeg(R1, R2) {
  *  previous: frühere Lösung (für Kontinuität und als zusätzlicher Start)
  *  pixelSigma: angenommene Klickgenauigkeit in Pixel (Standard 2)
  *  allowMirror: gespiegelte Variante zulassen (Standard: true, aber mit Strafe)
+ *  mirror: true/false legt die Spiegelung fest (nur diese Variante wird gelöst)
  *  mountMode: 'auto' | 'normal' | 'flipped'  (Achse unter / über dem Bild)
  *  centerHint: {world:[x,y,z], sigma?:number} – Modellpunkt, der ungefähr in der Bildmitte liegt
  */
@@ -247,7 +248,7 @@ export function solveProjector(o) {
   if (mountMode !== 'flipped') cyOptions.push({ mode: 'normal', cy: lens.cyFrac * H });
   if (lens.cyFlip && mountMode !== 'normal') cyOptions.push({ mode: 'flipped', cy: (1 - lens.cyFrac) * H });
   if (!cyOptions.length) cyOptions.push({ mode: 'normal', cy: lens.cyFrac * H });
-  const mirrorOptions = o.allowMirror === false ? [false] : [false, true];
+  const mirrorOptions = o.mirror !== undefined ? [!!o.mirror] : o.allowMirror === false ? [false] : [false, true];
 
   const free = [0, 1, 2, 3, 4, 5];
   if (!o.fixFocal) free.push(6);
@@ -466,3 +467,13 @@ export function suggestNextImageRegion(img, W, H) {
 }
 
 export { dot3 };
+
+/**
+ * Gewicht der Punkte von Hand neben Kamera-Punkten. Die Kamera liefert Hunderte Punkte, mit Gewicht 1
+ * gingen die wenigen Punkte von Hand darin unter. Wer nach der Kamera noch Punkte setzt, korrigiert
+ * gezielt: Zusammen zählen sie doppelt so viel wie alle Kamera-Punkte (Gewicht wirkt quadratisch).
+ */
+export function manualWeight(nManual, nAuto) {
+  if (!nManual || !nAuto) return 1;
+  return Math.min(40, Math.max(1, Math.sqrt((2 * nAuto) / nManual)));
+}

@@ -260,7 +260,7 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
       if (Math.abs(v.x) > 0.5 || Math.abs(v.y) > 0.5 || v.z > 1) continue;
       const sx = r.left + ((v.x + 1) / 2) * r.width, sy = r.top + ((1 - v.y) / 2) * r.height;
       const hit = view.pick({ clientX: sx, clientY: sy }, true);
-      if (hit?.snapped && hit.point.every((c, k) => Math.abs(c - X[k]) < 1e-6)) { best = { x: sx, y: sy }; break; }
+      if (hit?.snapped && hit.point.every((c, k) => Math.abs(c - X[k]) < 1e-6) && view.pointAt({ clientX: sx, clientY: sy }) == null) { best = { x: sx, y: sy }; break; }
     }
     return best;
   });
@@ -276,6 +276,29 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
     else if (!cur.length || Math.abs(cur.at(-1).x - exp.x) > 1 || Math.abs(cur.at(-1).y - exp.y) > 1) errors.push(`error: Maus springt nicht zum Punkt ${JSON.stringify(cur)} erwartet ${JSON.stringify(exp)}`);
     await win.screenshot({ path: path.join(outDir, '02e-kalibrierpunkte.png') });
     await win.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  }
+  // Klick auf einen vorhandenen Punkt im 3D-Modell wählt ihn aus, statt dort einen neuen anzulegen
+  const existing = await win.evaluate(() => {
+    const { S, view, refresh } = window.__app;
+    S.activePointId = null; refresh();
+    const r = view.canvas.getBoundingClientRect(), cam = view.camera;
+    for (const pt of S.project.projectors[0].points) {
+      const v = new cam.position.constructor(...pt.world).project(cam);
+      if (Math.abs(v.x) > 0.7 || Math.abs(v.y) > 0.7 || v.z > 1) continue;
+      const x = r.left + ((v.x + 1) / 2) * r.width + 6, y = r.top + ((1 - v.y) / 2) * r.height - 5;
+      if (view.pointAt({ clientX: x, clientY: y }) === pt.id) return { id: pt.id, x, y, n: S.project.projectors[0].points.length };
+    }
+    return null;
+  });
+  if (!existing) errors.push('error: kein vorhandener Punkt im 3D-Modell anklickbar');
+  else {
+    await win.waitForTimeout(200);
+    await win.mouse.click(existing.x, existing.y);
+    await win.waitForTimeout(400);
+    const r = await win.evaluate(() => ({ sel: window.__app.S.activePointId, n: window.__app.S.project.projectors[0].points.length }));
+    if (r.sel !== existing.id || r.n !== existing.n) errors.push(`error: Klick auf Punkt ${existing.id} im Modell: gewählt ${r.sel}, Punkte ${existing.n} -> ${r.n}`);
+    await win.screenshot({ path: path.join(outDir, '02f-punkt-im-modell-gewaehlt.png') });
+    await win.evaluate(() => { const { S, refresh } = window.__app; S.activePointId = null; refresh(); });
   }
 }
 // Standort vorgeben: übernimmt die gelöste Position, 3D zeigt die Toleranzkugel
@@ -387,8 +410,31 @@ await win.screenshot({ path: path.join(outDir, '14-kamera-2b.png') });
 const second = await win.evaluate(() => ({ filled: window.__app.camcal.state.result.report.filled, sessions: window.__app.camcal.state.sessions.length, msg: window.__app.camcal.state.message }));
 console.log('Abdeckung:', first, '→', JSON.stringify(second));
 if (!(second.sessions === 2 && second.filled > first)) errors.push('error: zweiter Kamera-Standort ' + JSON.stringify(second));
+// dritter Standort ohne Bezugsprojektor: über den schon gemessenen Teil von P2 (Standard ab dem zweiten Standort)
+await win.evaluate(() => window.__sim.aimAtImage('P2', 0.5, 0.45));
+await win.click('#btnCamAnother');
+await win.waitForSelector('#btnCamMeasure:not([disabled])');
+const refSel = await win.evaluate(() => document.getElementById('camRef')?.value);
+await win.click('#btnCamMeasure');
+await win.waitForTimeout(300);
+const shownDuring = await win.evaluate(() => window.__sim.pattern?.projectors || []);
+await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
+const third = await win.evaluate(() => ({ filled: window.__app.camcal.state.result.report.filled, sessions: window.__app.camcal.state.sessions.length, rms: window.__app.camcal.state.result.solution.rms, msg: window.__app.camcal.state.message }));
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-gemessen.png') });
+await win.click('#camSheet .cam-maps .seg button:nth-child(2)');
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-schaerfe.png') });
+console.log('Dritter Standort ohne Bezug:', refSel, JSON.stringify(shownDuring), JSON.stringify(third));
+if (!(refSel === '__prev' && third.sessions === 3 && third.filled >= second.filled && third.rms < 3 && !shownDuring.includes('P4'))) errors.push('error: dritter Kamera-Standort ohne Bezug ' + JSON.stringify({ refSel, shownDuring, third }));
 await win.click('#btnCamApply');
 await win.waitForFunction(() => window.__app.S.project.projectors[1].solution, null, { timeout: 30000 });
+// Bezug wird je Projektor gemerkt: beim nächsten Öffnen für P2 wieder P4 (zuletzt gewählt), nicht der Nachbar
+await win.evaluate(() => window.__app.camcal.open('P2'));
+await win.waitForSelector('#camSheet:not(.hidden) #camRef');
+const refAgain = await win.evaluate(() => document.getElementById('camRef').value);
+if (refAgain !== 'P4') errors.push('error: Bezug nicht gemerkt ' + refAgain);
+await win.evaluate(() => window.__app.camcal.close());
 const camRes = await win.evaluate(async () => {
   const { projectPoint } = await import('../core/solver.js');
   const { S } = window.__app;

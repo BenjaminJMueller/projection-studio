@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 // Minimales DOM: Video, das wie im Browser angehalten wird, wenn es aus dem Dokument genommen wird
 class FakeVideo {
   constructor() { this.paused = true; this.currentTime = 0; this.readyState = 0; this.videoWidth = 0; this.videoHeight = 0; this.style = {}; this.frames = true; this.plays = 0; }
-  async play() { this.plays++; this.paused = false; this.readyState = 4; this.videoWidth = 64; this.videoHeight = 36; }
+  async play() { this.plays++; this.paused = false; this.readyState = 4; if (FakeVideo.sizeLate) setTimeout(() => { this.videoWidth = 64; this.videoHeight = 36; }, FakeVideo.sizeLate); else { this.videoWidth = 64; this.videoHeight = 36; } }
   requestVideoFrameCallback(cb) {
     // nur ein laufendes Video liefert Bilder
     const id = setTimeout(() => { if (!this.paused && this.frames) { this.currentTime += 1 / 30; cb(); } }, 10);
@@ -101,4 +101,17 @@ test('Neue Texte: Kamera hängt', async () => {
   assert.match(tr('Die Kamera liefert keine Bilder mehr. Kabel prüfen oder Kamera neu wählen.'), /stopped delivering/);
   assert.match(tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.'), /^Exposure stays automatic/);
   setLang('de');
+});
+
+test('Kamera meldet ihre Bildgröße erst später: keine Zeichenfläche mit Höhe 0', async () => {
+  nextTrack = track();
+  FakeVideo.sizeLate = 300;
+  try {
+    const cam = await new Camera().open();
+    assert.equal(cam.width, 64);
+    const f = await cam.frame(true);
+    assert.equal(f.w, 640);
+    assert.ok(f.h > 0);
+    cam.close();
+  } finally { FakeVideo.sizeLate = 0; }
 });

@@ -142,3 +142,32 @@ test('Bildmodus am Projektor: Normal, Zoom und Nativ beim EB-535W', () => {
   assert.equal(lensFor({ lens: 'epson-eb535w-1080p', resolution: [1920, 1080] }).cyFrac, lens.cyFrac);
   assert.ok(Math.abs(lensFor({ lens: 'epson-eb535w-1080p', resolution: [1920, 1080], imageMode: 'native' }).cyFrac - 0.957) < 0.002);
 });
+
+import { suggestImageMode } from '../src/core/lenses.js';
+test('Bildmodus-Hinweis: gemessenes Wurfverhältnis passt zu einem anderen Modus', () => {
+  const p = { lens: 'epson-eb535w-1080p', resolution: [1920, 1080], imageMode: 'fit' };
+  assert.equal(suggestImageMode(p, null, 0.48), null); // passt
+  assert.equal(suggestImageMode(p, null, 0.32), 'native'); // Bild 1,5 × kleiner: Nativ
+  assert.equal(suggestImageMode({ ...p, imageMode: 'native' }, null, 0.5), 'fit');
+  assert.equal(suggestImageMode({ ...p, resolution: [1280, 800] }, null, 0.32), null); // Signal = Panel: kein Bildmodus
+});
+
+import { manualWeight } from '../src/core/solver.js';
+test('Punkte von Hand wirken neben vielen Kamera-Punkten', () => {
+  // Kamera-Punkte einer leicht falschen Lage (Bild 8 px nach links verschoben), Punkte von Hand richtig
+  let sc = null;
+  for (let seed = 3; !sc; seed++) sc = makeScenario(seed);
+  const truth = sc.cam;
+  const vis = visiblePoints(truth), r = rng(5);
+  const auto = [];
+  for (let i = 0; i < vis.length && auto.length < 400; i += Math.max(1, Math.floor(vis.length / 400))) auto.push({ world: vis[i].world, image: [vis[i].uv[0] - 8 + 0.5 * gauss(r), vis[i].uv[1] + 0.5 * gauss(r)] });
+  const pick = (fu, fv) => vis.reduce((b, x) => (Math.hypot(x.uv[0] - fu * W, x.uv[1] - fv * H) < Math.hypot(b.uv[0] - fu * W, b.uv[1] - fv * H) ? x : b));
+  const manual = [[0.15, 0.2], [0.85, 0.2], [0.5, 0.8]].map(([a, b]) => pick(a, b)).map((x) => ({ world: x.world, image: x.uv }));
+  const err = (sol) => Math.max(...manual.map((m) => { const q = projectPoint(sol, m.world); return Math.hypot(q.u - m.image[0], q.v - m.image[1]); }));
+  const solve = (w) => solveProjector({ points: [...auto, ...manual.map((m) => ({ ...m, weight: w }))], width: W, height: H, lens, previous: { ...truth, center: sc.center } }).solution;
+  const plain = err(solve(1)), weighted = err(solve(manualWeight(manual.length, auto.length)));
+  assert.ok(plain > 6, `ohne Gewicht ${plain.toFixed(1)} px`); // Punkte von Hand gehen unter
+  assert.ok(weighted < 3, `mit Gewicht ${weighted.toFixed(1)} px`);
+  assert.equal(manualWeight(3, 0), 1);
+  assert.equal(manualWeight(0, 400), 1);
+});

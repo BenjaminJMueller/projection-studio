@@ -128,3 +128,20 @@ test('Wartezeit nach Musterwechsel: auch mit automatischer Belichtung lang genug
   assert.equal(estimateSettle(50, Array.from({ length: 30 }, (_, k) => [k * 33, 50 + (k % 2)])), 700);
   assert.equal(estimateSettle(50, []), 700);
 });
+
+import { whiteChange } from '../src/shared/graycode.js';
+test('Bewegungsprüfung: automatische Belichtung ist keine Bewegung, Verschieben schon', () => {
+  const w = 200, h = 100, black = new Uint8Array(w * h).fill(10), white = new Uint8Array(w * h);
+  // beleuchtete Fläche mit Struktur (Kanten, Verlauf)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) white[y * w + x] = x > 30 && x < 170 && y > 10 && y < 90 ? 60 + ((x * 3 + y * 2) % 120) + (x > 100 ? 40 : 0) : 10;
+  const map = (f) => Uint8Array.from(white, (v) => Math.max(0, Math.min(255, Math.round(f(v)))));
+  // Kamera regelt nach: 35 % heller, etwas angehobenes Schwarz, leichtes Rauschen
+  let r = 3;
+  const noise = () => ((r = (r * 16807) % 2147483647) / 2147483647 - 0.5) * 3;
+  assert.ok(whiteChange(white, map((v) => v * 1.35 + 6 + noise()), black) < 0.03);
+  assert.ok(whiteChange(white, map((v) => v * 0.7 + noise()), black) < 0.03);
+  // Kamera um 6 Pixel verschoben: muss als Bewegung erkannt werden
+  const moved = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) moved[y * w + x] = white[y * w + Math.max(0, x - 6)];
+  assert.ok(whiteChange(white, moved, black) > 0.08, String(whiteChange(white, moved, black)));
+});
