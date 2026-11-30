@@ -41,6 +41,11 @@ async function saveUpdateSettings(patch) {
 }
 
 const cacheDir = () => path.join(app.getPath('userData'), 'update-cache');
+// Kurzes Protokoll des letzten Updates (userData/update.log), hilft bei der Fehlersuche.
+const logFile = () => path.join(app.getPath('userData'), 'update.log');
+function log(text) {
+  try { fs.appendFileSync(logFile(), `${new Date().toISOString()} ${text}\n`); } catch { /* egal */ }
+}
 
 async function sha256File(file) {
   const h = createHash('sha256');
@@ -138,13 +143,17 @@ async function installMac(zipFile, win) {
   // Nach dem Beenden: altes Bundle zur Seite, neues hinein, bei Fehler zurück, dann neu starten.
   const script = path.join(tmp, 'update.sh');
   await fsp.writeFile(script, `#!/bin/sh
-APP="$1"; NEW="$2"; PID="$3"; TMP="$4"; ZIP="$5"
+APP="$1"; NEW="$2"; PID="$3"; TMP="$4"; ZIP="$5"; LOG="$6"
+exec >>"$LOG" 2>&1
+echo "$(date -u +%FT%TZ) Austausch: warte auf Ende von $PID"
 while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
 rm -rf "$APP.alt"
 if mv "$APP" "$APP.alt" && /usr/bin/ditto "$NEW" "$APP"; then
   rm -rf "$APP.alt"
   rm -f "$ZIP"
+  echo "$(date -u +%FT%TZ) Austausch fertig"
 else
+  echo "$(date -u +%FT%TZ) Austausch fehlgeschlagen, alte Version zurück"
   rm -rf "$APP"; mv "$APP.alt" "$APP"
 fi
 /usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null
@@ -152,12 +161,14 @@ fi
 rm -rf "$TMP"
 `, { mode: 0o755 });
   await flushAutosave(win);
-  spawn('/bin/sh', [script, bundle, path.join(out, name), String(process.pid), tmp, zipFile], { detached: true, stdio: 'ignore' }).unref();
+  log(`Austausch vorbereitet: ${bundle}`);
+  spawn('/bin/sh', [script, bundle, path.join(out, name), String(process.pid), tmp, zipFile, logFile()], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
 }
 
 async function installWin(exe, win) {
   await flushAutosave(win);
+  log(`Installer gestartet: ${exe}`);
   // --updated: der Installer überspringt Begrüßung und Ordnerwahl und nimmt den bisherigen Ort.
   spawn(exe, ['--updated'], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
@@ -212,6 +223,7 @@ export async function checkForUpdates(win, manual = false) {
     const file = pickFile(info, platform);
     if (!file) throw new Error(tr('Für dieses System gibt es keine Update-Datei.'));
     const blocker = portable() ? 'portable' : platform === 'mac' ? macBlocker() : null;
+    log(`Neue Version ${info.version} (installiert ${current}), ${blocker ? `kein Austausch möglich: ${blocker}` : 'Austausch möglich'}`);
     if (blocker) { await offerManual(win, feed, info, blocker); return; }
 
     const buttons = [tr('Update installieren'), tr('Später')];
@@ -230,6 +242,7 @@ export async function checkForUpdates(win, manual = false) {
     if (ask.response !== 0) return;
 
     const target = await fetchUpdate(info, file, feed, win);
+    log(`Geladen und geprüft: ${target}`);
     status(win, tr('Update geladen'));
     const go = await box(win, {
       type: 'info',
@@ -243,6 +256,7 @@ export async function checkForUpdates(win, manual = false) {
     if (platform === 'mac') await installMac(target, win);
     else await installWin(target, win);
   } catch (e) {
+    log(`Fehler: ${e.message || e}`);
     win?.setProgressBar?.(-1);
     if (manual) {
       const r = await box(win, {

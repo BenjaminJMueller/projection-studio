@@ -81,6 +81,11 @@ check(sig === '', `Signatur der ersetzten App gültig${sig ? `: ${sig}` : ''}`);
 const settings = (() => { try { return JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')); } catch { return {}; } })();
 check(Number(settings.update?.lastCheck) > 0, 'Zeitpunkt der Prüfung gespeichert (nächste Prüfung frühestens in 24 h)');
 
+for (const f of ['update.log']) {
+  const t = fs.existsSync(path.join(userData, f)) ? fs.readFileSync(path.join(userData, f), 'utf8').trim() : '(fehlt)';
+  note(`${f}:\n\n\`\`\`\n${t}\n\`\`\``);
+}
+note(`Ordner: ${fs.readdirSync(apps).join(', ')} · Prozesse: ${sh('pgrep', ['-fl', 'Projection Studio']).split('\n').join(' / ')}`);
 sh('pkill', ['-f', exeOf(installed)]);
 server.close();
 fs.writeFileSync(path.join(outDir, 'mac-update.md'), `# Update auf macOS\n\n${log.join('\n')}\n`);
