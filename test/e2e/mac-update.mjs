@@ -41,6 +41,9 @@ const sha = createHash('sha256').update(fs.readFileSync(zip)).digest('hex');
 fs.writeFileSync(path.join(feedDir, 'latest.json'), JSON.stringify({
   version: '99.0.0', notes: 'Test', files: { mac: { name: 'Projection-Studio-mac.zip', sha256: sha, size: fs.statSync(zip).size } },
 }));
+const probe = fs.mkdtempSync('/tmp/ps-unzip-');
+const unz = spawnSync('/usr/bin/ditto', ['-x', '-k', zip, path.join(probe, 'neu')], { encoding: 'utf8' });
+check(unz.status === 0, `ZIP lässt sich mit ditto entpacken${unz.status ? `: ${unz.stderr}` : ''}`);
 note(`Neue Version: ${(fs.statSync(zip).size / 1e6).toFixed(0)} MB, sha256 ${sha.slice(0, 12)} …`);
 
 let requests = [];

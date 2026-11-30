@@ -118,9 +118,11 @@ const BLOCKER_TEXT = {
 
 function run(cmd, args) {
   return new Promise((resolve, reject) => {
-    const c = spawn(cmd, args, { stdio: 'ignore' });
+    const c = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    c.stderr.on('data', (d) => { err += d; });
     c.on('error', reject);
-    c.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} endete mit ${code}`))));
+    c.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${path.basename(cmd)} endete mit ${code}: ${err.trim().slice(0, 300)}`))));
   });
 }
 
