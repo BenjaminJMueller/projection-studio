@@ -1,7 +1,9 @@
-// Automatische Updates ohne Apple-Entwicklerkonto.
+// Updates ohne Apple-Entwicklerkonto und ohne Code-Signatur-Zertifikat.
 // Ablauf: latest.json aus dem neuesten GitHub-Release lesen -> neuere Version? -> nachfragen ->
-// Datei laden und per SHA-256 prüfen -> macOS: App-Bundle nach dem Beenden austauschen und neu starten,
-// Windows: Installer starten. Die Update-Datei entsteht im Build (siehe .github/workflows/build.yml).
+// Datei laden (Zwischenspeicher in userData, per SHA-256 geprüft) -> macOS: App-Bundle nach dem Beenden
+// austauschen und neu starten, Windows: Installer im Update-Modus starten.
+// Die Update-Information entsteht im Build (siehe .github/workflows/build.yml, Schritt „Release“).
+// Ressourcen: keine Abfragen im Hintergrund, nur eine Prüfung beim Start (höchstens alle 24 h) und auf Wunsch.
 import { app, dialog, net, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,26 +13,45 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { isNewer, pickFile } from '../shared/version.js';
+import { isNewer, pickFile, autoCheckDue, macInstallBlocker, manualDownloadUrl, releasePageUrl } from '../shared/version.js';
+import { tr } from '../shared/i18n.js';
 
 let busy = false;
+const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
+const portable = () => !!process.env.PORTABLE_EXECUTABLE_FILE;
 
-/** Updates nur, wenn in package.json ein updateFeed steht (öffentlich erreichbare Releases). */
-export function updatesEnabled() {
-  try { return !!JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')).updateFeed; } catch { return false; }
+function readPkg() {
+  try { return JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')); } catch { return {}; }
+}
+/** Adresse von latest.json aus package.json (updateFeed). */
+export function updateFeed() { return process.env.UPDATE_TEST_FEED || readPkg().updateFeed || null; }
+/** Menüpunkt anzeigen? Nur unter macOS und Windows und mit Update-Adresse. */
+export function updatesEnabled() { return !!platform && !!updateFeed(); }
+
+// ---- Einstellungen (userData/settings.json, Schlüssel "update": { lastCheck, skip })
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+async function loadUpdateSettings() {
+  try { return JSON.parse(await fsp.readFile(settingsFile(), 'utf8')).update || {}; } catch { return {}; }
+}
+async function saveUpdateSettings(patch) {
+  let s = {};
+  try { s = JSON.parse(await fsp.readFile(settingsFile(), 'utf8')); } catch { /* neu */ }
+  s.update = { ...(s.update || {}), ...patch };
+  await fsp.writeFile(settingsFile(), JSON.stringify(s)).catch(() => {});
 }
 
-async function feedUrl() {
-  try {
-    const pkg = JSON.parse(await fsp.readFile(path.join(app.getAppPath(), 'package.json'), 'utf8'));
-    return pkg.updateFeed || null;
-  } catch { return null; }
+const cacheDir = () => path.join(app.getPath('userData'), 'update-cache');
+
+async function sha256File(file) {
+  const h = createHash('sha256');
+  await pipeline(fs.createReadStream(file), h);
+  return h.digest('hex');
 }
 
 /** Lädt url nach file, meldet Fortschritt 0..1 und liefert den SHA-256 (hex). */
 async function download(url, file, onProgress) {
-  const res = await net.fetch(url);
-  if (!res.ok) throw new Error(`Download fehlgeschlagen (${res.status})`);
+  const res = await net.fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`${tr('Download fehlgeschlagen')} (${res.status})`);
   const total = Number(res.headers.get('content-length')) || 0;
   const hash = createHash('sha256');
   let done = 0;
@@ -40,11 +61,55 @@ async function download(url, file, onProgress) {
   return hash.digest('hex');
 }
 
+/** Update-Datei aus dem Zwischenspeicher oder neu laden; ältere Versionen dort werden entfernt. */
+async function fetchUpdate(info, file, feed, win) {
+  const dir = path.join(cacheDir(), info.version.replace(/[^\w.-]/g, '_'));
+  const target = path.join(dir, file.name);
+  for (const n of await fsp.readdir(cacheDir()).catch(() => [])) {
+    if (path.join(cacheDir(), n) !== dir) await fsp.rm(path.join(cacheDir(), n), { recursive: true, force: true });
+  }
+  if (fs.existsSync(target) && (await sha256File(target)) === file.sha256) return target;
+  await fsp.mkdir(dir, { recursive: true });
+  const part = `${target}.part`;
+  let lastStep = -1;
+  const sha = await download(new URL(file.name, feed).href, part, (f) => {
+    win?.setProgressBar(f);
+    const step = Math.floor(f * 20); // alle 5 %
+    if (step !== lastStep) { lastStep = step; status(win, `${tr('Update wird geladen …')} ${Math.round(f * 100)} %`); }
+  });
+  win?.setProgressBar(-1);
+  if (sha !== file.sha256) {
+    await fsp.rm(part, { force: true });
+    throw new Error(tr('Die geladene Datei ist beschädigt (Prüfsumme stimmt nicht). Bitte später erneut versuchen.'));
+  }
+  await fsp.rename(part, target);
+  return target;
+}
+
+function status(win, text) {
+  if (win && !win.isDestroyed()) win.webContents.send('update:status', text);
+}
+
 /** Pfad des laufenden .app-Bundles (…/Projection Studio.app). */
 function macBundle() {
   const p = process.execPath.split('/Contents/MacOS/')[0];
   return p.endsWith('.app') ? p : null;
 }
+function writable(p) {
+  try { fs.accessSync(p, fs.constants.W_OK); return true; } catch { return false; }
+}
+/** Warum die Mac-App nicht selbst ersetzt werden kann (null = es geht). */
+function macBlocker() {
+  const b = macBundle();
+  return macInstallBlocker(b, !!b && writable(path.dirname(b)) && writable(b));
+}
+const BLOCKER_TEXT = {
+  translocated: 'Projection Studio läuft nicht aus dem Ordner „Programme“. Bitte die App dorthin ziehen und von dort starten, dann klappt das Update automatisch.',
+  volume: 'Projection Studio läuft direkt aus dem DMG. Bitte die App in den Ordner „Programme“ ziehen und von dort starten, dann klappt das Update automatisch.',
+  readonly: 'Projection Studio darf an seinem Ort nicht ersetzt werden (keine Schreibrechte). Bitte die neue Version von Hand installieren.',
+  nobundle: 'Das App-Bundle wurde nicht gefunden. Bitte die neue Version von Hand installieren.',
+  portable: 'Die portable Version kann sich nicht selbst ersetzen. Bitte die neue Datei laden und die alte damit ersetzen.',
+};
 
 function run(cmd, args) {
   return new Promise((resolve, reject) => {
@@ -54,86 +119,140 @@ function run(cmd, args) {
   });
 }
 
-async function installMac(zipFile, tmp) {
+/** Ungesicherte Änderungen sofort in die automatische Sicherung schreiben (sonst bis zu 1,5 s Verzug). */
+async function flushAutosave(win) {
+  if (!win || win.isDestroyed()) return;
+  await Promise.race([
+    win.webContents.executeJavaScript('window.flushAutosave ? window.flushAutosave() : null', true).catch(() => {}),
+    new Promise((r) => setTimeout(r, 3000)),
+  ]);
+}
+
+async function installMac(zipFile, win) {
   const bundle = macBundle();
-  if (!bundle) throw new Error('App-Bundle nicht gefunden');
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'projection-studio-update-'));
   const out = path.join(tmp, 'neu');
   await run('/usr/bin/ditto', ['-x', '-k', zipFile, out]);
   const name = (await fsp.readdir(out)).find((n) => n.endsWith('.app'));
-  if (!name) throw new Error('Update enthält keine App');
-  const fresh = path.join(out, name);
+  if (!name) throw new Error(tr('Das Update enthält keine App.'));
   // Nach dem Beenden: altes Bundle zur Seite, neues hinein, bei Fehler zurück, dann neu starten.
   const script = path.join(tmp, 'update.sh');
   await fsp.writeFile(script, `#!/bin/sh
-APP="$1"; NEW="$2"; PID="$3"
+APP="$1"; NEW="$2"; PID="$3"; TMP="$4"; ZIP="$5"
 while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
 rm -rf "$APP.alt"
 if mv "$APP" "$APP.alt" && /usr/bin/ditto "$NEW" "$APP"; then
   rm -rf "$APP.alt"
+  rm -f "$ZIP"
 else
   rm -rf "$APP"; mv "$APP.alt" "$APP"
 fi
 /usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null
 /usr/bin/open "$APP"
-rm -rf "${tmp}"
+rm -rf "$TMP"
 `, { mode: 0o755 });
-  spawn('/bin/sh', [script, bundle, fresh, String(process.pid)], { detached: true, stdio: 'ignore' }).unref();
+  await flushAutosave(win);
+  spawn('/bin/sh', [script, bundle, path.join(out, name), String(process.pid), tmp, zipFile], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
 }
 
-function installWin(exe) {
-  spawn(exe, [], { detached: true, stdio: 'ignore' }).unref();
+async function installWin(exe, win) {
+  await flushAutosave(win);
+  // --updated: der Installer überspringt Begrüßung und Ordnerwahl und nimmt den bisherigen Ort.
+  spawn(exe, ['--updated'], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
+}
+
+// UPDATE_TEST_YES: Abfragen im automatischen Test (test/e2e/mac-update.mjs) mit der Standardtaste beantworten.
+const box = (win, opts) => (process.env.UPDATE_TEST_YES ? Promise.resolve({ response: opts.defaultId ?? 0 })
+  : win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
+
+/** Kein automatisches Ersetzen möglich: Hinweis mit Download-Link. */
+async function offerManual(win, feed, info, reason) {
+  const r = await box(win, {
+    type: 'info',
+    message: `${tr('Projection Studio')} ${info.version} ${tr('ist verfügbar.')}`,
+    detail: tr(BLOCKER_TEXT[reason]),
+    buttons: [tr('Download öffnen'), tr('Abbrechen')],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (r.response === 0) shell.openExternal(manualDownloadUrl(feed, platform, reason === 'portable'));
 }
 
 /**
  * Nach Updates suchen.
- * manual = true: auch "keine neue Version" und Fehler melden (Menüpunkt).
+ * manual = true (Menüpunkt): auch „aktuell“ und Fehler melden, übersprungene Versionen trotzdem anbieten.
+ * manual = false (Start): höchstens alle 24 h, still bei Fehlern, übersprungene Version nicht erneut anbieten.
  */
 export async function checkForUpdates(win, manual = false) {
-  if (busy) return;
-  const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
-  const feed = await feedUrl();
-  if (!platform || !feed || (!app.isPackaged && !process.env.UPDATE_TEST)) {
-    if (manual) dialog.showMessageBox(win, { type: 'info', message: 'Updates sind in dieser Version nicht verfügbar.' });
+  const feed = updateFeed();
+  if (busy) {
+    if (manual) box(win, { type: 'info', message: tr('Das Update wird bereits geladen.') });
     return;
   }
+  if (!platform || !feed || (!app.isPackaged && !process.env.UPDATE_TEST)) {
+    if (manual) box(win, { type: 'info', message: tr('Updates sind in dieser Version nicht verfügbar.') });
+    return;
+  }
+  const prefs = await loadUpdateSettings();
+  if (!manual && !autoCheckDue(prefs.lastCheck)) return;
   busy = true;
-  const tmp = path.join(os.tmpdir(), `projection-studio-update-${Date.now()}`);
   try {
     const res = await net.fetch(feed, { cache: 'no-store' });
-    if (!res.ok) throw new Error(res.status === 404 ? 'Keine Update-Informationen gefunden. Ist das Repository öffentlich?' : `Server antwortet mit ${res.status}`);
+    if (!res.ok) throw new Error(res.status === 404 ? tr('Keine Update-Informationen gefunden.') : `${tr('Server antwortet mit')} ${res.status}`);
     const info = await res.json();
+    await saveUpdateSettings({ lastCheck: Date.now() });
     const current = app.getVersion();
     if (!isNewer(info.version, current)) {
-      if (manual) await dialog.showMessageBox(win, { type: 'info', message: 'Projection Studio ist auf dem neuesten Stand.', detail: `Version ${current}` });
+      if (manual) await box(win, { type: 'info', message: tr('Projection Studio ist auf dem neuesten Stand.'), detail: `${tr('Version')} ${current}` });
       return;
     }
+    if (!manual && prefs.skip === info.version) return;
     const file = pickFile(info, platform);
-    if (!file) throw new Error('Für dieses System gibt es keine Update-Datei.');
-    const ask = await dialog.showMessageBox(win, {
+    if (!file) throw new Error(tr('Für dieses System gibt es keine Update-Datei.'));
+    const blocker = portable() ? 'portable' : platform === 'mac' ? macBlocker() : null;
+    if (blocker) { await offerManual(win, feed, info, blocker); return; }
+
+    const buttons = [tr('Update installieren'), tr('Später')];
+    if (!manual) buttons.push(tr('Diese Version überspringen'));
+    const ask = await box(win, {
       type: 'info',
-      message: `Projection Studio ${info.version} ist verfügbar.`,
-      detail: `Installiert ist ${current}.${info.notes ? `\n\n${info.notes}` : ''}\n\nDas Update wird im Hintergrund geladen. Danach startet die App neu, das Projekt ist gesichert.`,
-      buttons: ['Jetzt aktualisieren', 'Später'],
+      message: tr('Eine neue Version von Projection Studio ist verfügbar.'),
+      detail: `${tr('Neu')}: ${info.version} · ${tr('Installiert')}: ${current}`
+        + (info.notes ? `\n\n${info.notes}` : '')
+        + `\n\n${tr('Das Update wird im Hintergrund geladen, man kann weiterarbeiten. Danach startet die App neu, das Projekt bleibt erhalten.')}`,
+      buttons,
       defaultId: 0,
       cancelId: 1,
     });
+    if (ask.response === 2) { await saveUpdateSettings({ skip: info.version }); return; }
     if (ask.response !== 0) return;
-    await fsp.mkdir(tmp, { recursive: true });
-    const target = path.join(tmp, file.name);
-    const url = new URL(file.name, feed).href;
-    const sha = await download(url, target, (f) => win?.setProgressBar(f));
-    win?.setProgressBar(-1);
-    if (sha !== file.sha256) throw new Error('Die geladene Datei ist beschädigt (Prüfsumme stimmt nicht). Bitte später erneut versuchen.');
-    if (platform === 'mac') await installMac(target, tmp);
-    else installWin(target);
+
+    const target = await fetchUpdate(info, file, feed, win);
+    status(win, tr('Update geladen'));
+    const go = await box(win, {
+      type: 'info',
+      message: `${tr('Projection Studio')} ${info.version} ${tr('ist bereit.')}`,
+      detail: tr('Zum Installieren startet die App neu. Ausgänge und Wiedergabe werden dabei kurz beendet.'),
+      buttons: [tr('Installieren und neu starten'), tr('Später')],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (go.response !== 0) return; // Datei bleibt im Zwischenspeicher, das nächste Mal geht es sofort.
+    if (platform === 'mac') await installMac(target, win);
+    else await installWin(target, win);
   } catch (e) {
-    win?.setProgressBar(-1);
-    fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    win?.setProgressBar?.(-1);
     if (manual) {
-      const r = await dialog.showMessageBox(win, { type: 'warning', message: 'Update nicht möglich', detail: String(e.message || e), buttons: ['OK', 'Download-Seite öffnen'], cancelId: 0 });
-      if (r.response === 1 && feed) shell.openExternal(feed.replace(/\/download\/[^/]+$/, ''));
+      const r = await box(win, {
+        type: 'warning',
+        message: tr('Update nicht möglich'),
+        detail: String(e.message || e),
+        buttons: [tr('OK'), tr('Download-Seite öffnen')],
+        cancelId: 0,
+      });
+      if (r.response === 1) shell.openExternal(releasePageUrl(feed));
     } else {
       console.warn('Update-Prüfung:', e.message || e);
     }

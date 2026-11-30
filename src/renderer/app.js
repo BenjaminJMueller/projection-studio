@@ -1976,14 +1976,21 @@ async function applyProject(data) {
 }
 
 let autosaveTimer;
+async function writeAutosave() {
+  const { userData } = await api.paths();
+  await api.writeFile(`${userData}/autosave.kalib.json`, serialize());
+}
 function markDirty() {
   S.dirty = true;
   clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(async () => {
-    const { userData } = await api.paths();
-    api.writeFile(`${userData}/autosave.kalib.json`, serialize());
-  }, 1500);
+  autosaveTimer = setTimeout(writeAutosave, 1500);
 }
+// Vor dem Neustart für ein Update: ausstehende Sicherung sofort schreiben (vom Hauptprozess aufgerufen).
+window.flushAutosave = async () => {
+  if (!S.dirty) return;
+  clearTimeout(autosaveTimer);
+  await writeAutosave();
+};
 
 // ------------------------------------------------------------------ Blending + Export
 async function computeBlend() {
@@ -2308,6 +2315,7 @@ function applyLang(l) {
   broadcast();
 }
 api.onLangChanged((l) => applyLang(l));
+api.onUpdateStatus((text) => toast(text));
 
 // Start: letzte Sitzung wiederherstellen, sonst Beispielmodell laden
 (async function start() {

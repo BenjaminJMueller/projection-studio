@@ -17,6 +17,7 @@
   "author": "Benny",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
+  "updateFeed": "https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/latest.json",
   "dependencies": {
     "qrcode": "^1.5.4",
     "selfsigned": "^2.4.1",
@@ -69,6 +70,7 @@
       "artifactName": "Projection-Studio-mac.${ext}"
     },
     "dmg": {
+      "title": "Projection Studio ${version}",
       "window": { "width": 640, "height": 520 },
       "iconSize": 80,
       "contents": [

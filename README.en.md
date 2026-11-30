@@ -164,7 +164,7 @@ Tested in the real installation (November 2026): MacBook Pro with M4 Pro, 8 × E
 Known limitations:
 
 - The Mac app is not signed or notarised by Apple, so the first launch needs a workaround (see below).
-- No automatic updates.
+- Updates: on Windows with the installer not yet tried on a real computer (macOS: automated test at GitHub). The portable Windows version only updates manually.
 - Performance with 8 projectors on 2 × 4K (let alone 16) has not yet been measured on the target machine. The app shows the frame rate per output.
 - *Mouse follows* and switching between displays have not yet been tried on real hardware under macOS and Windows.
 - The TouchDesigner integration is tested against a mock of the TD API, and only partly on a real installation.
@@ -205,7 +205,11 @@ xattr -dr com.apple.quarantine "/Applications/Projection Studio.app"
 
 On Windows, SmartScreen may complain. Click *More info* and then *Run anyway*.
 
-An auto-updater is built in but switched off. To use it, put the address of a publicly reachable `latest.json` under `updateFeed` in `package.json`. The build already produces that file.
+### Updates
+
+macOS: *Projection Studio → Check for updates …*, Windows: *Help → Check for updates …*. The app also checks on start, at most once a day; there are no other background requests. If there is a new version, the app downloads it in the background on request, verifies the checksum and then restarts. The project is kept. On macOS the *Open Anyway* step is not needed again. For this the app has to be in the *Applications* folder and started from there. The version number is shown in the DMG window and in the DMG name.
+
+After an update macOS may ask again for camera, microphone and local network access, because the app is not signed by Apple. Versions up to 1.0.44 do not have the update check yet; update those once by hand.
 
 ## TouchDesigner
 

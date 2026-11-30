@@ -41,6 +41,12 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}"; fi
           npm version "$V" --no-git-tag-version --allow-same-version
+      - name: Versionsnummer ins DMG-Fenster schreiben
+        if: runner.os == 'macOS'
+        run: |
+          CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          if [ -x "$CHROME" ]; then export CHROMIUM_PATH="$CHROME"; else npx playwright install chromium; fi
+          node scripts/dmg/render.mjs "$(node -p "require('./package.json').version")"
       - name: Build
         run: npm run dist
         env:
@@ -54,7 +60,7 @@ jobs:
             dist/*.exe
           if-no-files-found: error
 
-  # Mehrrechner-Verbund auf echtem macOS: eigene Programm-UUID, Signatur, Firewall, Verbindung über LAN.
+  # Mehrrechner-Verbund und Update auf echtem macOS: eigene Programm-UUID, Signatur, Firewall, LAN; App ersetzen.
   # Blockiert das Release nicht, das Ergebnis steht in der Zusammenfassung des Laufs.
   mac-network:
     needs: test
@@ -70,6 +76,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Verbund-Test mit Firewall
         run: node test/e2e/mac-network.mjs "dist/mac-arm64/Projection Studio.app" test-output
+      - name: Update-Test (laden, prüfen, App ersetzen, neu starten)
+        if: always()
+        run: node test/e2e/mac-update.mjs "dist/mac-arm64/Projection Studio.app" test-output
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: mac-network, path: test-output/ }

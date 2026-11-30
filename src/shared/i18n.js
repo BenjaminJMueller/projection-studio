@@ -178,6 +178,33 @@ const EN = {
   'Datei': 'File', 'Projekt öffnen …': 'Open project …', 'Speichern': 'Save', 'Speichern unter …': 'Save as …', 'Für TouchDesigner exportieren …': 'Export for TouchDesigner …',
   'Beenden': 'Quit', 'Bearbeiten': 'Edit', 'Ausschneiden': 'Cut', 'Kopieren': 'Copy', 'Einfügen': 'Paste', 'Ausgänge öffnen': 'Open outputs', 'Ausgänge schließen': 'Close outputs',
   'Nach Updates suchen …': 'Check for updates …', 'Bildschirm nicht gefunden': 'Display not found',
+  // ---- App-Menü (macOS) und Updates
+  'Über Projection Studio': 'About Projection Studio', 'Dienste': 'Services', 'Projection Studio ausblenden': 'Hide Projection Studio',
+  'Andere ausblenden': 'Hide Others', 'Alle einblenden': 'Show All', 'Projection Studio beenden': 'Quit Projection Studio',
+  'Download fehlgeschlagen': 'Download failed', 'Update wird geladen …': 'Downloading update …', 'Update geladen': 'Update downloaded',
+  'Die geladene Datei ist beschädigt (Prüfsumme stimmt nicht). Bitte später erneut versuchen.': 'The downloaded file is damaged (checksum mismatch). Please try again later.',
+  'Das Update enthält keine App.': 'The update contains no app.',
+  'Projection Studio läuft nicht aus dem Ordner „Programme“. Bitte die App dorthin ziehen und von dort starten, dann klappt das Update automatisch.':
+    'Projection Studio is not running from the Applications folder. Move the app there and start it from there, then updates install automatically.',
+  'Projection Studio läuft direkt aus dem DMG. Bitte die App in den Ordner „Programme“ ziehen und von dort starten, dann klappt das Update automatisch.':
+    'Projection Studio is running directly from the DMG. Move the app to the Applications folder and start it from there, then updates install automatically.',
+  'Projection Studio darf an seinem Ort nicht ersetzt werden (keine Schreibrechte). Bitte die neue Version von Hand installieren.':
+    'Projection Studio cannot be replaced in its current location (no write permission). Please install the new version manually.',
+  'Das App-Bundle wurde nicht gefunden. Bitte die neue Version von Hand installieren.': 'The app bundle was not found. Please install the new version manually.',
+  'Die portable Version kann sich nicht selbst ersetzen. Bitte die neue Datei laden und die alte damit ersetzen.':
+    'The portable version cannot replace itself. Please download the new file and replace the old one with it.',
+  'ist verfügbar.': 'is available.', 'ist bereit.': 'is ready.', 'Download öffnen': 'Open download',
+  'Das Update wird bereits geladen.': 'The update is already downloading.', 'Updates sind in dieser Version nicht verfügbar.': 'Updates are not available in this version.',
+  'Keine Update-Informationen gefunden.': 'No update information found.', 'Server antwortet mit': 'Server responded with',
+  'Projection Studio ist auf dem neuesten Stand.': 'Projection Studio is up to date.', 'Version': 'Version',
+  'Für dieses System gibt es keine Update-Datei.': 'There is no update file for this system.',
+  'Update installieren': 'Install update', 'Später': 'Later', 'Diese Version überspringen': 'Skip this version',
+  'Eine neue Version von Projection Studio ist verfügbar.': 'A new version of Projection Studio is available.', 'Neu': 'New', 'Installiert': 'Installed',
+  'Das Update wird im Hintergrund geladen, man kann weiterarbeiten. Danach startet die App neu, das Projekt bleibt erhalten.':
+    'The update downloads in the background while you keep working. The app then restarts and your project is kept.',
+  'Zum Installieren startet die App neu. Ausgänge und Wiedergabe werden dabei kurz beendet.': 'The app restarts to install. Outputs and playback stop briefly.',
+  'Installieren und neu starten': 'Install and restart', 'Update nicht möglich': 'Update not possible', 'OK': 'OK', 'Download-Seite öffnen': 'Open download page',
+  'Update wird geladen … {0} %': 'Downloading update … {0} %',
   // ---- Objektive, Solver
   'Epson EB-535W – 1080p-Signal (16:9 im 16:10-Panel)': 'Epson EB-535W – 1080p signal (16:9 in 16:10 panel)',
   'Epson EB-535W – natives WXGA-Signal (1280x800)': 'Epson EB-535W – native WXGA signal (1280x800)', 'Wurfverhältnis 0,48 (Wide) bis 0,65 (Tele, digitaler Zoom). Offset 9,51:-1 → Achse liegt ca. 12 % der Bildhöhe unter dem Bild.':
