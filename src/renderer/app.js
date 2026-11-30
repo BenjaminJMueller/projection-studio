@@ -151,6 +151,7 @@ worker.onmessage = (e) => {
 // ------------------------------------------------------------------ Ansichten
 const view = new View3D($('#view3d'), {
   onPick: (world, snapped) => onModelPick(world, snapped),
+  onSelectPoint: (id) => { selectPoint(id); mouseToPointSoon(activePoint()); },
   onHover: () => {},
 });
 const preview = new Preview($('#preview3d'), $('#preview2d'), {
@@ -357,6 +358,7 @@ function refresh(light = false) {
     if (A().enabled) syncAudio();
     syncToolToggles();
     view.calibrating = S.mode === 'calibrate' || !!S.pickCenter; // Einrast-Ecken nur beim Punkte-Setzen zeigen
+    view.addMode = S.pendingAdd || !!S.pickCenter; // nach „+“ setzt jeder Klick einen neuen Punkt
     view.update(S.project, S.activeId, S.activePointId, S.pendingRepick, showSuggest() ? S.results[S.activeId]?.candidates : null);
     preview.mode = previewMode();
     preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, blendImg: blendImgFor(S.activeId) });
