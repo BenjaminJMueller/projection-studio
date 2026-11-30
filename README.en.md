@@ -8,7 +8,7 @@ Projection Studio is a tool for 3D projection mapping on macOS and Windows. It d
 
 > Beta: Projection Studio grew out of one specific installation and has been tried there, but hardly anywhere else. Bugs and gaps are likely, see [Features and limits](#features-and-limits). If it still helps someone with their own project, I'm glad.
 
-Download: [macOS (.dmg)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-mac.dmg) · [Windows, installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, portable (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [installation notes](#installation)
+Download: [macOS (.dmg, on the latest release page)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, portable (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [installation notes](#installation)
 
 The interface is in German by default. Switch to English under *View → Language* (Ansicht → Sprache) or in the help popover (?).
 
@@ -207,7 +207,7 @@ On Windows, SmartScreen may complain. Click *More info* and then *Run anyway*.
 
 ### Updates
 
-macOS: *Projection Studio → Check for updates …*, Windows: *Help → Check for updates …*. The app also checks on start, at most once a day; there are no other background requests. If there is a new version, the app downloads it in the background on request, verifies the checksum and then restarts. The project is kept. On macOS the *Open Anyway* step is not needed again. For this the app has to be in the *Applications* folder and started from there. The version number is shown in the DMG window and in the DMG name.
+macOS: *Projection Studio → Check for updates …*, Windows: *Help → Check for updates …*. The app also checks on start, at most once a day; there are no other background requests. If there is a new version, the app downloads it in the background on request, verifies the checksum and then restarts. The project is kept. On macOS the *Open Anyway* step is not needed again. For this the app has to be in the *Applications* folder and started from there. The version number is shown in the DMG window and in the DMG file name.
 
 After an update macOS may ask again for camera, microphone and local network access, because the app is not signed by Apple. Versions up to 1.0.44 do not have the update check yet; update those once by hand.
 

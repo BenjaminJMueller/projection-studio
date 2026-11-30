@@ -43,8 +43,10 @@ export function macInstallBlocker(bundlePath, writable) {
 }
 
 /** Datei zum Herunterladen von Hand (gleicher Ordner wie latest.json). */
+// Das DMG trägt die Versionsnummer im Namen, dafür gibt es keinen festen Link: macOS bekommt die Release-Seite.
 export function manualDownloadUrl(feed, platform, portable = false) {
-  const name = platform === 'mac' ? 'Projection-Studio-mac.dmg' : portable ? 'Projection-Studio-Portable.exe' : 'Projection-Studio-Setup.exe';
+  if (platform === 'mac') return releasePageUrl(feed);
+  const name = portable ? 'Projection-Studio-Portable.exe' : 'Projection-Studio-Setup.exe';
   return new URL(name, feed).href;
 }
 
