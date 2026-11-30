@@ -262,3 +262,5 @@ test/           Tests und Testvideo
 ## Lizenz
 
 [PolyForm Noncommercial 1.0.0](LICENSE): Nutzen, Verändern und Weitergeben ist für nicht-kommerzielle Zwecke erlaubt, z. B. in Lehre, Forschung, privat oder durch gemeinnützige Einrichtungen und Behörden. Kommerzielle Nutzung nur nach Absprache. three.js steht unter MIT-Lizenz.
+
+© 2026 Prof. Dr.-Ing. Benjamin Müller
