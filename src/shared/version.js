@@ -20,3 +20,35 @@ export function pickFile(info, platform) {
   if (!f || !/^[\w.-]+$/.test(f.name || '') || !/^[0-9a-f]{64}$/.test(f.sha256 || '')) return null;
   return f;
 }
+
+/** Automatische Prüfung beim Start höchstens einmal pro Intervall (Standard 24 h). */
+export const AUTO_CHECK_MS = 24 * 3600 * 1000;
+export function autoCheckDue(lastCheck, now = Date.now(), interval = AUTO_CHECK_MS) {
+  const t = Number(lastCheck) || 0;
+  return !(t > 0 && t <= now && now - t < interval);
+}
+
+/**
+ * Kann die laufende Mac-App an ihrem Ort ersetzt werden?
+ * Liefert null oder den Grund: 'translocated' (direkt aus „Downloads“ o. ä. gestartet, macOS hat sie
+ * in einen schreibgeschützten Ort verschoben), 'volume' (läuft aus dem DMG), 'readonly' (kein Schreibrecht),
+ * 'nobundle' (kein .app-Bundle gefunden).
+ */
+export function macInstallBlocker(bundlePath, writable) {
+  if (!bundlePath) return 'nobundle';
+  if (bundlePath.includes('/AppTranslocation/')) return 'translocated';
+  if (bundlePath.startsWith('/Volumes/')) return 'volume';
+  if (!writable) return 'readonly';
+  return null;
+}
+
+/** Datei zum Herunterladen von Hand (gleicher Ordner wie latest.json). */
+export function manualDownloadUrl(feed, platform, portable = false) {
+  const name = platform === 'mac' ? 'Projection-Studio-mac.dmg' : portable ? 'Projection-Studio-Portable.exe' : 'Projection-Studio-Setup.exe';
+  return new URL(name, feed).href;
+}
+
+/** Release-Seite zur Update-Information (…/releases/latest/download/latest.json -> …/releases/latest). */
+export function releasePageUrl(feed) {
+  return String(feed).replace(/\/download\/[^/]+$/, '');
+}

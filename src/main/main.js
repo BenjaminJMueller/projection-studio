@@ -313,7 +313,21 @@ ipcMain.handle('osc:send', (_e, { host, port, address, args }) => new Promise((r
 function buildMenu() {
   const send = (cmd) => () => mainWin?.webContents.send('menu', cmd);
   const template = [
-    ...(isMac ? [{ role: 'appMenu' }] : []),
+    ...(isMac ? [{
+      label: app.name,
+      submenu: [
+        { role: 'about', label: tr('Über Projection Studio') },
+        ...(updatesEnabled() ? [{ label: tr('Nach Updates suchen …'), click: () => checkForUpdates(mainWin, true) }] : []),
+        { type: 'separator' },
+        { role: 'services', label: tr('Dienste') },
+        { type: 'separator' },
+        { role: 'hide', label: tr('Projection Studio ausblenden') },
+        { role: 'hideOthers', label: tr('Andere ausblenden') },
+        { role: 'unhide', label: tr('Alle einblenden') },
+        { type: 'separator' },
+        { role: 'quit', label: tr('Projection Studio beenden') },
+      ],
+    }] : []),
     {
       label: tr('Datei'),
       submenu: [
@@ -359,7 +373,8 @@ function buildMenu() {
       submenu: [
         { label: tr('Einführung anzeigen'), click: send('onboarding') },
         { type: 'separator' },
-        ...(updatesEnabled() ? [{ label: tr('Nach Updates suchen …'), click: () => checkForUpdates(mainWin, true) }] : []),
+        // macOS: im App-Menü (wie gewohnt), Windows: hier im Hilfe-Menü
+        ...(!isMac && updatesEnabled() ? [{ label: tr('Nach Updates suchen …'), click: () => checkForUpdates(mainWin, true) }] : []),
         { label: `Version ${app.getVersion()}`, enabled: false },
       ],
     },
@@ -375,7 +390,8 @@ app.whenReady().then(async () => {
   startCluster();
   buildMenu();
   createMainWindow();
-  setTimeout(() => checkForUpdates(mainWin, false), 5000);
+  // Eine Update-Prüfung beim Start (höchstens alle 24 h), danach keine Abfragen im Hintergrund.
+  setTimeout(() => checkForUpdates(mainWin, false), 8000);
   screen.on('display-added', () => { mainWin?.webContents.send('displays:changed'); cluster?.displaysChanged?.(); });
   screen.on('display-removed', () => { mainWin?.webContents.send('displays:changed'); cluster?.displaysChanged?.(); });
   // Auflösung oder Anordnung geändert: Ausgabefenster wieder bildschirmfüllend setzen

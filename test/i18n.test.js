@@ -66,3 +66,13 @@ test('Neue Texte: Gesamtausgleich', () => {
   assert.equal(tr('2 Kamera-Standort(e) · Kamera 0,32 px'), '2 camera position(s) · camera 0,32 px');
   setLang('de');
 });
+
+test('Update-Texte sind übersetzt', () => {
+  setLang('en');
+  for (const t of ['Nach Updates suchen …', 'Eine neue Version von Projection Studio ist verfügbar.', 'Update installieren', 'Diese Version überspringen',
+    'Installieren und neu starten', 'Projection Studio ist auf dem neuesten Stand.', 'Über Projection Studio', 'Projection Studio beenden']) {
+    assert.notEqual(tr(t), t, t);
+  }
+  assert.equal(tr('Update wird geladen … 42 %'), 'Downloading update … 42 %');
+  setLang('de');
+});

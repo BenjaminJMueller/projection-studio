@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('api', {
   onOutputConfig: on('output:config'),
   onOutputClosed: on('output:closed'),
   onMenu: on('menu'),
+  onUpdateStatus: on('update:status'),
   onDisplaysChanged: on('displays:changed'),
   clusterGet: () => ipcRenderer.invoke('cluster:get'),
   clusterSetRole: (role) => ipcRenderer.invoke('cluster:setRole', role),

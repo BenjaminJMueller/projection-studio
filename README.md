@@ -162,7 +162,7 @@ Getestet in der echten Installation (November 2026): MacBook Pro mit M4 Pro, 8 �
 Bekannte Grenzen:
 
 - Die Mac-App ist nicht von Apple signiert und beglaubigt, beim ersten Start ist ein Umweg nötig (siehe unten).
-- Kein automatisches Update.
+- Updates: unter Windows mit dem Installer noch nicht auf einem echten Rechner erprobt (macOS: automatischer Test bei GitHub). Die portable Windows-Version lädt Updates nur von Hand.
 - Die Leistung mit 8 Projektoren an 2 × 4K (und erst recht mit 16) ist auf dem Zielrechner noch nicht gemessen. Die App zeigt die Bildrate je Ausgang an.
 - *Maus springt mit* und der Wechsel zwischen Bildschirmen sind auf echter Hardware unter macOS und Windows noch nicht erprobt.
 - Das Zusammenspiel mit TouchDesigner ist mit einem Nachbau der TD-Schnittstelle getestet, an einer echten Installation nur teilweise.
@@ -203,7 +203,11 @@ xattr -dr com.apple.quarantine "/Applications/Projection Studio.app"
 
 Unter Windows meldet sich eventuell SmartScreen. Dann auf *Weitere Informationen* und *Trotzdem ausführen* klicken.
 
-Ein Auto-Update ist eingebaut, aber ausgeschaltet. Wer es nutzen will, trägt in `package.json` unter `updateFeed` die Adresse einer öffentlich erreichbaren `latest.json` ein. Die Datei erzeugt der Build schon mit.
+### Updates
+
+macOS: *Projection Studio → Nach Updates suchen …*, Windows: *Hilfe → Nach Updates suchen …*. Zusätzlich schaut die App beim Start nach, höchstens einmal am Tag, sonst gibt es keine Abfragen im Hintergrund. Gibt es eine neue Version, lädt die App sie auf Wunsch im Hintergrund, prüft die Prüfsumme und startet danach neu. Das Projekt bleibt erhalten. Unter macOS ist der Umweg über *Dennoch öffnen* dabei nicht noch einmal nötig. Die App muss dafür im Ordner *Programme* liegen und von dort gestartet werden. Die Versionsnummer steht im DMG-Fenster und im Namen des DMG.
+
+Nach einem Update kann macOS noch einmal nach Kamera, Mikrofon und lokalem Netzwerk fragen, weil die App nicht von Apple signiert ist. Versionen bis 1.0.44 haben die Update-Suche noch nicht, dort einmal von Hand aktualisieren.
 
 ## TouchDesigner
 
