@@ -2,7 +2,7 @@
 // Nachbarprojektor oder (erster Projektor) über grobe Punkte von Hand, dann werden Projektor und
 // Kamera gemeinsam gelöst. Testmuster (Gray-Code), Schärfe- und Bewegungsprüfung, mehrere Standorte.
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
-import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, SHARP_LIMIT } from '../shared/graycode.js';
+import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, whiteChange, SHARP_LIMIT } from '../shared/graycode.js';
 import { Camera, listCameras } from './camera.js';
 import { projectPoint } from '../core/solver.js';
 
@@ -243,9 +243,7 @@ export function createCamcal(h) {
     // Bewegt? Weiß am Ende mit Weiß am Anfang vergleichen
     await g(showOrFail([p.id], { kind: 'white' })); await pause(W.settle);
     const white1 = await grab(W.simulated ? 1 : 2);
-    let d = 0, r = 0;
-    for (let i = 0; i < white1.length; i += 5) { const rg = white0[i] - dec.black[i]; if (rg >= 12) { d += Math.abs(white1[i] - white0[i]); r += rg; } }
-    return { dec, moved: r > 0 && d / r > 0.08, white: white0 };
+    return { dec, moved: whiteChange(white0, white1, dec.black) > 0.08, white: white0 };
   }
 
   /** Aufnehmen mit Schärfe-, Bewegungs- und Plausibilitätsprüfung; greift bei Unschärfe selbst ein. */
