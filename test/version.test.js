@@ -36,7 +36,7 @@ test('Mac-App nur an beschreibbarem, festem Ort ersetzen', () => {
 
 test('Download-Adressen aus der Update-Adresse', () => {
   const feed = 'https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/latest.json';
-  assert.equal(manualDownloadUrl(feed, 'mac'), 'https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-mac.dmg');
+  assert.equal(manualDownloadUrl(feed, 'mac'), 'https://github.com/BenjaminJMueller/projection-studio/releases/latest');
   assert.equal(manualDownloadUrl(feed, 'win'), 'https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe');
   assert.equal(manualDownloadUrl(feed, 'win', true), 'https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe');
   assert.equal(releasePageUrl(feed), 'https://github.com/BenjaminJMueller/projection-studio/releases/latest');
@@ -49,7 +49,8 @@ test('Update-Adresse und Release liefern dieselben Dateinamen', () => {
   assert.equal(pkg.build.mac.artifactName.replace('${ext}', 'zip'), 'Projection-Studio-mac.zip');
   assert.ok(pkg.build.mac.target.some((t) => t.target === 'zip'), 'macOS-ZIP wird gebaut (Update-Datei)');
   assert.equal(pkg.build.nsis.artifactName.replace('${ext}', 'exe'), 'Projection-Studio-Setup.exe');
-  assert.match(pkg.build.dmg.title, /\$\{version\}/, 'Versionsnummer im DMG-Namen');
+  assert.match(pkg.build.dmg.title, /\$\{version\}/, 'Versionsnummer im DMG-Volume');
+  assert.match(pkg.build.dmg.artifactName, /\$\{version\}/, 'Versionsnummer im DMG-Dateinamen');
   const wf = fs.readFileSync(new URL('../.github/workflows/build.yml', import.meta.url), 'utf8');
   assert.match(wf, /mac: f\("Projection-Studio-mac\.zip"\)/);
   assert.match(wf, /win: f\("Projection-Studio-Setup\.exe"\)/);

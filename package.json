@@ -71,6 +71,7 @@
     },
     "dmg": {
       "title": "Projection Studio ${version}",
+      "artifactName": "Projection-Studio-${version}-mac.${ext}",
       "window": { "width": 640, "height": 520 },
       "iconSize": 80,
       "contents": [

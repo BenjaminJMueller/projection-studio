@@ -8,7 +8,7 @@ Projection Studio ist ein Werkzeug für 3D-Projection-Mapping auf macOS und Wind
 
 > Beta: Projection Studio ist an einem konkreten Aufbau entstanden und dort erprobt, auf anderen Systemen aber noch wenig. Fehler und Lücken sind wahrscheinlich, siehe [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen). Wenn es trotzdem jemandem bei einem eigenen Projekt weiterhilft, freue ich mich.
 
-Herunterladen: [macOS (.dmg)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-mac.dmg) · [Windows, Installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, ohne Installation (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [Hinweise zur Installation](#installation)
+Herunterladen: [macOS (.dmg, auf der Seite der neuesten Version)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, Installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, ohne Installation (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [Hinweise zur Installation](#installation)
 
 ## Hintergrund
 
@@ -205,7 +205,7 @@ Unter Windows meldet sich eventuell SmartScreen. Dann auf *Weitere Informationen
 
 ### Updates
 
-macOS: *Projection Studio → Nach Updates suchen …*, Windows: *Hilfe → Nach Updates suchen …*. Zusätzlich schaut die App beim Start nach, höchstens einmal am Tag, sonst gibt es keine Abfragen im Hintergrund. Gibt es eine neue Version, lädt die App sie auf Wunsch im Hintergrund, prüft die Prüfsumme und startet danach neu. Das Projekt bleibt erhalten. Unter macOS ist der Umweg über *Dennoch öffnen* dabei nicht noch einmal nötig. Die App muss dafür im Ordner *Programme* liegen und von dort gestartet werden. Die Versionsnummer steht im DMG-Fenster und im Namen des DMG.
+macOS: *Projection Studio → Nach Updates suchen …*, Windows: *Hilfe → Nach Updates suchen …*. Zusätzlich schaut die App beim Start nach, höchstens einmal am Tag, sonst gibt es keine Abfragen im Hintergrund. Gibt es eine neue Version, lädt die App sie auf Wunsch im Hintergrund, prüft die Prüfsumme und startet danach neu. Das Projekt bleibt erhalten. Unter macOS ist der Umweg über *Dennoch öffnen* dabei nicht noch einmal nötig. Die App muss dafür im Ordner *Programme* liegen und von dort gestartet werden. Die Versionsnummer steht im DMG-Fenster und im Dateinamen des DMG.
 
 Nach einem Update kann macOS noch einmal nach Kamera, Mikrofon und lokalem Netzwerk fragen, weil die App nicht von Apple signiert ist. Versionen bis 1.0.44 haben die Update-Suche noch nicht, dort einmal von Hand aktualisieren.
 
