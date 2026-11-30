@@ -196,3 +196,24 @@ export function nativeOf(p, project) {
   const spec = id.startsWith('db:') ? PROJECTOR_DB.find((x) => x.id === key) : id.startsWith('custom:') ? project?.projectorTypes?.find((x) => x.id === key) : null;
   return spec?.native || null;
 }
+
+/**
+ * Passt das gemessene Wurfverhältnis (Brennweite / Signalbreite) nicht zum eingestellten Bildmodus,
+ * aber zu einem anderen? Dann ist im Projektormenü wahrscheinlich ein anderer Modus eingestellt
+ * (z. B. Nativ statt Normal: Bild 1,5 × kleiner). Rückgabe: der passende Modus oder null.
+ */
+export function suggestImageMode(p, project, throwRatio) {
+  if (!nativeOf(p, project) || !(throwRatio > 0)) return null;
+  const inRange = (l) => throwRatio >= l.throwMin && throwRatio <= l.throwMax;
+  const cur = p.imageMode || 'fit';
+  if (inRange(lensFor(p, project))) return null;
+  let best = null;
+  for (const [m] of IMAGE_MODES) {
+    if (m === cur) continue;
+    const l = lensFor({ ...p, imageMode: m }, project);
+    if (!inRange(l)) continue;
+    const d = Math.abs(Math.log(throwRatio / l.throwNominal));
+    if (!best || d < best.d) best = { m, d };
+  }
+  return best?.m || null;
+}

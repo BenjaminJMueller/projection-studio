@@ -206,8 +206,13 @@ export class GrayDecoder {
   sharpnessMap(probe = this.assess().probe) {
     const { tx, ty, range, bit } = this.tiles;
     const out = [];
+    // Nur Kacheln mit deutlich Projektorlicht bewerten: an Bildrändern und im Streulicht sind die Streifen
+    // kontrastarm, ohne dass etwas unscharf wäre (sonst rot, wo gar kein Bild ist)
+    let lit = 0, sum = 0;
+    for (let t = 0; t < tx * ty; t++) if (range[t] > 1e-9) { lit++; sum += range[t]; }
+    const min = lit ? 0.35 * (sum / lit) : Infinity;
     for (let t = 0; t < tx * ty; t++) {
-      if (range[t] < 1e-9 || range[t] < (this.litSum / (tx * ty)) * 0.05) { out.push(null); continue; }
+      if (range[t] < 1e-9 || range[t] < min) { out.push(null); continue; }
       let v = Infinity;
       for (let a = 0; a < 2; a++) {
         const n = bit[a].length;
