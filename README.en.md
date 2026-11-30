@@ -104,13 +104,13 @@ For one point: click a corner in the model. With *Mouse follows* on (mouse icon 
 
 Four points give a first solution, six points spread well over the image are ideal. The projection then appears in colour on the model and as an edge image on the projector, so the result can be checked directly. Points that do not fit are marked red or orange. Dashed blue circles suggest places for further points.
 
-Under *Location* you can set roughly where the projector is, with a tolerance from 10 cm to 2 m. Solutions further away than three times the tolerance are discarded, so implausible positions no longer appear. Easiest: after a good calibration choose *Take over* and set a small tolerance. With a mirror, the mirror image of the lens counts, i.e. the spot behind the mirror. The 3D view shows the range as a sphere.
+Under *Location* you can set roughly where the projector is, with a tolerance from 10 cm to 2 m. Solutions further away than three times the tolerance are discarded, so implausible positions no longer appear. Easiest: after a good calibration choose *Take over* and set a small tolerance. With a mirror, the mirror image of the lens counts, i.e. the spot behind the mirror. The 3D view shows the range as a sphere. The position can be fine-tuned with the arrows next to the fields or with ↑/↓: 1 cm per step, with ⇧ 10 cm, with Alt 1 mm.
 
 Alternatively a webcam measures the projector with test patterns (see [Calibration with a camera](#calibration-with-a-camera)). Remaining errors, for example from lens distortion, are corrected in the *Fine correction* tab with a grid and freely placed points.
 
 ### 3. Blend
 
-Masks are created from all calibrated projectors: soft transitions where images overlap, even brightness across the whole surface, and hidden surfaces that are too steep or only hit at a grazing angle. Transition width, gamma, limit angles and the strength of the brightness compensation are adjustable. Custom masks are drawn in the preview as polygons with a soft edge and hide an area or show only that area.
+Masks are created from all calibrated projectors: soft transitions where images overlap, even brightness across the whole surface, and hidden surfaces that are too steep or only hit at a grazing angle. Transition width, gamma, limit angles and the strength of the brightness compensation are adjustable and take effect immediately, in the preview and on the projectors: each output window builds the masks directly on the GPU, no separate compute step is needed. Meanwhile the 3D view shows how the projectors share the surface: mixed colours by share, blend zones hatched, the centre of each blend as a bright line. The width refers to the visible image, so it behaves the same with *Zoom* and *Native* as with *Normal*. Custom masks are drawn in the preview as polygons with a soft edge and hide an area or show only that area.
 
 ### 4. Output
 

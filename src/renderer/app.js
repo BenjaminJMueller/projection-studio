@@ -6,7 +6,8 @@ import { projectPoint, suggestNextImageRegion } from '../core/solver.js';
 import { exportProjector } from '../core/export.js';
 import { View3D } from './view3d.js';
 import { Preview } from './preview.js';
-import { computeBlendMasks } from './blend.js';
+import { computeBlendMasks, blendPreview } from './blend.js';
+import { geometryKey, paramKey } from '../shared/blendgpu.js';
 import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
 import { fileUrl, targetTime, playState, totalDuration, locate, startOf, seekState } from '../shared/playback.js';
@@ -47,11 +48,9 @@ const S = {
   results: {}, // projectorId -> { warnings, quality, suggest, message }
   displays: [],
   openOutputs: new Set(),
-  blendImages: {}, // projectorId -> { url, canvas }
   dirty: false,
   mode: 'calibrate',
   ui: {},
-  blendStatus: '',
   play: { playing: false, startedAt: 0, pausedAt: 0, loop: true },
   videoInfo: null,
   calTab: 'points', // 'points' | 'warp'
@@ -74,7 +73,10 @@ const activePoint = () => active()?.points.find((x) => x.id === S.activePointId)
 function snapshot() {
   return JSON.stringify(S.project.projectors.map((p) => ({ id: p.id, points: p.points, masks: p.masks, nextPointId: p.nextPointId, centerHint: p.centerHint || null, warp: p.warp || null, output: p.output, quadrant: p.quadrant, positionPrior: p.positionPrior || null, imageMode: p.imageMode || 'fit' })));
 }
+let stepUndoAt = 0;
 function pushUndo() {
+  // Pfeile am Zahlenfeld: eine Folge schneller Schritte ist ein Rückgängig-Schritt
+  if (stepping) { const now = performance.now(), cont = now - stepUndoAt < 1200; stepUndoAt = now; if (cont) return; }
   undoStack.push({ snap: snapshot(), activeId: S.activeId, activePointId: S.activePointId });
   if (undoStack.length > 300) undoStack.shift();
   redoStack.length = 0;
@@ -317,7 +319,7 @@ function setMode(m) {
   for (const x of MODES) document.body.classList.toggle(`mode-${x}`, x === m);
   document.querySelectorAll('#modes button').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-selected', String(b.dataset.mode === m)); });
   if (m !== 'calibrate') { S.pendingRepick = false; S.pendingAdd = false; S.pickCenter = false; }
-  if (m !== 'blend') S.activeMaskId = null;
+  if (m !== 'blend') S.activeMaskId = null; else S.blendSeen = true;
   refresh();
 }
 /** Vorschläge nur zeigen, solange noch Punkte fehlen oder die Lösung unsicher ist (die Anleitung erklärt sie dann). */
@@ -328,7 +330,7 @@ function showSuggest() {
 function previewMode() {
   if (warpEditing()) return 'warp';
   if (S.mode === 'blend') return S.activeMaskId ? 'masks' : 'blend';
-  if (S.mode === 'output') return Object.keys(S.blendImages).length ? 'blend' : 'points';
+  if (S.mode === 'output') return S.project.view.showMask ? 'blend' : 'points';
   return 'points';
 }
 
@@ -357,9 +359,10 @@ function refresh(light = false) {
     if (A().enabled) syncAudio();
     syncToolToggles();
     view.calibrating = S.mode === 'calibrate' || !!S.pickCenter; // Einrast-Ecken nur beim Punkte-Setzen zeigen
+    view.blendView = S.mode === 'blend'; // Überblendzonen im Modell zeigen
     view.update(S.project, S.activeId, S.activePointId, S.pendingRepick, showSuggest() ? S.results[S.activeId]?.candidates : null);
     preview.mode = previewMode();
-    preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, blendImg: blendImgFor(S.activeId) });
+    preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, blendImg: preview.mode === 'blend' ? blendPreviewFor(active()) : null });
     $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', {}, `${active().resolution[0]} × ${active().resolution[1]}`));
     $('#btnUndo').disabled = !undoStack.length;
     $('#btnRedo').disabled = !redoStack.length;
@@ -367,18 +370,13 @@ function refresh(light = false) {
   });
 }
 
-const blendImgCache = new Map();
-function blendImgFor(id) {
-  const b = S.blendImages[id];
-  if (!b) return null;
-  let img = blendImgCache.get(b.previewUrl);
-  if (!img) {
-    img = new Image();
-    img.onload = () => refresh(true);
-    img.src = b.previewUrl;
-    blendImgCache.set(b.previewUrl, img);
-  }
-  return img;
+/** Maske des Projektors für die Vorschau, live aus den Reglern (nur neu, wenn sich etwas geändert hat). */
+let blendPrev = { key: '', canvas: null };
+function blendPreviewFor(p) {
+  if (!S.model || !p?.solution || !p.enabled) return null;
+  const key = `${p.id}|${p.resolution}|${paramKey(S.project.blend)}|${JSON.stringify(p.masks || [])}|${geometryKey(S.project)}`;
+  if (key !== blendPrev.key) blendPrev = { key, canvas: blendPreview(S.model, S.project, p) };
+  return blendPrev.canvas;
 }
 
 const nf = (n, d = 1, group = false) => Number(n).toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: group });
@@ -396,7 +394,16 @@ function outputLabel(p) {
 }
 
 // kleine Bausteine
-const put = (sel, ...kids) => $(sel).replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+const put = (sel, ...kids) => {
+  const host = $(sel), a = document.activeElement;
+  // Fokus (und angefangene Eingabe) im neu aufgebauten Bereich behalten, z. B. beim Steppen mit ↑/↓
+  const keep = a?.id && host.contains(a) ? { id: a.id, typed: a.tagName === 'INPUT' && /^(text|number)$/.test(a.type) && a.value !== a.defaultValue ? a.value : null } : null;
+  host.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+  if (keep) {
+    const n = document.getElementById(keep.id);
+    if (n && n !== a) { if (keep.typed != null && 'value' in n) n.value = keep.typed; n.focus({ preventScroll: true }); }
+  }
+};
 function infoBtn(tip) {
   const b = el('button', { class: 'info', 'data-tip': tip, 'aria-label': 'Info', type: 'button' });
   b.innerHTML = icon('info', 14);
@@ -419,8 +426,60 @@ function select(options, value, onchange, attrs = {}) {
   return el('select', { ...attrs, onchange: (e) => onchange(e.target.value) }, ...options.map(([v, l]) => el('option', { value: v, selected: String(v) === String(value) }, l)));
 }
 function input(value, onchange, type = 'text', attrs = {}) {
-  return el('input', { type, value, ...attrs, onchange: (e) => onchange(type === 'number' ? Number(e.target.value) : e.target.value) });
+  const { stepper: st, ...rest } = attrs;
+  const inp = el('input', { type, value, ...rest, onchange: (e) => onchange(type === 'number' ? Number(e.target.value) : e.target.value) });
+  const step = Number(st ?? rest.step);
+  return Number.isFinite(step) && step > 0 && st !== false ? stepField(inp, step, rest) : inp;
 }
+
+/**
+ * Zahlenfeld mit Pfeilen rechts (wie NSStepper unter macOS). Klick oder ↑/↓ ändert um eine Stufe,
+ * mit ⇧ zehnmal gröber, mit ⌥/Alt zehnmal feiner. Gedrückt halten wiederholt.
+ * Der Wert geht über das normale change-Ereignis an das Feld, so gilt dieselbe Prüfung wie beim Tippen.
+ */
+let stepping = false;
+function stepField(inp, step, { min, max } = {}) {
+  // feste Kennung, damit das Feld nach dem Neuaufbau wiedergefunden wird
+  const lbl = inp.getAttribute('aria-label');
+  inp.id ||= lbl ? `num-${lbl.replace(/[^\wäöüß]+/gi, '-')}` : `num-${++stepFieldSeq}`;
+  const id = inp.id;
+  const dec = (x) => { const t = String(x); return t.includes('.') ? t.split('.')[1].length : 0; };
+  const go = (dir, e) => {
+    const n = document.getElementById(id) || inp;
+    const f = e?.shiftKey ? 10 : e?.altKey ? 0.1 : 1;
+    const d = step * f;
+    const cur = Number(String(n.value).replace(',', '.')) || 0;
+    const q = Math.min(step, d); // auf die feinste Stufe runden (gegen Gleitkomma-Reste)
+    let v = Math.round((cur + dir * d) / q) * q;
+    if (min != null) v = Math.max(Number(min), v);
+    if (max != null) v = Math.min(Number(max), v);
+    const places = Math.max(dec(q), 0);
+    n.value = String(Number(v.toFixed(Math.min(places, 6))));
+    stepping = true;
+    try { n.dispatchEvent(new Event('change')); } finally { stepping = false; }
+  };
+  inp.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    go(e.key === 'ArrowUp' ? 1 : -1, e);
+  });
+  const btn = (dir, label) => {
+    const b = el('button', { type: 'button', tabindex: '-1', 'aria-label': label, class: dir > 0 ? 'up' : 'down' });
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      stepHold.stop();
+      go(dir, e);
+      const mods = { shiftKey: e.shiftKey, altKey: e.altKey };
+      stepHold.t = setTimeout(function rep() { go(dir, mods); stepHold.t = setTimeout(rep, 70); }, 420);
+    });
+    return b;
+  };
+  return el('span', { class: 'stepfield' }, inp, el('span', { class: 'stepper' }, btn(1, 'Erhöhen'), btn(-1, 'Verringern')));
+}
+let stepFieldSeq = 0;
+const stepHold = { t: 0, stop() { clearTimeout(this.t); this.t = 0; } };
+for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => stepHold.stop());
 /** Schieberegler im macOS-Stil: dünne Spur mit Füllung, runder Knopf, Wert rechts, optional Teilstriche. */
 function rangeCtl(value, min, max, step, fmt, oninput, onchange, ticks = 0) {
   const out = el('output', {}, fmt(value));
@@ -528,7 +587,7 @@ function renderModes() {
   const done = {
     setup: !!S.model && S.project.outputs.some((o) => o.displayId != null),
     calibrate: ps.length > 0 && ps.every((p) => p.solution && isGood(S.results[p.id]?.quality)),
-    blend: Object.keys(S.blendImages).length > 0,
+    blend: !!S.blendSeen && ps.filter((p) => p.solution).length > 1,
     output: false,
   };
   document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('done', done[b.dataset.mode] && !b.classList.contains('on')));
@@ -960,7 +1019,7 @@ function typeEditor(p) {
   return more('typeEdit', 'Datenblatt', group(
     r('Name', input(t.model, (v) => { t.model = v.trim() || 'Eigener Projektor'; markDirty(); refresh(); })),
     r('Native Auflösung', el('div', { class: 'pair' }, num(t.native[0], (x) => { t.native[0] = Math.round(x); }, { 'aria-label': 'Breite' }), el('span', {}, '×'), num(t.native[1], (x) => { t.native[1] = Math.round(x); }, { 'aria-label': 'Höhe' }))),
-    r('Wurfverhältnis', el('div', { class: 'pair' }, num(t.throw[0], (x) => { t.throw[0] = x; t.throw[1] = Math.max(t.throw[1], x); }, { 'aria-label': 'von' }), el('span', {}, 'bis'), num(t.throw[1], (x) => { t.throw[1] = Math.max(x, t.throw[0]); }, { 'aria-label': 'bis' })),
+    r('Wurfverhältnis', el('div', { class: 'pair' }, num(t.throw[0], (x) => { t.throw[0] = x; t.throw[1] = Math.max(t.throw[1], x); }, { 'aria-label': 'Wurfverhältnis von', stepper: 0.01 }), el('span', {}, 'bis'), num(t.throw[1], (x) => { t.throw[1] = Math.max(x, t.throw[0]); }, { 'aria-label': 'Wurfverhältnis bis', stepper: 0.01 })),
       { tip: 'Abstand geteilt durch Bildbreite, wie im Datenblatt (Wide bis Tele). Bei festem Objektiv beide Werte gleich.' }),
     r('Zoom', select([['optisch', 'Optisch'], ['digital', 'Digital'], ['fest', 'Kein Zoom']], t.zoom, (v) => { t.zoom = v; changed(); })),
     r('Objektivachse', select([['fixed', 'Fester Offset'], ['shift', 'Lens Shift']], t.axis.kind, (v) => {
@@ -1006,7 +1065,6 @@ function removeProjector(p) {
   const i = ps.indexOf(p);
   ps.splice(i, 1);
   delete S.results[p.id];
-  delete S.blendImages[p.id];
   undoStack.length = redoStack.length = 0; // Schnappschüsse beziehen sich auf die alte Liste
   S.activeId = ps[Math.min(i, ps.length - 1)].id;
   S.activePointId = null;
@@ -1099,9 +1157,11 @@ function positionRows(p) {
   const rows = [r('Standort vorgeben', switchCtl(!!pp, (v) => setPrior(v ? { center: fromSolution() || [S.model?.center.x || 0, (S.model?.box.min.y ?? 0) - 1, S.model?.center.z || 0].map((c) => Math.round(c * 100) / 100), sigma: 0.5 } : null), { id: 'swPrior' }),
     { sub: pp ? null : 'Aus: der Projektor darf überall stehen' })];
   if (!pp) return rows;
-  const axis = (k, name) => input(nf(pp.center[k], 2).replace(',', '.'), (v) => { const x = Number(String(v).replace(',', '.')); if (Number.isFinite(x)) setPrior({ ...pp, center: pp.center.map((c, i) => (i === k ? x : c)) }); }, 'text', { inputmode: 'decimal', 'aria-label': name });
+  // Meter mit zwei Stellen, Millimeter nur wenn gesetzt
+  const m = (v) => { const t = Math.round(v * 1000) / 1000; return t.toFixed(Math.abs(t * 100 - Math.round(t * 100)) > 1e-6 ? 3 : 2); };
+  const axis = (k, name) => input(m(pp.center[k]), (v) => { const x = Number(String(v).replace(',', '.')); if (Number.isFinite(x)) setPrior({ ...pp, center: pp.center.map((c, i) => (i === k ? x : c)) }); }, 'text', { inputmode: 'decimal', 'aria-label': `${name} in Metern`, stepper: 0.01 });
   rows.push(
-    el('div', { class: 'r stack' }, el('div', { class: 'lbl' }, el('span', {}, 'Position (m)')),
+    el('div', { class: 'r stack' }, el('div', { class: 'lbl' }, el('span', {}, 'Position (m)'), infoBtn('Pfeile rechts oder ↑/↓ im Feld: 1 cm je Schritt, mit ⇧ 10 cm, mit ⌥ (Alt) 1 mm. Gedrückt halten wiederholt.')),
       el('div', { class: 'ctl' }, el('div', { class: 'pair' }, el('span', {}, 'X'), axis(0, 'X'), el('span', {}, 'Y'), axis(1, 'Y'), el('span', {}, 'Z'), axis(2, 'Z')))),
     r('Toleranz', el('div', { style: 'display:flex;gap:8px;align-items:center' }, take,
       select(TOLERANCES.map((t) => [t, `± ${t < 1 ? `${nf(t * 100, 0)} cm` : `${nf(t, 0)} m`}`]), pp.sigma, (v) => setPrior({ ...pp, sigma: Number(v) }), { style: 'width:96px', 'aria-label': 'Toleranz' })),
@@ -1295,6 +1355,16 @@ function renderGuide() {
 /** Legende im 3D-Bild: was die Farben bedeuten (nur wenn etwas davon zu sehen ist). */
 function renderLegend() {
   const g = $('#legend3d'), p = active();
+  if (S.model && S.mode === 'blend' && view.showCoverage) {
+    // Überblendzonen im Modell erklären
+    if (S.project.projectors.filter((x) => x.solution && x.enabled).length < 2) return g.replaceChildren();
+    const f = S.project.blend.tiltFilter || S.project.blend.incFilter;
+    return g.replaceChildren(
+      el('span', {}, el('i', { class: 'sw zone' }), 'Überblendzone'),
+      el('span', {}, el('i', { class: 'sw seam' }), 'Mitte der Überblendung (50 %)'),
+      f ? el('span', {}, el('i', { class: 'sw off' }), 'Ausgeblendet (Bogenseiten)') : null,
+    );
+  }
   if (!S.model || S.mode !== 'calibrate' || warpEditing()) return g.replaceChildren();
   const errs = (p.solution?.errors || []).filter((e) => typeof e.id === 'number' && p.points.find((x) => x.id === e.id)?.enabled);
   const bad = errs.some((e) => e.error >= 8), warn = errs.some((e) => e.error >= 3 && e.error < 8);
@@ -1312,6 +1382,8 @@ function renderBlend() {
   const b = S.project.blend;
   const p = active();
   const set = (k, v) => { b[k] = v; markDirty(); refresh(); };
+  // Beim Ziehen sofort wirken: Vorschau, 3D-Ansicht und Ausgänge rechnen live auf der GPU
+  const live = (k) => (v) => { b[k] = v; refresh(true); };
   const m = p.masks.find((x) => x.id === S.activeMaskId);
   const maskRows = p.masks.map((x) => el('div', { class: `r ${x.id === S.activeMaskId ? 'active' : ''} ${x.enabled === false ? 'off' : ''}`, onclick: () => { S.activeMaskId = x.id === S.activeMaskId ? null : x.id; refresh(); } },
     el('span', { class: 'pid' }, ic('blend', 13)),
@@ -1321,22 +1393,21 @@ function renderBlend() {
     gtitle('Überblendung'),
     group(
       r('Weich überblenden', switchCtl(b.auto, (v) => set('auto', v)), { tip: 'Wo sich Projektoren überlappen, wird weich übergeblendet. Gewichtet nach Abstand zum eigenen Bildrand.' }),
-      r('Breite', rangeCtl(b.width, 0.05, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, null, (v) => set('width', v), 5), { cls: b.auto ? '' : 'dim' }),
-      r('Gamma', input(b.gamma, (v) => set('gamma', v), 'number', { step: 0.1, min: 1, max: 3, style: 'width:72px' }), { tip: 'Gamma der Beamer, meist 2,2. Verhindert dunkle oder helle Streifen in der Überblendung.' }),
+      r('Breite', rangeCtl(b.width, 0.05, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('width'), (v) => set('width', v), 5), { cls: b.auto ? '' : 'dim' }),
+      r('Gamma', input(b.gamma, (v) => set('gamma', Math.min(3, Math.max(1, v))), 'number', { step: 0.1, min: 1, max: 3, style: 'width:72px', 'aria-label': 'Gamma' }), { tip: 'Gamma der Beamer, meist 2,2. Verhindert dunkle oder helle Streifen in der Überblendung.' }),
     ),
     gtitle('Bogenseiten', infoBtn('Flächen, die nur von unten beleuchtet werden sollen. Gilt für alle Projektoren gleich, damit die Bilder zusammenpassen.')),
     group(
       r('Steile Flächen ausblenden', switchCtl(b.tiltFilter, (v) => set('tiltFilter', v)), { tip: 'Blendet Flächen aus, die steiler als der Grenzwinkel stehen, z. B. die Seiten der Bögen.' }),
-      r('ab Neigung', rangeCtl(b.maxTilt, 30, 89, 1, (v) => `${v}°`, null, (v) => set('maxTilt', v), 0), { cls: b.tiltFilter ? 'indent' : 'indent dim' }),
+      r('ab Neigung', rangeCtl(b.maxTilt, 30, 89, 1, (v) => `${v}°`, live('maxTilt'), (v) => set('maxTilt', v), 0), { cls: b.tiltFilter ? 'indent' : 'indent dim' }),
       r('Streiflicht ausblenden', switchCtl(b.incFilter, (v) => set('incFilter', v)), { tip: 'Blendet Stellen aus, die ein Projektor nur sehr flach trifft. Dort ist das Bild verzerrt und ungleich hell.' }),
-      r('ab Winkel', rangeCtl(b.maxIncidence, 50, 89, 1, (v) => `${v}°`, null, (v) => set('maxIncidence', v)), { cls: b.incFilter ? 'indent' : 'indent dim' }),
+      r('ab Winkel', rangeCtl(b.maxIncidence, 50, 89, 1, (v) => `${v}°`, live('maxIncidence'), (v) => set('maxIncidence', v)), { cls: b.incFilter ? 'indent' : 'indent dim' }),
     ),
     gtitle('Helligkeit'),
     group(
       r('Angleichen', switchCtl(b.brightness, (v) => set('brightness', v)), { tip: 'Weiter entfernte oder schräg getroffene Flächen sind dunkler. Hellere Bereiche werden auf ein gemeinsames Niveau gedimmt.' }),
-      r('Stärke', rangeCtl(b.brightnessStrength, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, null, (v) => set('brightnessStrength', v), 5), { cls: b.brightness ? '' : 'dim', tip: '100 % gleicht vollständig an und kostet am meisten Gesamthelligkeit.' }),
+      r('Stärke', rangeCtl(b.brightnessStrength, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('brightnessStrength'), (v) => set('brightnessStrength', v), 5), { cls: b.brightness ? '' : 'dim', tip: '100 % gleicht vollständig an und kostet am meisten Gesamthelligkeit.' }),
     ),
-    el('div', { class: 'act' }, el('span', { class: 'hint', id: 'blendStatus' }, S.blendStatus || ''), el('button', { class: 'btn primary', id: 'btnComputeBlend', onclick: computeBlend }, 'Masken berechnen')),
     gtitle(`Eigene Masken · ${displayName(p)}`,
       iconBtn('plus', 'Neue Maske zeichnen', newMask, { id: 'btnNewMask' }),
       iconBtn('trash', 'Gewählte Maske löschen', deleteMask, { disabled: !m, id: 'btnDeleteMask' })),
@@ -1382,7 +1453,7 @@ function renderOutput() {
       r('Bild ausgeben', switchCtl(isOpen, (on) => toggleOutputs(on), { id: 'swOutputs' }), { sub: 'Vollbild auf den zugeordneten Bildschirmen' }),
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
-      r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; if (on && !Object.keys(S.blendImages).length) computeBlend(); markDirty(); refresh(); }, { id: 'chkShowMask' }), { sub: 'Überblendung und eigene Masken' }),
+      r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { sub: 'Überblendung und eigene Masken' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Mehrere Videos laufen nacheinander, die Reihenfolge lässt sich durch Ziehen ändern. Alle Ausgänge laufen synchron.')),
     playbackGroup(),
@@ -1754,12 +1825,6 @@ function broadcast() {
     });
   });
 }
-function broadcastBlend() {
-  if (!outputsOn() && !isMaster()) return;
-  const images = {};
-  for (const [id, b] of Object.entries(S.blendImages)) images[id] = b.autoPreviewUrl;
-  api.broadcast({ type: 'blend', images });
-}
 
 async function syncOpenOutputs() {
   S.openOutputs = new Set(await api.openOutputIds());
@@ -1782,15 +1847,15 @@ async function toggleOutputs(force) {
     toast('Erst unter „Einrichten“ einen Bildschirm für HDMI A oder B wählen.');
     return refresh();
   }
-  if (isMaster()) { S.remoteOn = remote.length > 0; api.clusterOutputs(S.remoteOn); broadcast(); broadcastBlend(); }
+  if (isMaster()) { S.remoteOn = remote.length > 0; api.clusterOutputs(S.remoteOn); broadcast(); }
   for (const o of assigned) await api.openOutput(o.displayId, o.id);
   await syncOpenOutputs();
   refresh();
-  setTimeout(() => { broadcast(); broadcastBlend(); }, 800);
+  setTimeout(() => { broadcast(); }, 800);
 }
 
 api.onOutputEvent((msg) => {
-  if (msg.type === 'ready') { broadcast(); broadcastBlend(); return; }
+  if (msg.type === 'ready') { broadcast(); return; }
   if (msg.type === 'patternShown') return camcal.onShown(msg);
   if (msg.type === 'key') return handleKey(msg);
   if (msg.type === 'stats') { S.outStats[msg.outputId] = { ...msg, at: Date.now() }; return showOutStats(); }
@@ -1950,7 +2015,6 @@ async function loadModelFromPath(path) {
     S.project.model = { path, name: path.split(/[\\/]/).pop() };
     view.setModel(S.model);
     preview.setModel(S.model);
-    S.blendImages = {};
     refresh();
     return true;
   } catch (err) {
@@ -2025,20 +2089,11 @@ window.flushAutosave = async () => {
 };
 
 // ------------------------------------------------------------------ Blending + Export
-async function computeBlend() {
+/** Masken in voller Auflösung (nur für den Export; Vorschau und Ausgänge rechnen live). */
+function computeBlend() {
   const solved = S.project.projectors.filter((p) => p.solution && p.enabled);
-  if (!S.model || !solved.length) { toast('Erst mindestens einen Projektor kalibrieren.'); return null; }
-  S.blendStatus = 'Rechnet …';
-  refresh();
-  await new Promise((r) => setTimeout(r, 30));
-  const t0 = performance.now();
-  const res = computeBlendMasks(S.model, S.project);
-  S.blendImages = res;
-  const ms = Math.round(performance.now() - t0);
-  S.blendStatus = `${Object.keys(res).length} Masken berechnet in ${nf(ms / 1000, 1)} s`;
-  broadcastBlend();
-  refresh();
-  return res;
+  if (!S.model || !solved.length) return null;
+  return computeBlendMasks(S.model, S.project);
 }
 
 async function exportTD() {
@@ -2047,7 +2102,7 @@ async function exportTD() {
   const dirs = await api.openDialog({ title: 'Ordner der TouchDesigner-Datei wählen (dort entsteht „kalibrierung“)', properties: ['openDirectory', 'createDirectory'] });
   if (!dirs?.[0]) return;
   const base = `${dirs[0]}/kalibrierung`;
-  const blend = await computeBlend();
+  const blend = computeBlend();
   const projectors = [];
   for (const p of solved) {
     const ex = exportProjector(p, { modelRadius: S.model?.radius });
@@ -2383,5 +2438,5 @@ api.onUpdateStatus((text) => toast(text));
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, computeBlend, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

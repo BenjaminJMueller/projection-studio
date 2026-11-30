@@ -1,0 +1,322 @@
+// Überblendung auf der GPU, gemeinsam für Ausgabefenster, Vorschau, 3D-Ansicht und Export.
+//  * Auto-Edge-Blending: In Überlappungen wird jedes Pixel nach Abstand zum Rand des sichtbaren
+//    Bildes gewichtet (w / Σw), mit Sichtbarkeitstest (Tiefenbild je Projektor).
+//  * Helligkeitsausgleich: Bestrahlungsstärke E ~ cos(Einfall) / (Abstand² · cos³(Achsenwinkel)).
+//    Helle Bereiche werden auf ein gemeinsames Referenzniveau gedimmt (einstellbare Stärke).
+//  * Gamma-Korrektur.
+// Teuer ist nur, was sich selten ändert (Tiefenbilder, Referenzhelligkeit): das hängt nur an der
+// Kalibrierung und wird zwischengespeichert. Die Regler wirken direkt auf Uniforms, also in Echtzeit.
+import * as THREE from 'three';
+import { applySolutionToCamera, viewProjMatrix } from './scene.js';
+import { lensFor } from '../core/lenses.js';
+
+// Ein Tiefenbild je Projektor belegt eine Textureinheit; 16 haben alle üblichen GPUs.
+export const MAX_BLEND = 16;
+
+/** Projektoren, die an der Überblendung teilnehmen (kalibriert und eingeschaltet). */
+export function blendProjectors(project) {
+  return project.projectors.filter((p) => p.solution && p.enabled).slice(0, MAX_BLEND);
+}
+
+const solKey = (s) => [s.R, s.t, s.f, s.cx, s.cy, s.width, s.height, s.mirror ? 1 : 0];
+/** Schlüssel für alles, was Tiefenbilder und Referenzhelligkeit bestimmt. */
+export function geometryKey(project) {
+  return JSON.stringify(blendProjectors(project).map((p) => [p.id, solKey(p.solution), lensFor(p, project).visible || [1, 1]]));
+}
+/** Schlüssel für die Regler (ändert sich beim Ziehen). */
+export function paramKey(b) {
+  return JSON.stringify([b.auto, b.width, b.gamma, b.brightness, b.brightnessStrength, b.tiltFilter, b.maxTilt, b.incFilter, b.maxIncidence]);
+}
+
+function buildShader(n) {
+  let decl = '';
+  let body = '';
+  for (let i = 0; i < n; i++) {
+    decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec3 uCol${i};\n`;
+    body += `
+    {
+      vec4 c = uVP${i} * vec4(vWorld, 1.0);
+      float wq = 0.0; float eq = 0.0;
+      if (c.w > 0.0) {
+        vec3 ndc = c.xyz / c.w;
+        vec2 r = abs(ndc.xy) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
+        if (r.x < 1.0 && r.y < 1.0) {
+          float d = texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r;
+          float zf = linZ(ndc.z * 0.5 + 0.5), zd = linZ(d);
+          if (zf <= zd * 1.01 + uBias) {
+            // Abstand zum Bildrand als Anteil der halben sichtbaren Breite bzw. Höhe
+            float e = 1.0 - max(r.x, r.y);
+            vec3 toP = uC${i} - vWorld; float dist = length(toP); vec3 dir = toP / dist;
+            float cosRaw = abs(dot(n, dir));
+            // Streiflicht: zu flach getroffene Flächen nicht bespielen
+            float inc = uIncOn > 0.5 ? smoothstep(uIncCos - 0.06, uIncCos + 0.06, cosRaw) : 1.0;
+            wq = (smoothstep(0.0, uWidth, e) + 1e-6) * inc * faceOk;
+            float cosT = max(cosRaw, 0.05);
+            float cosA = max(dot(uAx${i}, -dir), 0.05);
+            eq = cosT / (dist * dist * cosA * cosA * cosA);
+          }
+        }
+      }
+      W[${i}] = wq; E[${i}] = eq;
+      if (${i} == uSelf) { wSelf = wq; eSelf = eq; }
+      wSum += wq;
+    }`;
+  }
+  // Darstellung in der 3D-Ansicht: Projektorfarben nach Anteil gemischt, Überblendzonen schraffiert
+  let viz = '';
+  for (let i = 0; i < n; i++) {
+    viz += `
+      { float a = wSum > 1e-5 ? W[${i}] / wSum : 0.0; if (uAuto < 0.5) a = W[${i}] > 1e-5 ? 1.0 : 0.0;
+        mixc += uCol${i} * a; asum += a; if (a > 0.02 && a < 0.98) zone += 1.0; if (W[${i}] > 1e-5) cnt += 1.0;
+        seam = max(seam, 1.0 - smoothstep(0.0, 1.5 * fwidth(a), abs(a - 0.5))); }`;
+  }
+  return {
+    vertexShader: /* glsl */ `
+      varying vec3 vWorld; varying vec3 vNormal;
+      void main(){ vec4 w = modelMatrix * vec4(position,1.0); vWorld = w.xyz; vNormal = mat3(modelMatrix) * normal;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 vWorld; varying vec3 vNormal;
+      uniform int uSelf; uniform float uWidth; uniform float uBias; uniform float uNear; uniform float uFar;
+      uniform float uAuto; uniform float uBright; uniform float uStrength; uniform float uEref; uniform float uGamma;
+      uniform int uMode; // 0 = Maske, 1 = log(E) kodiert, 2 = Darstellung in der 3D-Ansicht
+      uniform float uDither; uniform vec3 uLightDir;
+      uniform float uTiltOn; uniform float uTiltCos; uniform float uIncOn; uniform float uIncCos;
+      ${decl}
+      float linZ(float z){ float zn = z * 2.0 - 1.0; return 2.0 * uNear * uFar / (uFar + uNear - zn * (uFar - uNear)); }
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main(){
+        vec3 n = normalize(vNormal);
+        // Flächenfilter: steile Flächen (z. B. Seiten der Bögen) für alle Projektoren ausblenden
+        float faceOk = uTiltOn > 0.5 ? smoothstep(uTiltCos - 0.05, uTiltCos + 0.05, abs(n.y)) : 1.0;
+        float wSelf = 0.0, eSelf = 0.0, wSum = 0.0;
+        float W[${n}]; float E[${n}];
+        ${body}
+        if (uMode == 2) {
+          float shade = 0.35 + 0.5 * abs(dot(n, uLightDir));
+          vec3 col = vec3(0.62) * shade;
+          vec3 mixc = vec3(0.0); float asum = 0.0, zone = 0.0, cnt = 0.0, seam = 0.0;
+          ${viz}
+          if (asum > 0.0) col = mix(col, mixc / asum * (0.55 + 0.45 * shade), 0.6);
+          if (zone >= 2.0) {
+            // Überblendzone: feine Schraffur in Bildschirmpixeln, Mittellinie (je 50 %) hell
+            float h = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 9.0));
+            col = mix(col, vec3(1.0), 0.16 * h + 0.06);
+            col = mix(col, vec3(1.0), 0.7 * seam);
+          }
+          // Projektor sieht die Stelle, aber Filter blenden sie aus: abgedunkelt
+          if (cnt == 0.0) { float seen = 0.0; ${Array.from({ length: n }, (_, i) => `seen = max(seen, E[${i}]);`).join(' ')} if (seen > 0.0) col *= 0.45; }
+          gl_FragColor = vec4(col, 1.0); return;
+        }
+        if (uMode == 1) {
+          float v = clamp((log(max(eSelf, 1e-12)) + 12.0) / 24.0, 0.0, 1.0);
+          if (eSelf <= 0.0) { gl_FragColor = vec4(0.0); return; }
+          float hi = floor(v * 255.0) / 255.0; float lo = fract(v * 255.0);
+          gl_FragColor = vec4(hi, lo, 0.0, 1.0); return;
+        }
+        float a = 1.0;
+        if (uAuto > 0.5) a = wSum > 1e-5 ? wSelf / wSum : 1.0;
+        if (wSelf <= 0.0 && eSelf <= 0.0) a = 1.0; // verdeckter oder abgeschnittener Teil: bleibt unverändert
+        if (uAuto < 0.5) a *= wSelf > 0.0 ? 1.0 : (eSelf > 0.0 ? 0.0 : 1.0);
+        if (eSelf > 0.0 && wSelf <= 1e-5) a = 0.0; // vom Filter ausgeschlossen
+        float g = 1.0;
+        if (uBright > 0.5 && eSelf > 0.0) g = mix(1.0, min(1.0, uEref / eSelf), uStrength);
+        float o = pow(clamp(a * g, 0.0, 1.0), 1.0 / uGamma);
+        o += uDither * (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+        gl_FragColor = vec4(vec3(o), 1.0);
+      }`,
+  };
+}
+
+/**
+ * Überblendung für einen WebGL-Renderer. update(model, project) vor jedem Zeichnen aufrufen:
+ * baut nur neu, was sich geändert hat.
+ */
+export class BlendGPU {
+  constructor(renderer) {
+    this.r = renderer;
+    this.model = null;
+    this.gKey = null;
+    this.n = 0;
+    this.projs = [];
+    this.depth = [];
+    this.mat = null;
+    this.mesh = null;
+    this.scene = new THREE.Scene();
+    this.cam = new THREE.PerspectiveCamera();
+    this.eref = null; // Referenzhelligkeit, null = noch nicht bestimmt
+  }
+
+  /** Gibt die Liste der beteiligten Projektoren zurück. */
+  update(model, project, { eref = true } = {}) {
+    const b = project.blend || {};
+    const gk = model ? geometryKey(project) : '';
+    if (model !== this.model || gk !== this.gKey) {
+      this.model = model;
+      this.gKey = gk;
+      this._rebuild(project);
+    }
+    if (this.mat) {
+      const u = this.mat.uniforms;
+      u.uWidth.value = Math.max(0.01, b.width ?? 0.3);
+      u.uAuto.value = b.auto ? 1 : 0;
+      u.uBright.value = b.brightness ? 1 : 0;
+      u.uStrength.value = b.brightnessStrength ?? 0.6;
+      u.uGamma.value = b.gamma || 2.2;
+      u.uTiltOn.value = b.tiltFilter ? 1 : 0;
+      u.uTiltCos.value = Math.cos(((b.maxTilt ?? 65) * Math.PI) / 180);
+      u.uIncOn.value = b.incFilter ? 1 : 0;
+      u.uIncCos.value = Math.cos(((b.maxIncidence ?? 80) * Math.PI) / 180);
+      this.projs.forEach((p, i) => {
+        const q = project.projectors.find((x) => x.id === p.id);
+        if (q) u[`uCol${i}`].value.set(q.color);
+      });
+      if (eref && b.brightness && this.eref == null) this._computeEref();
+      u.uEref.value = this.eref ?? 1;
+    }
+    return this.projs;
+  }
+
+  _dispose() {
+    this.depth.forEach((rt) => { rt.depthTexture.dispose(); rt.dispose(); });
+    this.depth = [];
+    this.mat?.dispose();
+    this.mat = null;
+    if (this.mesh) this.scene.remove(this.mesh);
+    this.mesh = null;
+  }
+
+  _rebuild(project) {
+    this._dispose();
+    this.eref = null;
+    const model = this.model;
+    const projs = model ? blendProjectors(project) : [];
+    this.projs = projs.map((p) => ({ id: p.id, solution: p.solution }));
+    this.n = projs.length;
+    if (!this.n) return;
+    const r = this.r;
+    const near = (this.near = model.radius / 200), far = (this.far = model.radius * 20);
+    const prevRT = r.getRenderTarget();
+    const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
+    // 1) Tiefenbilder je Projektor (halbe Auflösung reicht)
+    const depthScene = new THREE.Scene();
+    const depthMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
+    depthScene.add(new THREE.Mesh(model.geometry, depthMat));
+    this.depth = projs.map((p) => {
+      const w = Math.max(1, Math.round(p.solution.width / 2)), h = Math.max(1, Math.round(p.solution.height / 2));
+      const rt = new THREE.WebGLRenderTarget(w, h, { depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) });
+      rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.NearestFilter;
+      applySolutionToCamera(this.cam, p.solution, near, far);
+      r.setRenderTarget(rt);
+      r.setClearColor(0x000000, 1);
+      r.clear();
+      r.render(depthScene, this.cam);
+      return rt;
+    });
+    depthMat.dispose();
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+    // 2) Shader
+    const uniforms = {
+      uSelf: { value: 0 }, uWidth: { value: 0.3 }, uBias: { value: model.radius * 0.01 },
+      uNear: { value: near }, uFar: { value: far },
+      uAuto: { value: 1 }, uBright: { value: 0 }, uStrength: { value: 0.6 },
+      uEref: { value: 1 }, uGamma: { value: 2.2 }, uMode: { value: 0 }, uDither: { value: 0 },
+      uLightDir: { value: new THREE.Vector3(0.3, -1, 0.2).normalize() },
+      uTiltOn: { value: 0 }, uTiltCos: { value: 0 }, uIncOn: { value: 0 }, uIncCos: { value: 0 },
+    };
+    projs.forEach((p, i) => {
+      const s = p.solution;
+      uniforms[`uVP${i}`] = { value: viewProjMatrix(s, near, far) };
+      uniforms[`uDepth${i}`] = { value: this.depth[i].depthTexture };
+      uniforms[`uC${i}`] = { value: new THREE.Vector3(...s.center) };
+      // Bildmodus mit Beschnitt: nur der sichtbare Teil des Signals zählt als bespielt
+      const vis = lensFor(p, project).visible || [1, 1];
+      uniforms[`uVis${i}`] = { value: new THREE.Vector2(vis[0], vis[1]) };
+      // optische Achse in Welt = 3. Zeile von R
+      uniforms[`uAx${i}`] = { value: new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize() };
+      uniforms[`uCol${i}`] = { value: new THREE.Color(p.color || '#ffffff') };
+    });
+    this.mat = new THREE.ShaderMaterial({ ...buildShader(this.n), uniforms, side: THREE.DoubleSide });
+    this.mesh = new THREE.Mesh(model.geometry, this.mat);
+    this.scene.add(this.mesh);
+  }
+
+  /** Referenzhelligkeit: 5 %-Perzentil der Bestrahlungsstärke über alle Projektoren. */
+  _computeEref() {
+    const r = this.r, u = this.mat.uniforms;
+    const prevRT = r.getRenderTarget();
+    const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
+    u.uMode.value = 1;
+    const vals = [];
+    this.projs.forEach((p, i) => {
+      u.uSelf.value = i;
+      const w = 240, h = Math.max(1, Math.round((240 * p.solution.height) / p.solution.width));
+      const rt = new THREE.WebGLRenderTarget(w, h);
+      applySolutionToCamera(this.cam, p.solution, this.near, this.far);
+      r.setRenderTarget(rt);
+      r.setClearColor(0x000000, 0);
+      r.clear();
+      r.render(this.scene, this.cam);
+      const buf = new Uint8Array(w * h * 4);
+      r.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+      for (let k = 0; k < buf.length; k += 4) {
+        if (buf[k + 3] === 0) continue;
+        vals.push((buf[k] / 255 + buf[k + 1] / 255 / 255) * 24 - 12);
+      }
+      rt.dispose();
+    });
+    vals.sort((a, c) => a - c);
+    this.eref = vals.length ? Math.exp(vals[Math.floor(vals.length * 0.05)]) : 1;
+    u.uMode.value = 0;
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+  }
+
+  /** Maske eines Projektors in ein Render-Target zeichnen (weiß = volle Helligkeit). false, wenn er nicht teilnimmt. */
+  renderMask(id, target, { dither = false } = {}) {
+    const i = this.projs.findIndex((p) => p.id === id);
+    if (i < 0 || !this.mat) return false;
+    const r = this.r, u = this.mat.uniforms;
+    u.uMode.value = 0;
+    u.uSelf.value = i;
+    u.uDither.value = dither ? 1 : 0;
+    applySolutionToCamera(this.cam, this.projs[i].solution, this.near, this.far);
+    const prevRT = r.getRenderTarget();
+    const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
+    r.setRenderTarget(target);
+    // außerhalb des Modells: kein Licht (schwarz)
+    r.setClearColor(0x000000, 1);
+    r.clear();
+    r.render(this.scene, this.cam);
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+    return true;
+  }
+
+  /** Material für die 3D-Ansicht (Überblendzonen sichtbar), oder null ohne kalibrierte Projektoren. */
+  vizMaterial() {
+    if (!this.mat) return null;
+    this.mat.uniforms.uMode.value = 2;
+    return this.mat;
+  }
+
+  dispose() { this._dispose(); }
+}
+
+/** Maske als Graustufen-Canvas auslesen (für Vorschau und Export). */
+export function readMask(gpu, id, W, H, { dither = true } = {}) {
+  const rt = new THREE.WebGLRenderTarget(W, H);
+  if (!gpu.renderMask(id, rt, { dither })) { rt.dispose(); return null; }
+  const buf = new Uint8Array(W * H * 4);
+  gpu.r.readRenderTargetPixels(rt, 0, 0, W, H, buf);
+  rt.dispose();
+  // vertikal spiegeln (GL-Ursprung unten links)
+  const img = new ImageData(W, H);
+  const row = W * 4;
+  for (let y = 0; y < H; y++) img.data.set(buf.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  c.getContext('2d').putImageData(img, 0, 0);
+  return c;
+}

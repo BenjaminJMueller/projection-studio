@@ -102,13 +102,13 @@ Ablauf für einen Punkt: Im Modell auf eine Ecke klicken. Ist *Maus springt mit*
 
 Ab vier Punkten gibt es eine erste Lösung, sechs gut über das Bild verteilte Punkte sind ideal. Die Projektion erscheint dann farbig auf dem Modell und am Projektor als Kantenbild, an dem sich das Ergebnis direkt prüfen lässt. Punkte, die nicht passen, sind rot oder orange markiert. Blau gestrichelte Kreise schlagen Stellen für weitere Punkte vor.
 
-Unter *Standort* lässt sich vorgeben, wo der Projektor ungefähr steht, mit einer Toleranz von 10 cm bis 2 m. Lösungen weiter als die dreifache Toleranz davon entfernt werden verworfen, unsinnige Positionen tauchen dann nicht mehr auf. Am einfachsten nach einer guten Kalibrierung *Übernehmen* wählen und die Toleranz klein stellen. Bei einem Spiegel zählt das Spiegelbild des Objektivs, also die Stelle hinter dem Spiegel. Die 3D-Ansicht zeigt den Bereich als Kugel.
+Unter *Standort* lässt sich vorgeben, wo der Projektor ungefähr steht, mit einer Toleranz von 10 cm bis 2 m. Lösungen weiter als die dreifache Toleranz davon entfernt werden verworfen, unsinnige Positionen tauchen dann nicht mehr auf. Am einfachsten nach einer guten Kalibrierung *Übernehmen* wählen und die Toleranz klein stellen. Bei einem Spiegel zählt das Spiegelbild des Objektivs, also die Stelle hinter dem Spiegel. Die 3D-Ansicht zeigt den Bereich als Kugel. Die Position lässt sich mit den Pfeilen rechts neben den Feldern oder mit ↑/↓ fein verstellen: 1 cm je Schritt, mit ⇧ 10 cm, mit Alt 1 mm.
 
 Alternativ vermisst eine Webcam den Projektor mit Testmustern (siehe [Kalibrierung mit Kamera](#kalibrierung-mit-kamera)). Restfehler, etwa durch Verzeichnung des Objektivs, gleicht der Reiter *Feinkorrektur* mit einem Gitter und frei gesetzten Punkten aus.
 
 ### 3. Überblenden
 
-Aus allen kalibrierten Projektoren entstehen Masken: weiche Übergänge, wo sich Bilder überlappen, gleichmäßige Helligkeit über die ganze Fläche und ausgeblendete Flächen, die zu steil stehen oder nur im Streiflicht getroffen werden. Breite der Übergänge, Gamma, Grenzwinkel und Stärke des Helligkeitsausgleichs sind einstellbar. Eigene Masken werden in der Vorschau als Vieleck mit weicher Kante gezeichnet und blenden einen Bereich aus oder zeigen nur ihn.
+Aus allen kalibrierten Projektoren entstehen Masken: weiche Übergänge, wo sich Bilder überlappen, gleichmäßige Helligkeit über die ganze Fläche und ausgeblendete Flächen, die zu steil stehen oder nur im Streiflicht getroffen werden. Breite der Übergänge, Gamma, Grenzwinkel und Stärke des Helligkeitsausgleichs sind einstellbar und wirken sofort, in der Vorschau wie an den Projektoren: Die Masken entstehen in jedem Ausgabefenster direkt auf der GPU, ein eigener Rechenschritt ist nicht nötig. Die 3D-Ansicht zeigt dabei, wie sich die Projektoren die Fläche teilen: Mischfarben nach Anteil, Überblendzonen schraffiert, die Mitte jeder Überblendung als helle Linie. Die Breite bezieht sich auf das sichtbare Bild, gilt also bei *Zoom* und *Nativ* genauso wie bei *Normal*. Eigene Masken werden in der Vorschau als Vieleck mit weicher Kante gezeichnet und blenden einen Bereich aus oder zeigen nur ihn.
 
 ### 4. Ausgabe
 

@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { geometryKey, paramKey, blendProjectors, MAX_BLEND } from '../src/shared/blendgpu.js';
+import { newProject } from '../src/shared/project.js';
+
+const sol = (x) => ({ R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [x, 0, 0], f: 900, cx: 960, cy: 1200, width: 1920, height: 1080, center: [-x, 0, 0], errors: [] });
+
+test('Überblendung: Regler ändern nur den Regler-Schlüssel, nicht die Tiefenbilder', () => {
+  const p = newProject();
+  p.projectors[0].solution = sol(1);
+  p.projectors[1].solution = sol(2);
+  const g = geometryKey(p), k = paramKey(p.blend);
+  p.blend.width = 0.6;
+  p.blend.brightnessStrength = 0.2;
+  assert.equal(geometryKey(p), g);
+  assert.notEqual(paramKey(p.blend), k);
+  // Farbe und Fehlerliste spielen keine Rolle, Bildmodus und Lösung schon
+  p.projectors[0].color = '#000000';
+  p.projectors[0].solution.errors = [{ id: 1, error: 3 }];
+  assert.equal(geometryKey(p), g);
+  p.projectors[0].imageMode = 'native';
+  p.projectors[0].lens = 'db:epson-eb-535w';
+  assert.notEqual(geometryKey(p), g);
+});
+
+test('Überblendung: nur kalibrierte, eingeschaltete Projektoren, höchstens 16', () => {
+  const p = newProject();
+  p.projectors[0].solution = sol(1);
+  p.projectors[1].solution = sol(2);
+  p.projectors[1].enabled = false;
+  assert.deepEqual(blendProjectors(p).map((x) => x.id), [p.projectors[0].id]);
+  assert.equal(MAX_BLEND, 16);
+});
