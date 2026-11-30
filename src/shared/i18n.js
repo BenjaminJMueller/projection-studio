@@ -31,8 +31,8 @@ const EN = {
     'Mode of the video wall controller, e.g. 2 × 2 on the LogiLink HD0054. Projectors are assigned to the cells in order.',
   'Kein Modell': 'No model', 'OBJ-Datei wählen': 'Choose OBJ file', 'Ändern …': 'Change …', 'Wählen …': 'Choose …', '3D-Modell': '3D model',
   'Bildschirme': 'Displays',
-  'Jeder Ausgang der Grafikkarte wird in Viertel geteilt, jedes Viertel geht an einen Projektor. Zuordnen: links einen Projektor wählen und hier auf sein Feld klicken, danach ist der nächste Projektor dran. Das Testbild „Nummer“ unter „Ausgabe“ zeigt auf jedem Projektor seine Nummer.':
-    'Each graphics output is split into cells, each cell feeds one projector. To assign: select a projector on the left and click its cell here, then the next projector is up. The “Number” test image under “Output” shows each projector’s number on the projector itself.',
+  'Jeder Ausgang der Grafikkarte wird in Viertel geteilt, jedes Viertel geht an einen Projektor. Zuordnen: links einen Projektor wählen und hier auf sein Feld klicken, danach ist der nächste Projektor dran. „Nummern zeigen“ füllt jeden Projektor mit seiner Farbe und Nummer. So sieht man, welcher Beamer welcher ist.':
+    'Each graphics output is split into cells, each cell feeds one projector. To assign: select a projector on the left and click its cell here, then the next projector is up. “Show numbers” fills each projector with its colour and number, so you can see which projector is which.',
   'Maus springt mit': 'Mouse follows',
   'Nach dem Klick ins Modell springt der Mauszeiger auf die Stelle des neuen Punkts am Ausgang, beim Wechsel des Projektors auf dessen Bild. So muss man die Maus auf den Projektionen nicht suchen. Auch über das Maus-Symbol in der 3D-Ansicht schaltbar.':
     'After a click in the model, the mouse pointer jumps to the new point on the output; when you switch projectors, it jumps to that projector’s image. So you never have to hunt for it on the projections. Also available as the mouse icon in the 3D view.',
@@ -86,6 +86,10 @@ const EN = {
   'Maske zeichnen': 'Draw mask', 'Im Projektorbild rechts Eckpunkte setzen. Klick auf den ersten Punkt schließt die Form.': 'Place corner points in the projector image on the right. Clicking the first point closes the shape.',
   'Masken berechnen': 'Compute masks', 'Rechts auf „Masken berechnen“ klicken, sobald die Projektoren kalibriert sind.': 'Click “Compute masks” on the right once the projectors are calibrated.',
   'Bildmitte wählen': 'Pick image center', 'Die richtige Stelle im Modell anklicken.': 'Click the correct spot in the model.',
+  'Neuen Punkt hinzufügen: im Modell auf eine Ecke klicken': 'Add new point: click a corner in the model', 'Neuen Punkt setzen': 'Set new point',
+  'Zuordnung prüfen': 'Check assignment', 'Nummern zeigen': 'Show numbers', 'Nummern ausblenden': 'Hide numbers',
+  'Füllt jeden Projektor vollflächig mit seiner Farbe und zeigt Name, Ausgang und Viertel. Schaltet die Ausgabe dafür ein. Entspricht dem Testbild „Nummer“ unter „Ausgabe“.': 'Fills each projector with its colour and shows name, output and quarter. Turns the output on. Same as the “Number” test image under “Output”.',
+  'Eine Ecke im Modell anklicken, dann dieselbe Stelle am Ausgang treffen.': 'Click a corner in the model, then hit the same spot on the output.',
   'Markante Ecke im Modell anklicken': 'Click a distinct corner in the model', 'Fadenkreuz an dieselbe Ecke der Decke schieben': 'Move the crosshair to the same corner on the ceiling',
   'Im Vorschaubild ziehen oder mit den Pfeiltasten. Danach die nächste Ecke anklicken.': 'Drag in the preview or use the arrow keys. Then click the next corner.',
   'Nächste Ecke anklicken': 'Click the next corner', 'Möglichst weit weg von den bisherigen Punkten.': 'As far away from the existing points as possible.',
