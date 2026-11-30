@@ -151,10 +151,26 @@ await win.click('#modes button[data-mode=setup]');
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '03b-einrichten.png') });
 
-// Blending berechnen
+// Überblenden: ohne Knopf, Vorschau und 3D-Ansicht folgen den Reglern sofort
 await win.click('#modes button[data-mode=blend]');
-await win.click('#btnComputeBlend');
-await win.waitForFunction(() => Object.keys(window.__app.S.blendImages).length >= 4, null, { timeout: 60000 });
+await win.waitForTimeout(600);
+{
+  // 3D-Ansicht zeigt die Überblendzonen (eigenes Material statt der Abdeckung)
+  const viz = await win.evaluate(() => window.__app.view.mesh.material === window.__app.view.blendGPU?.mat);
+  if (!viz) errors.push('error: 3D-Ansicht zeigt beim Überblenden keine Überblendzonen');
+  const legend = await win.locator('#legend3d').innerText();
+  if (!/Überblendzone/.test(legend)) errors.push(`error: Legende Überblendzone fehlt (${legend})`);
+  // Regler live: Breite ziehen ändert die Vorschau-Maske ohne „Masken berechnen“
+  const sum = () => win.evaluate(() => { const c = window.__app.preview.extras.blendImg; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s; });
+  const a = await sum();
+  const slider = win.locator('#paneBlend input[type=range]').first();
+  await slider.evaluate((e) => { e.value = '0.8'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await win.waitForTimeout(300);
+  const b = await sum();
+  if (!(Math.abs(a - b) > 1000)) errors.push(`error: Breite wirkt nicht live auf die Maske (${a} → ${b})`);
+  await slider.evaluate((e) => { e.value = '0.3'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); });
+  await win.waitForTimeout(300);
+}
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '04-blending.png') });
 await win.click('#modes button[data-mode=output]');
@@ -165,7 +181,7 @@ await win.click('#btnHelp');
 await win.waitForTimeout(250);
 await win.screenshot({ path: path.join(outDir, '04c-hilfe.png') });
 await win.click('#btnHelp');
-const blendUrl = await win.evaluate(() => window.__app.S.blendImages.P1.previewUrl);
+const blendUrl = await win.evaluate(() => window.__app.computeBlend().P1.canvas.toDataURL('image/png'));
 fs.writeFileSync(path.join(outDir, '05-maske-P1.png'), Buffer.from(blendUrl.split(',')[1], 'base64'));
 
 // Ausgabefenster (HDMI A) auf dem einzigen Bildschirm öffnen
@@ -295,6 +311,26 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await win.waitForTimeout(1500);
   const r = await win.evaluate(() => { const p = window.__app.S.project.projectors[0]; return { prior: p.positionPrior, ok: !!p.solution, c: p.solution?.center }; });
   if (!r.prior || !r.ok || Math.hypot(...r.prior.center.map((v, i) => v - r.c[i])) > 0.1) errors.push('error: Standort vorgeben ' + JSON.stringify(r));
+  // Pfeile am Positionsfeld: +1 cm, mit ⇧ +10 cm, ↓ im Feld −1 cm; Fokus bleibt im Feld; ein Rückgängig-Schritt
+  {
+    const x0 = r.prior.center[0];
+    const getX = () => win.evaluate(() => window.__app.S.project.projectors[0].positionPrior.center[0]);
+    const undo0 = await win.evaluate(() => window.__app.undoDepth());
+    await win.click('#paneCalibrate .stepfield:has(input[aria-label^="X"]) .stepper .up');
+    await win.waitForTimeout(150);
+    await win.click('#paneCalibrate .stepfield:has(input[aria-label^="X"]) .stepper .up', { modifiers: ['Shift'] });
+    await win.waitForTimeout(150);
+    await win.focus('#paneCalibrate input[aria-label^="X"]');
+    await win.keyboard.press('ArrowDown');
+    await win.waitForTimeout(200);
+    const x1 = await getX();
+    const focused = await win.evaluate(() => document.activeElement?.getAttribute('aria-label') || '');
+    const undo1 = await win.evaluate(() => window.__app.undoDepth());
+    if (Math.abs(x1 - (x0 + 0.1)) > 1e-6) errors.push(`error: Pfeile am Positionsfeld ${x0} → ${x1}`);
+    if (!/^X/.test(focused)) errors.push(`error: Fokus nach ↓ verloren (${focused})`);
+    if (undo1 - undo0 !== 1) errors.push(`error: Pfeilschritte erzeugen ${undo1 - undo0} Rückgängig-Schritte`);
+  }
+  await win.waitForTimeout(800);
   await win.screenshot({ path: path.join(outDir, '02f-standort.png') });
   await win.click('#swPrior');
 }

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeCoverageMaterial, frustumLines, viewProjMatrix, applySolutionToCamera } from '../shared/scene.js';
 import { lensFor } from '../core/lenses.js';
+import { BlendGPU } from '../shared/blendgpu.js';
 import { nearestPoint } from '../shared/pointmarks.js';
 
 export class View3D {
@@ -137,6 +138,14 @@ export class View3D {
     }
     u.uCount.value = this.showCoverage ? k : 0;
     u.uActive.value = activeIdx;
+    // Überblenden: Modell zeigt Anteile der Projektoren und schraffiert die Überblendzonen
+    let mat = this.material;
+    if (this.blendView && this.showCoverage && this.model) {
+      this.blendGPU ||= new BlendGPU(this.renderer);
+      this.blendGPU.update(this.model, project, { eref: false });
+      mat = this.blendGPU.vizMaterial() || this.material;
+    }
+    if (this.mesh && this.mesh.material !== mat) this.mesh.material = mat;
     this._buildFrustums();
     this._buildPoints();
     this.requestRender();

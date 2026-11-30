@@ -10,6 +10,8 @@ import { drawWarpOverlay } from '../shared/warpdraw.js';
 import { tr, setLang } from '../shared/i18n.js';
 import { stripeRuns, focusValue } from '../shared/graycode.js';
 import { pointState, overlayVisible, drawPointMarker } from '../shared/pointmarks.js';
+import { BlendGPU, paramKey } from '../shared/blendgpu.js';
+import { lensFor } from '../core/lenses.js';
 
 // Rohe Farbwerte durchreichen: Video, Masken und Testbilder werden 1:1 ausgegeben.
 THREE.ColorManagement.enabled = false;
@@ -27,16 +29,18 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 maskCanvas.style.display = 'none';
 const ov = ovCanvas.getContext('2d');
 
-const st = { pattern: null, project: null, activeId: null, activePointId: null, modelPath: null, model: null, blend: {}, blendImgs: {}, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
+const st = { pattern: null, project: null, activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
 
 // ---------------- GPU-Zusammensetzung pro Projektor: 3D-Bild -> Feinkorrektur -> Maske
 const rts = new Map(); // projectorId -> WebGLRenderTarget
-const maskTex = new Map(); // projectorId -> { canvas, tex, key }
+const maskTex = new Map(); // projectorId -> { canvas, tex, key }  eigene Masken
+const blendRT = new Map(); // projectorId -> { rt, key }  Überblendung, direkt auf der GPU
+const blendGPU = new BlendGPU(renderer);
 const compCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const compMat = new THREE.ShaderMaterial({
   glslVersion: THREE.GLSL3,
   uniforms: {
-    tScene: { value: null }, tMask: { value: null }, uMaskOn: { value: 0 },
+    tScene: { value: null }, tMask: { value: null }, uMaskOn: { value: 0 }, tBlend: { value: null }, uBlendOn: { value: 0 },
     tWarp: { value: null }, uWarpOn: { value: 0 },
   },
   vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -46,6 +50,8 @@ out vec4 outColor;
 uniform sampler2D tScene;
 uniform sampler2D tMask;
 uniform int uMaskOn;
+uniform sampler2D tBlend;
+uniform int uBlendOn;
 uniform sampler2D tWarp; // Verschiebung Quelle - Ziel, aus inverseMap()
 uniform int uWarpOn;
 void main() {
@@ -54,7 +60,12 @@ void main() {
   if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   vec2 s = vec2(p.x, 1.0 - p.y);
   vec4 c = texture(tScene, s);
-  if (uMaskOn == 1) c.rgb *= texture(tMask, s).r;
+  float m = 1.0;
+  if (uMaskOn == 1) m *= texture(tMask, s).r;
+  if (uBlendOn == 1) m *= texture(tBlend, s).r;
+  c.rgb *= m;
+  // Dithering gegen Stufen in weichen Verläufen (nur wo die Maske wirkt)
+  if (m < 0.999) c.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   outColor = vec4(c.rgb, 1.0);
 }`,
   depthTest: false, depthWrite: false,
@@ -70,10 +81,10 @@ function rtFor(id, w, h) {
   return rt;
 }
 
-/** Maske eines Projektors (Überblendung × eigene Masken) als Textur, nur bei Änderung neu. */
+/** Eigene Masken eines Projektors als Textur, nur bei Änderung neu. null ohne aktive Masken. */
 function maskFor(p) {
-  const img = st.blendImgs[p.id];
-  const key = `${img?.src?.length || 0}|${img?.complete}|${p.masks ? keyOf(p.masks) : ''}`;
+  if (!p.masks?.some((m) => m.closed && m.enabled !== false && m.points.length >= 3)) return null;
+  const key = `${p.resolution}|${keyOf(p.masks)}`;
   let m = maskTex.get(p.id);
   if (m && m.key === key) return m.tex;
   if (!m) {
@@ -86,17 +97,32 @@ function maskFor(p) {
   const W = Math.round(p.resolution[0] / 2), H = Math.round(p.resolution[1] / 2);
   m.canvas.width = W; m.canvas.height = H;
   const g = m.canvas.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
-  if (img?.complete) g.drawImage(img, 0, 0, W, H);
-  if (p.masks?.length) {
-    g.globalCompositeOperation = 'multiply';
-    g.drawImage(renderMaskCanvas(p.masks, p.resolution[0], p.resolution[1], 0.25), 0, 0, W, H);
-    g.globalCompositeOperation = 'source-over';
-  }
+  g.drawImage(renderMaskCanvas(p.masks, p.resolution[0], p.resolution[1], 0.25), 0, 0, W, H);
   m.key = key;
   m.tex.needsUpdate = true;
   return m.tex;
 }
+/**
+ * Überblendmaske eines Projektors (halbe Auflösung, Half Float), live aus den Reglern.
+ * Neu gezeichnet wird nur, wenn sich Kalibrierung oder Regler ändern; das kostet einen Zeichenaufruf.
+ */
+function blendFor(p) {
+  if (!st.model || !st.blendKey) return null;
+  const key = st.blendKey;
+  let b = blendRT.get(p.id);
+  const W = Math.max(1, Math.round(p.resolution[0] / 2)), H = Math.max(1, Math.round(p.resolution[1] / 2));
+  if (!b) {
+    b = { rt: new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: true }), key: '' };
+    b.rt.texture.colorSpace = THREE.NoColorSpace;
+    blendRT.set(p.id, b);
+  } else if (b.rt.width !== W || b.rt.height !== H) { b.rt.setSize(W, H); b.key = ''; }
+  if (b.key !== key) {
+    if (!blendGPU.renderMask(p.id, b.rt)) return null;
+    b.key = key;
+  }
+  return b.rt.texture;
+}
+
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera();
 let mesh, lines, gridTex, planarGeom;
@@ -335,8 +361,12 @@ function drawFrame(full = true) {
       // 2) Feinkorrektur und Maske auf der GPU, in den Quadranten (GL: Ursprung unten links, CSS-Pixel)
       const u = compMat.uniforms;
       u.tScene.value = rt.texture;
-      u.uMaskOn.value = showMask ? 1 : 0;
-      if (showMask) u.tMask.value = maskFor(p);
+      const custom = showMask ? maskFor(p) : null;
+      u.uMaskOn.value = custom ? 1 : 0;
+      if (custom) u.tMask.value = custom;
+      const bt = showMask ? blendFor(p) : null;
+      u.uBlendOn.value = bt ? 1 : 0;
+      if (bt) u.tBlend.value = bt;
       const wt = warpTextureFor(p);
       u.uWarpOn.value = wt.on ? 1 : 0;
       if (wt.on && wt.tex) u.tWarp.value = wt.tex; else u.uWarpOn.value = 0;
@@ -356,7 +386,10 @@ function drawFrame(full = true) {
     if ((mode !== 'black' && mode !== 'video') || active) {
       ov.strokeStyle = p.color;
       ov.lineWidth = active ? lw * 2 : lw;
-      ov.strokeRect(ov.lineWidth / 2, ov.lineWidth / 2, w - ov.lineWidth, h - ov.lineWidth);
+      // Bildmodus Zoom/Nativ: der Projektor zeigt nur die Mitte des Signals, der Rahmen gehört an deren Rand
+      const vis = lensFor(p, st.project).visible || [1, 1];
+      const fx = (w * (1 - vis[0])) / 2, fy = (h * (1 - vis[1])) / 2;
+      ov.strokeRect(fx + ov.lineWidth / 2, fy + ov.lineWidth / 2, w - 2 * fx - ov.lineWidth, h - 2 * fy - ov.lineWidth);
     }
     if (mode === 'ident') {
       // Zuordnung: ganze Fläche in der Projektorfarbe, Name groß, darunter Ausgang und Viertel
@@ -524,20 +557,16 @@ api.onStateUpdate(async (msg) => {
     st.activeHandle = msg.activeHandle ?? null;
     st.activePin = msg.activePin ?? null;
     await ensureModel(msg.modelPath);
+    // Überblendung: Tiefenbilder nur bei neuer Kalibrierung, Regler wirken sofort
+    if (st.model && st.project.view.showMask) {
+      blendGPU.update(st.model, st.project);
+      st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {})}|${blendGPU.eref}`;
+    }
     syncVideo();
     draw();
   } else if (msg.type === 'pattern') {
     st.pattern = msg.pattern;
     draw(true);
-  } else if (msg.type === 'blend') {
-    st.blendImgs = {};
-    for (const [id, url] of Object.entries(msg.images || {})) {
-      const img = new Image();
-      img.onload = draw;
-      img.src = url;
-      st.blendImgs[id] = img;
-    }
-    draw();
   }
 });
 

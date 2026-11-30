@@ -96,7 +96,8 @@ export class Preview {
       g.strokeRect(x0, y0, this.W - 2 * x0, this.H - 2 * y0); g.setLineDash([]);
     }
     // berechnete Blend-Maske (Tab „Blending“)
-    if (this.mode === 'blend' && this.extras.blendImg?.complete) {
+    const bi = this.extras.blendImg;
+    if (this.mode === 'blend' && bi && (bi.complete ?? true)) {
       g.drawImage(this.extras.blendImg, 0, 0, this.W, this.H);
     }
     // Masken

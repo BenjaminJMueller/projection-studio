@@ -116,6 +116,10 @@ const EN = {
   // ---- Überblenden
   'Blendet aus': 'Hides', 'Zeigt nur diesen Bereich': 'Shows only this area', 'geschlossen': 'closed', 'wird gezeichnet': 'being drawn',
   'Überblendung': 'Blending', 'Weich überblenden': 'Soft blending',
+  'Pfeile rechts oder ↑/↓ im Feld: 1 cm je Schritt, mit ⇧ 10 cm, mit ⌥ (Alt) 1 mm. Gedrückt halten wiederholt.': 'Arrows on the right or ↑/↓ in the field: 1 cm per step, with ⇧ 10 cm, with ⌥ (Alt) 1 mm. Hold to repeat.',
+  'Erhöhen': 'Increase', 'Verringern': 'Decrease', 'X in Metern': 'X in metres', 'Y in Metern': 'Y in metres', 'Z in Metern': 'Z in metres',
+  'Wurfverhältnis von': 'Throw ratio from', 'Wurfverhältnis bis': 'Throw ratio to',
+  'Überblendzone': 'Blend zone', 'Mitte der Überblendung (50 %)': 'Centre of the blend (50 %)', 'Ausgeblendet (Bogenseiten)': 'Hidden (arch sides)',
   'Wo sich Projektoren überlappen, wird weich übergeblendet. Gewichtet nach Abstand zum eigenen Bildrand.': 'Where projectors overlap they blend softly, weighted by the distance to their own image edge.',
   'Breite': 'Width', 'Gamma': 'Gamma', 'Gamma der Beamer, meist 2,2. Verhindert dunkle oder helle Streifen in der Überblendung.': 'Projector gamma, usually 2.2. Prevents dark or bright bands in the blend.',
   'Bogenseiten': 'Arch sides', 'Flächen, die nur von unten beleuchtet werden sollen. Gilt für alle Projektoren gleich, damit die Bilder zusammenpassen.':
