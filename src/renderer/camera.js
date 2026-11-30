@@ -38,12 +38,11 @@ export class Camera {
     this.host.append(this.video);
     document.body.append(this.host);
     await within(this.video.play().catch(() => {}), CONSTRAINT_MS);
-    for (let i = 0; i < 50 && !this.video.videoWidth; i++) await wait(20);
-    this.width = this.video.videoWidth; this.height = this.video.videoHeight;
-    this.canvas = Object.assign(document.createElement('canvas'), { width: this.width, height: this.height });
-    this.g = this.canvas.getContext('2d', { willReadFrequently: true });
-    this.small = Object.assign(document.createElement('canvas'), { width: 640, height: Math.round((640 * this.height) / this.width) });
-    this.gs = this.small.getContext('2d', { willReadFrequently: true });
+    // Manche Kameras (macOS) melden ihre Bildgröße erst nach einer Weile; ohne Größe wären die
+    // Zeichenflächen 0 Pixel hoch („source height is 0“). Bis zu 5 s warten, sonst beim ersten Bild.
+    for (let i = 0; i < 250 && !this.video.videoWidth; i++) await wait(20);
+    this.width = 0; this.height = 0;
+    this.#size();
     this.caps = this.track.getCapabilities?.() || {};
     return this;
   }
@@ -134,8 +133,22 @@ export class Camera {
   }
 
   /** Ein Bild als Helligkeit. small: auf 640 px Breite verkleinert (Vorschau, Schärfe). */
+  /** Zeichenflächen auf die Bildgröße der Kamera einstellen, sobald sie bekannt ist. */
+  #size() {
+    const w = this.video?.videoWidth || 0, h = this.video?.videoHeight || 0;
+    if (this.width || !w || !h) return !!this.width;
+    this.width = w; this.height = h;
+    this.canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    this.g = this.canvas.getContext('2d', { willReadFrequently: true });
+    this.small = Object.assign(document.createElement('canvas'), { width: 640, height: Math.max(1, Math.round((640 * h) / w)) });
+    this.gs = this.small.getContext('2d', { willReadFrequently: true });
+    return true;
+  }
+
   async frame(small = false) {
     await this.#next();
+    for (const t0 = performance.now(); !this.#size() && performance.now() - t0 < this.stallMs;) await this.#next();
+    if (!this.#size()) throw new Error('Die Kamera liefert noch kein Bild. Kamera neu wählen oder Projection Studio neu starten.');
     const [cv, g] = small ? [this.small, this.gs] : [this.canvas, this.g];
     g.drawImage(this.video, 0, 0, cv.width, cv.height);
     const d = g.getImageData(0, 0, cv.width, cv.height).data;

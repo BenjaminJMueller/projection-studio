@@ -229,6 +229,13 @@ export function jointSolve(o, intersect) {
       const r = solveProjector({ points: manual, width: W, height: H, lens: o.lens, mountMode: o.mountMode, fixFocal: true, focal: o.start.f * k, pixelSigma: 20, previous: o.start });
       if (r.ok && !!r.solution.mirror === !!o.start.mirror) starts.push(r.solution);
     }
+    // Ob gespiegelt (Spiegel am Boden) oder nicht, lässt sich aus wenigen groben Punkten oft nicht sicher
+    // sagen. Die andere Variante wird mitgerechnet, die Kamerabilder entscheiden (deutlich schlechtere
+    // Passung bei falscher Spiegelung).
+    if (o.allowMirror !== false || o.start.mirror) {
+      const r = solveProjector({ points: manual, width: W, height: H, lens: o.lens, mountMode: o.mountMode, mirror: !o.start.mirror, pixelSigma: 20 });
+      if (r.ok) starts.push(r.solution);
+    }
   }
   // Standorte nacheinander dazunehmen (der mit den meisten Zellen zuerst): jeder neue Standort
   // bekommt seinen Startwert von der schon verbesserten Projektor-Lösung
@@ -470,7 +477,8 @@ export function globalAdjust(o, intersect) {
   // Blöcke: (Standort k, Projektor j) mit ihren Zellen
   let blocks = [];
   o.sessions.forEach((s, k) => s.views.forEach((v) => { if (pIndex.has(v.id) && v.cells.length) blocks.push({ k, j: pIndex.get(v.id), cells: v.cells }); }));
-  const projOf = (x, j) => ({ R: rodrigues([x[9 * j], x[9 * j + 1], x[9 * j + 2]]), t: [x[9 * j + 3], x[9 * j + 4], x[9 * j + 5]], f: x[9 * j + 6], cx: x[9 * j + 7], cy: x[9 * j + 8], mirror: !!P[j].start.mirror });
+  const mirror = P.map((p) => !!p.start.mirror);
+  const projOf = (x, j) => ({ R: rodrigues([x[9 * j], x[9 * j + 1], x[9 * j + 2]]), t: [x[9 * j + 3], x[9 * j + 4], x[9 * j + 5]], f: x[9 * j + 6], cx: x[9 * j + 7], cy: x[9 * j + 8], mirror: mirror[j] });
   const camOf = (x, k) => {
     const g = oG + 3 * sessG[k], c = oC + 6 * k;
     return { R: rodrigues([x[c], x[c + 1], x[c + 2]]), t: [x[c + 3], x[c + 4], x[c + 5]], f: x[g], cx: x[g + 1], cy: x[g + 2], mirror: false };
@@ -593,6 +601,41 @@ export function globalAdjust(o, intersect) {
 
   const total = blocks.reduce((s, b) => s + b.cells.length, 0);
   let cur = lm(40);
+  // Ein Projektor, der in einem falschen Nebenminimum gestartet ist, passt deutlich schlechter als die
+  // anderen und zieht die Kameras mit. Dann: ohne ihn lösen (saubere Kamera-Lagen), ihn aus diesen
+  // Kameras neu bestimmen (wie mit Bezugsprojektor) und alles gemeinsam noch einmal lösen.
+  const projRms = () => {
+    const se = new Float64Array(NP), n = new Float64Array(NP);
+    blocks.forEach((b, bi) => {
+      const C = camOf(x, b.k);
+      b.cells.forEach((c, i) => { const X = cur.hits[bi][i]; if (!X) return; const q = projectPoint(C, X); const e2 = q.z > 0 ? (q.u - c.x) ** 2 + (q.v - c.y) ** 2 : 2500; se[b.j] += Math.min(e2, 2500); n[b.j]++; });
+    });
+    return Array.from(se, (v, j) => (n[j] ? Math.sqrt(v / n[j]) : 0));
+  };
+  for (let pass = 0; pass < 2 && NP > 1; pass++) {
+    const rms = projRms(), sorted = [...rms].sort((a, b) => a - b), med = sorted[Math.floor((NP - 1) / 2)];
+    const bad = rms.map((r, j) => (r > Math.max(1, 3 * med) ? j : -1)).filter((j) => j >= 0);
+    if (!bad.length || bad.length > NP / 2) break;
+    const all = blocks, keep = x.slice();
+    blocks = all.filter((b) => !bad.includes(b.j));
+    // Kameras, die nur schlechte Projektoren sehen, lassen sich so nicht neu bestimmen
+    const camsOk = new Set(blocks.map((b) => b.k));
+    cur = lm(30);
+    let changed = false;
+    for (const j of bad) {
+      const p = P[j];
+      const pts = all.filter((b) => b.j === j && camsOk.has(b.k)).flatMap((b) => projectorPoints(b.cells, camOf(x, b.k), intersect));
+      if (pts.length < 12) continue;
+      const r = robustSolve({ points: pts, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, pixelSigma: 1, allowMirror: p.allowMirror });
+      if (!r.ok) continue;
+      x.set([...rodriguesInv(r.solution.R), ...r.solution.t, r.solution.f, r.solution.cx, r.solution.cy], 9 * j);
+      mirror[j] = !!r.solution.mirror;
+      changed = true;
+    }
+    blocks = all;
+    if (!changed) { x.set(keep); cur = evalAll(x); break; }
+    cur = lm(40);
+  }
   for (let round = 0; round < 2; round++) {
     const errs = blocks.map((b, bi) => { const C = camOf(x, b.k); return b.cells.map((c, i) => { const X = cur.hits[bi][i]; if (!X) return Infinity; const q = projectPoint(C, X); return q.z > 0 ? Math.hypot(q.u - c.x, q.v - c.y) : Infinity; }); });
     const all = errs.flat().filter(Number.isFinite).sort((a, b) => a - b);
@@ -615,6 +658,18 @@ export function globalAdjust(o, intersect) {
   const projectors = {};
   P.forEach((p, j) => { const Pj = projOf(x, j); projectors[p.id] = { ...Pj, width: p.width, height: p.height, center: cameraCenter(Pj.R, Pj.t) }; });
   return { ok: true, projectors, cameras, camRms: Math.sqrt(se / Math.max(1, n)), used: n, dropped: total - n, blocks: blocks.map((b) => ({ k: b.k, id: P[b.j].id, cells: b.cells })), ms: Date.now() - t0 };
+}
+
+/**
+ * Zellen, die im Projektorbild dort liegen, wo frühere Messungen schon Punkte haben (Raster gx × gy).
+ * Für einen weiteren Kamera-Standort ohne Bezugsprojektor: Dort ist die bisherige Lösung gemessen und
+ * nicht nur hochgerechnet, also taugt sie als Bezug für den Kamera-Standort.
+ */
+export function cellsInCovered(cells, images, W, H, gx = 24, gy = 14) {
+  const tile = (u, v) => Math.min(gy - 1, Math.max(0, Math.floor((v / H) * gy))) * gx + Math.min(gx - 1, Math.max(0, Math.floor((u / W) * gx)));
+  const on = new Uint8Array(gx * gy);
+  for (const [u, v] of images) on[tile(u, v)] = 1;
+  return cells.filter((c) => on[tile(c.u, c.v)]);
 }
 
 /** Mittlere Verschiebung im Projektorbild zwischen zwei Lösungen (an Punkten des Modells), in px. */

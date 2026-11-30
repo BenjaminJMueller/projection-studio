@@ -283,6 +283,32 @@ export function estimateSettle(b0, samples, { min = 100, max = 1500, fallback = 
   return Math.round(Math.max(min, Math.min(max, t + margin)));
 }
 
+/**
+ * Hat sich zwischen zwei Weißbildern (Anfang und Ende einer Musterfolge) etwas bewegt?
+ * Eine Kamera mit automatischer Belichtung macht das ganze Bild heller oder dunkler; das ist keine
+ * Bewegung. Deshalb wird erst Helligkeit und Kontrast angeglichen (w1 ≈ a·w0 + b über die beleuchteten
+ * Pixel), dann bleibt nur die örtliche Abweichung. Rückgabe: mittlere Abweichung relativ zu Weiß − Schwarz.
+ */
+export function whiteChange(w0, w1, black, step = 5) {
+  let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, r = 0;
+  const idx = [];
+  for (let i = 0; i < w0.length; i += step) {
+    const rg = w0[i] - black[i];
+    if (rg < 12 || w0[i] >= 250 || w1[i] >= 250) continue; // übersteuerte Pixel sagen nichts
+    idx.push(i);
+    const x = w0[i], y = w1[i];
+    n++; sx += x; sy += y; sxx += x * x; sxy += x * y; r += rg;
+  }
+  if (n < 20) return 0;
+  const den = n * sxx - sx * sx;
+  let a = den > 1e-9 ? (n * sxy - sx * sy) / den : 1;
+  a = Math.max(0.25, Math.min(4, a));
+  const b = (sy - a * sx) / n;
+  let d = 0;
+  for (const i of idx) d += Math.abs(w1[i] - (a * w0[i] + b));
+  return d / r;
+}
+
 export function filterCells(cells, maxErr = 2.5) {
   if (cells.length < 8) return cells;
   const key = (c) => `${c.u},${c.v}`;
