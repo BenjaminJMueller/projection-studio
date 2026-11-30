@@ -226,3 +226,11 @@ test('Gesamtausgleich: grober Startwert falsch gespiegelt', { timeout: 240000 },
   p.start = r.solution;
 }));
 
+
+import { cellsInCovered } from '../src/core/autocal.js';
+test('Weiterer Standort ohne Bezug: nur Zellen im schon gemessenen Teil des Projektorbilds', () => {
+  const images = [[100, 100], [300, 120], [200, 500]];
+  const cells = [{ u: 110, v: 90 }, { u: 1800, v: 1000 }, { u: 210, v: 510 }, { u: 960, v: 540 }];
+  assert.deepEqual(cellsInCovered(cells, images, 1920, 1080).map((c) => c.u), [110, 210]);
+  assert.equal(cellsInCovered(cells, [], 1920, 1080).length, 0);
+});

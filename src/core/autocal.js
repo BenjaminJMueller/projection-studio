@@ -660,6 +660,18 @@ export function globalAdjust(o, intersect) {
   return { ok: true, projectors, cameras, camRms: Math.sqrt(se / Math.max(1, n)), used: n, dropped: total - n, blocks: blocks.map((b) => ({ k: b.k, id: P[b.j].id, cells: b.cells })), ms: Date.now() - t0 };
 }
 
+/**
+ * Zellen, die im Projektorbild dort liegen, wo frühere Messungen schon Punkte haben (Raster gx × gy).
+ * Für einen weiteren Kamera-Standort ohne Bezugsprojektor: Dort ist die bisherige Lösung gemessen und
+ * nicht nur hochgerechnet, also taugt sie als Bezug für den Kamera-Standort.
+ */
+export function cellsInCovered(cells, images, W, H, gx = 24, gy = 14) {
+  const tile = (u, v) => Math.min(gy - 1, Math.max(0, Math.floor((v / H) * gy))) * gx + Math.min(gx - 1, Math.max(0, Math.floor((u / W) * gx)));
+  const on = new Uint8Array(gx * gy);
+  for (const [u, v] of images) on[tile(u, v)] = 1;
+  return cells.filter((c) => on[tile(c.u, c.v)]);
+}
+
 /** Mittlere Verschiebung im Projektorbild zwischen zwei Lösungen (an Punkten des Modells), in px. */
 export function imageShift(a, b, intersect, W, H, step = 8) {
   const C = cameraCenter(a.R, a.t);
