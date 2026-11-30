@@ -73,15 +73,18 @@ const activePoint = () => active()?.points.find((x) => x.id === S.activePointId)
 function snapshot() {
   return JSON.stringify(S.project.projectors.map((p) => ({ id: p.id, points: p.points, masks: p.masks, nextPointId: p.nextPointId, centerHint: p.centerHint || null, warp: p.warp || null, output: p.output, quadrant: p.quadrant, positionPrior: p.positionPrior || null, imageMode: p.imageMode || 'fit' })));
 }
-let stepUndoAt = 0;
+let lastStepField = null;
 function pushUndo() {
-  // Pfeile am Zahlenfeld: eine Folge schneller Schritte ist ein Rückgängig-Schritt
-  if (stepping) { const now = performance.now(), cont = now - stepUndoAt < 1200; stepUndoAt = now; if (cont) return; }
+  // Pfeile am Zahlenfeld: aufeinanderfolgende Schritte im selben Feld sind ein Rückgängig-Schritt
+  // (wie Tippen in einem Textfeld). Jede andere Änderung beginnt einen neuen.
+  if (stepping && stepping === lastStepField) return;
+  lastStepField = stepping || null;
   undoStack.push({ snap: snapshot(), activeId: S.activeId, activePointId: S.activePointId });
   if (undoStack.length > 300) undoStack.shift();
   redoStack.length = 0;
 }
 function restore(entry) {
+  lastStepField = null;
   const data = JSON.parse(entry.snap);
   for (const d of data) {
     const p = S.project.projectors.find((x) => x.id === d.id);
@@ -455,7 +458,7 @@ function stepField(inp, step, { min, max } = {}) {
     if (max != null) v = Math.min(Number(max), v);
     const places = Math.max(dec(q), 0);
     n.value = String(Number(v.toFixed(Math.min(places, 6))));
-    stepping = true;
+    stepping = id;
     try { n.dispatchEvent(new Event('change')); } finally { stepping = false; }
   };
   inp.addEventListener('keydown', (e) => {
