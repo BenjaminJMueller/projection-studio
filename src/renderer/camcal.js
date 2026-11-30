@@ -44,6 +44,7 @@ export function createCamcal(h) {
   const target = () => S.project.projectors.find((p) => p.id === W.targetId);
   const refs = () => S.project.projectors.filter((p) => p.id !== W.targetId && p.solution && p.enabled !== false);
   const selfMode = () => W.refId === SELF;
+  const refMemory = new Map(); // Zielprojektor → zuletzt gewählter Bezug (bleibt, solange die App läuft)
   const prevMode = () => W.refId === PREV && !!W.result?.ok && !W.global;
   const canSelf = () => !!target()?.solution;
 
@@ -146,7 +147,9 @@ export function createCamcal(h) {
     W.targetId = global ? null : projectorId || active().id;
     const r = global ? [] : refs();
     Object.assign(W, { step: 'setup', sessions: [], pose: null, result: null, blur: null, message: '', busy: false, progress: null, level: 255 });
-    W.refId = r.some((p) => p.id === W.refId) ? W.refId : nearestRef(r)?.id || SELF;
+    // zuletzt gewählter Bezug für diesen Projektor, sonst der vorige, sonst der nächste Nachbar
+    const remembered = refMemory.get(W.targetId);
+    W.refId = r.some((p) => p.id === remembered) ? remembered : remembered === SELF ? SELF : r.some((p) => p.id === W.refId) ? W.refId : nearestRef(r)?.id || SELF;
     W.start = null;
     root().classList.remove('hidden');
     h.setPlay?.('pause');
@@ -354,6 +357,7 @@ export function createCamcal(h) {
     const self = selfMode(), prev = !W.pose && prevMode();
     const ref = W.pose || self || prev ? null : S.project.projectors.find((x) => x.id === W.refId);
     if (self && !canSelf()) { W.message = tr('Erst 4 grobe Punkte von Hand setzen.'); return render(); }
+    if (ref || self) refMemory.set(W.targetId, self ? SELF : ref.id);
     if (!self && !prev && !W.pose && !ref) { W.message = tr('Kein kalibrierter Bezugsprojektor gewählt.'); return render(); }
     stopLive();
     Object.assign(W, { busy: true, message: '', step: 'measure' });
@@ -445,7 +449,7 @@ export function createCamcal(h) {
     W.step = 'setup';
     if (W.global) { render(); showAim(); return; }
     // Nach der ersten Messung reicht der schon gemessene Teil dieses Projektors als Bezug
-    if (!selfMode()) W.refId = W.result?.ok ? PREV : nearestRef(refs())?.id || '';
+    if (!selfMode()) W.refId = W.result?.ok ? PREV : refs().some((x) => x.id === W.refId) ? W.refId : nearestRef(refs())?.id || '';
     render();
     showAim();
   }
@@ -580,7 +584,7 @@ export function createCamcal(h) {
           : 'Grobe Punkte: 4 oder mehr von Hand gesetzte Punkte dieses Projektors reichen als Startwert, auch wenn sie ungenau sind. Projektor und Kamera werden dann gemeinsam gelöst, jeder weitere Kamera-Standort macht das Ergebnis genauer. Kalibrierter Projektor: Die Kamera bestimmt ihren Standort über einen Nachbarn, den sie mit sieht.')),
         el('div', { class: 'ctl' }, locked && self
           ? el('span', { class: 'muted' }, 'grobe Punkte dieses Projektors')
-          : el('select', { id: 'camRef', onchange: (e) => { W.refId = e.target.value; render(); showAim(); } },
+          : el('select', { id: 'camRef', onchange: (e) => { W.refId = e.target.value; if (W.refId !== PREV) refMemory.set(W.targetId, W.refId); render(); showAim(); } },
             locked ? null : el('option', { value: SELF, selected: self }, 'Grobe Punkte dieses Projektors'),
             locked && W.result?.ok ? el('option', { value: PREV, selected: W.refId === PREV }, 'Schon gemessenen Teil dieses Projektors') : null,
             ...r.map((x) => el('option', { value: x.id, selected: x.id === W.refId }, tr(`${displayName(x)} (kalibriert)`))))));
