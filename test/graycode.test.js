@@ -112,3 +112,19 @@ test('Fokusmaß: scharfes Schachbrett hat höheren Wert als unscharfes', () => {
   const b = focusMeasure(makeCamera({ w: 320, h: 240, H: HOM, blur: 2 })(val), 320, 240);
   assert.ok(a > 1.6 * b, `${a} vs ${b}`);
 });
+
+import { estimateSettle } from '../src/shared/graycode.js';
+test('Wartezeit nach Musterwechsel: auch mit automatischer Belichtung lang genug', () => {
+  // feste Belichtung: Licht kommt nach ~180 ms und bleibt
+  const fixed = Array.from({ length: 40 }, (_, k) => [k * 33, k * 33 < 180 ? 10 : 120]);
+  assert.ok(Math.abs(estimateSettle(10, fixed) - (198 + 120)) < 40);
+  // automatische Belichtung: Sprung nach ~400 ms (Controller), danach regelt die Kamera fast auf Schwarz zurück.
+  // Früher wurde der letzte Wert als Ziel genommen, das ergab die kürzeste Wartezeit (100 ms) und die
+  // Kamera „sah kein Licht“.
+  const ae = Array.from({ length: 45 }, (_, k) => { const t = k * 33; return [t, t < 400 ? 20 : Math.max(18, 200 - (t - 400) * 0.4)]; });
+  const s = estimateSettle(20, ae);
+  assert.ok(s >= 400 && s <= 600, String(s));
+  // kein Sprung zu sehen: vorsichtiger Standardwert statt 100 ms
+  assert.equal(estimateSettle(50, Array.from({ length: 30 }, (_, k) => [k * 33, 50 + (k % 2)])), 700);
+  assert.equal(estimateSettle(50, []), 700);
+});

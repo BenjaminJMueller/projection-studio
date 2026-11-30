@@ -2,7 +2,7 @@
 // Nachbarprojektor oder (erster Projektor) über grobe Punkte von Hand, dann werden Projektor und
 // Kamera gemeinsam gelöst. Testmuster (Gray-Code), Schärfe- und Bewegungsprüfung, mehrere Standorte.
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
-import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, SHARP_LIMIT } from '../shared/graycode.js';
+import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, SHARP_LIMIT } from '../shared/graycode.js';
 import { Camera, listCameras } from './camera.js';
 import { projectPoint } from '../core/solver.js';
 
@@ -218,10 +218,8 @@ export function createCamcal(h) {
     const b0 = mean(await frame(true));
     await g(showOrFail(ids, { kind: 'white' }));
     const t0 = performance.now(), samples = [];
-    while (performance.now() - t0 < (W.simulated ? 50 : 1200)) samples.push([performance.now() - t0, mean(await frame(true))]);
-    const top = samples.at(-1)?.[1] ?? b0;
-    const hit = samples.find(([, m]) => m >= b0 + 0.9 * (top - b0));
-    W.settle = Math.max(W.simulated ? 0 : 100, Math.min(1000, (hit?.[0] ?? 300) + 70));
+    while (performance.now() - t0 < (W.simulated ? 50 : 1500)) samples.push([performance.now() - t0, mean(await frame(true))]);
+    W.settle = W.simulated ? 0 : estimateSettle(b0, samples);
   }
 
   /** Musterfolge für einen Projektor aufnehmen und dekodieren. */
@@ -240,7 +238,7 @@ export function createCamcal(h) {
       const img = await grab(W.simulated ? 1 : 2);
       if (f.kind === 'white') white0 = img;
       dec.add(f, img);
-      if (f.kind === 'black' && dec.litFraction < 0.002) throw new Error(tr(`Die Kamera sieht kein Licht von ${displayName(p)}. Kamera auf die Fläche dieses Projektors richten.`));
+      if (f.kind === 'black' && dec.litFraction < 0.002) throw Object.assign(new Error(tr(`Die Kamera sieht kein Licht von ${displayName(p)}. Zeigt die Fläche dieses Projektors gerade Streifen? Wenn nicht: Zuordnung unter „Einrichten“ prüfen. Wenn ja: Kamera so drehen, dass sie mehr von dieser Fläche sieht.`)), { noLight: true });
     }
     // Bewegt? Weiß am Ende mit Weiß am Anfang vergleichen
     await g(showOrFail([p.id], { kind: 'white' })); await pause(W.settle);
@@ -252,9 +250,17 @@ export function createCamcal(h) {
 
   /** Aufnehmen mit Schärfe-, Bewegungs- und Plausibilitätsprüfung; greift bei Unschärfe selbst ein. */
   async function captureChecked(p, label) {
-    let triedAf = false, repeats = 0;
+    let triedAf = false, repeats = 0, slower = false;
     for (;;) {
-      const c = await capture(p, label);
+      let c;
+      try { c = await capture(p, label); } catch (e) {
+        // Kein Licht gesehen: oft nur zu kurz gewartet (Controller, Kamera mit automatischer Belichtung).
+        // Einmal mit langer Wartezeit wiederholen, erst dann aufgeben.
+        if (!e.noLight || slower || W.simulated) throw e;
+        slower = true;
+        W.settle = Math.max(1200, W.settle * 2);
+        continue;
+      }
       if (c.moved && repeats++ < 1) { W.message = tr('Kamera oder Licht hat sich während der Messung verändert. Messung wird wiederholt.'); render(); continue; }
       if (c.moved) throw new Error(tr('Kamera oder Licht verändert sich während der Messung. Kamera fest aufstellen, Raum abdunkeln.'));
       const a = c.dec.assess();

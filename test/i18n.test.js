@@ -76,3 +76,9 @@ test('Update-Texte sind übersetzt', () => {
   assert.equal(tr('Update wird geladen … 42 %'), 'Downloading update … 42 %');
   setLang('de');
 });
+
+test('Neue Texte: Kamera sieht kein Licht', () => {
+  setLang('en');
+  assert.match(tr('Die Kamera sieht kein Licht von Projektor 4. Zeigt die Fläche dieses Projektors gerade Streifen? Wenn nicht: Zuordnung unter „Einrichten“ prüfen. Wenn ja: Kamera so drehen, dass sie mehr von dieser Fläche sieht.'), /^The camera sees no light from Projector 4\. Does/);
+  setLang('de');
+});
