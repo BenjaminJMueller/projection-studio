@@ -46,3 +46,12 @@ test('Aktiver Punkt: blaues Schild, Fadenkreuz über das ganze Bild; andere: dun
   assert.ok(!b.log.fills.includes(MARK_COLORS.accent));
   assert.ok(a.log.lines > b.log.lines); // zusätzliches großes Fadenkreuz
 });
+
+import { nearestPoint } from '../src/shared/pointmarks.js';
+test('Klick nahe einem vorhandenen Punkt wählt ihn aus, sonst neuer Punkt', () => {
+  const pts = [{ id: 1, x: 100, y: 100 }, { id: 2, x: 130, y: 100 }];
+  assert.equal(nearestPoint(pts, 104, 102, 18), 1);
+  assert.equal(nearestPoint(pts, 120, 100, 18), 2); // näher an 2
+  assert.equal(nearestPoint(pts, 100, 140, 18), null); // freie Stelle
+  assert.equal(nearestPoint([], 0, 0, 18), null);
+});

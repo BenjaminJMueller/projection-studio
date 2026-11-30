@@ -244,7 +244,7 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
       if (Math.abs(v.x) > 0.5 || Math.abs(v.y) > 0.5 || v.z > 1) continue;
       const sx = r.left + ((v.x + 1) / 2) * r.width, sy = r.top + ((1 - v.y) / 2) * r.height;
       const hit = view.pick({ clientX: sx, clientY: sy }, true);
-      if (hit?.snapped && hit.point.every((c, k) => Math.abs(c - X[k]) < 1e-6)) { best = { x: sx, y: sy }; break; }
+      if (hit?.snapped && hit.point.every((c, k) => Math.abs(c - X[k]) < 1e-6) && view.pointAt({ clientX: sx, clientY: sy }) == null) { best = { x: sx, y: sy }; break; }
     }
     return best;
   });
@@ -260,6 +260,29 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
     else if (!cur.length || Math.abs(cur.at(-1).x - exp.x) > 1 || Math.abs(cur.at(-1).y - exp.y) > 1) errors.push(`error: Maus springt nicht zum Punkt ${JSON.stringify(cur)} erwartet ${JSON.stringify(exp)}`);
     await win.screenshot({ path: path.join(outDir, '02e-kalibrierpunkte.png') });
     await win.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  }
+  // Klick auf einen vorhandenen Punkt im 3D-Modell wählt ihn aus, statt dort einen neuen anzulegen
+  const existing = await win.evaluate(() => {
+    const { S, view, refresh } = window.__app;
+    S.activePointId = null; refresh();
+    const r = view.canvas.getBoundingClientRect(), cam = view.camera;
+    for (const pt of S.project.projectors[0].points) {
+      const v = new cam.position.constructor(...pt.world).project(cam);
+      if (Math.abs(v.x) > 0.7 || Math.abs(v.y) > 0.7 || v.z > 1) continue;
+      const x = r.left + ((v.x + 1) / 2) * r.width + 6, y = r.top + ((1 - v.y) / 2) * r.height - 5;
+      if (view.pointAt({ clientX: x, clientY: y }) === pt.id) return { id: pt.id, x, y, n: S.project.projectors[0].points.length };
+    }
+    return null;
+  });
+  if (!existing) errors.push('error: kein vorhandener Punkt im 3D-Modell anklickbar');
+  else {
+    await win.waitForTimeout(200);
+    await win.mouse.click(existing.x, existing.y);
+    await win.waitForTimeout(400);
+    const r = await win.evaluate(() => ({ sel: window.__app.S.activePointId, n: window.__app.S.project.projectors[0].points.length }));
+    if (r.sel !== existing.id || r.n !== existing.n) errors.push(`error: Klick auf Punkt ${existing.id} im Modell: gewählt ${r.sel}, Punkte ${existing.n} -> ${r.n}`);
+    await win.screenshot({ path: path.join(outDir, '02f-punkt-im-modell-gewaehlt.png') });
+    await win.evaluate(() => { const { S, refresh } = window.__app; S.activePointId = null; refresh(); });
   }
 }
 // Standort vorgeben: übernimmt die gelöste Position, 3D zeigt die Toleranzkugel

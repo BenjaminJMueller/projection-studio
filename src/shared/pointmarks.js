@@ -73,3 +73,16 @@ export function drawPointMarker(g, u, v, { id, state, px = 1, w = 0, h = 0, dim 
   g.fillText(label, bx, by + 0.5 * px);
   g.restore();
 }
+
+/**
+ * Vorhandener Punkt unter der Maus (Bildschirmkoordinaten in CSS-Pixeln)? Liefert die id des
+ * nächsten Punkts innerhalb von radius, sonst null. screenPts: [{ id, x, y }].
+ */
+export function nearestPoint(screenPts, mx, my, radius) {
+  let best = null, bd = radius;
+  for (const q of screenPts) {
+    const d = Math.hypot(q.x - mx, q.y - my);
+    if (d <= bd) { bd = d; best = q.id; }
+  }
+  return best;
+}
