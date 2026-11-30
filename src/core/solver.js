@@ -467,3 +467,13 @@ export function suggestNextImageRegion(img, W, H) {
 }
 
 export { dot3 };
+
+/**
+ * Gewicht der Punkte von Hand neben Kamera-Punkten. Die Kamera liefert Hunderte Punkte, mit Gewicht 1
+ * gingen die wenigen Punkte von Hand darin unter. Wer nach der Kamera noch Punkte setzt, korrigiert
+ * gezielt: Zusammen zählen sie doppelt so viel wie alle Kamera-Punkte (Gewicht wirkt quadratisch).
+ */
+export function manualWeight(nManual, nAuto) {
+  if (!nManual || !nAuto) return 1;
+  return Math.min(40, Math.max(1, Math.sqrt((2 * nAuto) / nManual)));
+}

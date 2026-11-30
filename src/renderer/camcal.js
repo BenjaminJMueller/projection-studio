@@ -6,6 +6,7 @@ import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimat
 import { Camera, listCameras } from './camera.js';
 import { projectPoint } from '../core/solver.js';
 import { cellsInCovered } from '../core/autocal.js';
+import { suggestImageMode, IMAGE_MODES } from '../core/lenses.js';
 
 const SELF = '__self'; // Standort über die groben Punkte des Projektors selbst
 const PREV = '__prev'; // weiterer Standort: über den schon gemessenen Teil dieses Projektors, ohne Bezugsprojektor
@@ -563,7 +564,7 @@ export function createCamcal(h) {
           el('div', {}, el('b', {}, res?.ok ? tr(`${Object.values(res.results).filter((r) => r.ok).length} Projektoren ausgeglichen`) : 'Keine Lösung'),
             el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e) · Kamera ${nf(res.camRms, 2)} px`) : res?.message || '')))),
       el('div', { class: 'group' }, ...rows),
-      last ? el('div', { class: 'cam-maps' }, el('div', {}, el('b', {}, 'Schärfe im Kamerabild (letzter Standort)'), sharpMap(last))) : null,
+      last ? resultMaps(last, null) : null,
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
     ];
   }
@@ -650,24 +651,43 @@ export function createCamcal(h) {
     const res = W.result, p = target();
     const last = W.sessions.at(-1);
     const rep = res?.report;
-    const tips = [...(rep?.tips || [])];
-    const blurTiles = last.map.values.filter((v) => v !== null && v < SHARP_LIMIT).length / Math.max(1, last.map.values.filter((v) => v !== null).length);
-    if (blurTiles > 0.25) tips.push('Teile des Bilds sind unscharf (siehe Karte). Auf gewölbten Flächen den Projektorfokus auf die Mitte der Fläche stellen. Unscharfe Stellen werden gröber gemessen.');
-    if (selfMode() && res?.ok && res.joint?.camRms > 1.5) tips.push(tr(`Kamera und Projektor passen nicht gut zusammen (${nf(res.joint.camRms, 1)} px). Stand die Kamera fest? Sonst die groben Punkte prüfen.`));
-    if (selfMode() && res?.ok && W.sessions.length === 1) tips.push('Ohne kalibrierten Nachbarn wird das Ergebnis mit jedem weiteren Kamera-Standort deutlich genauer, besonders an den Bildrändern.');
-    if (W.pose?.rms > 3) tips.push(tr(`Kamera-Standort ungenau (${nf(W.pose.rms, 1)} px). Ist der Bezugsprojektor gut kalibriert und die Kamera fest?`));
     const ok = res?.ok;
+    const tips = [];
+    // Bild systematisch zu groß/klein: passt eher zu einem anderen Bildmodus (Projektormenü)
+    const mode = ok ? suggestImageMode(p, S.project, res.solution.f / p.resolution[0]) : null;
+    if (mode) tips.push(tr(`Die Bildgröße passt eher zum Bildmodus „${IMAGE_MODES.find(([m]) => m === mode)[1].split(' ')[0]}“. Im Projektormenü prüfen und den Bildmodus gleich einstellen.`));
+    const vals = last.map.values.filter((v) => v !== null);
+    if (vals.filter((v) => v < SHARP_LIMIT).length > 0.25 * vals.length) tips.push('Teile des Bilds sind unscharf. Projektorfokus auf die Mitte der Fläche stellen.');
+    if (selfMode() && ok && res.joint?.camRms > 1.5) tips.push(tr(`Kamera und Projektor passen nicht gut zusammen (${nf(res.joint.camRms, 1)} px). Stand die Kamera fest? Sonst die groben Punkte prüfen.`));
+    if (W.pose?.rms > 3) tips.push(tr(`Kamera-Standort ungenau (${nf(W.pose.rms, 1)} px). Ist der Bezugsprojektor gut kalibriert und die Kamera fest?`));
+    for (const t of rep?.tips || []) tips.push(t);
+    const good = ok && res.solution.rms < 3 && !tips.length;
     return [
       el('h1', {}, 'Ergebnis'),
-      el('div', { class: `status ${ok && res.solution.rms < 3 && !tips.length ? 'ok' : 'warn'}` },
+      el('div', { class: `status ${good ? 'ok' : 'warn'}` },
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(ok ? 'check' : 'alert', 16)),
-          el('div', {}, el('b', {}, ok ? tr(`Fehler ${nf(res.solution.rms, 2)} px · ${res.used} Punkte`) : 'Keine Lösung'),
-            el('span', {}, ok ? tr(`${W.sessions.length} Kamera-Standort(e) · ${res.dropped} Ausreißer verworfen · Bild zu ${Math.round(rep.filled * 100)} % abgedeckt`) : res?.message || '')))),
-      el('div', { class: 'cam-maps' },
-        el('div', {}, el('b', {}, 'Abdeckung im Projektorbild'), coverageGrid(rep, p)),
-        el('div', {}, el('b', {}, 'Schärfe im Kamerabild'), sharpMap(last))),
-      tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
+          el('div', {}, el('b', {}, ok ? tr(`Fehler ${nf(res.solution.rms, 1)} px`) : 'Keine Lösung'),
+            el('span', {}, ok ? tr(`${Math.round(rep.filled * 100)} % des Bilds gemessen · ${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
+          ok ? h.infoBtn(tr(`Fehler: mittlere Abweichung zwischen Messung und Lösung im Projektorbild, unter 1 px ist sehr gut. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
+      ok ? resultMaps(last, coverageGrid(rep, p)) : null,
+      // höchstens zwei Hinweise, der wichtigste zuerst
+      tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.slice(0, 2).map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
     ];
+  }
+  /** Eine große Karte mit Umschalter statt zwei kleiner: gemessene Fläche im Projektorbild / Schärfe im Kamerabild. */
+  function resultMaps(last, cov) {
+    const sharp = !!last && (W.mapView === 'sharp' || !cov);
+    const legend = (items) => el('div', { class: 'cam-legend' }, ...items.map(([c, t]) => el('span', {}, el('i', { class: c }), t)));
+    return el('div', { class: 'cam-maps' },
+      el('div', { class: 'cam-maps-head' },
+        el('div', { class: 'seg' },
+          cov ? el('button', { class: sharp ? '' : 'on', onclick: () => { W.mapView = 'cov'; render(); } }, 'Gemessen') : null,
+          last ? el('button', { class: sharp ? 'on' : '', onclick: () => { W.mapView = 'sharp'; render(); } }, 'Schärfe') : null),
+        h.infoBtn(sharp
+          ? 'Kamerabild vom letzten Standort. Grün: scharf. Orange: noch brauchbar. Rot: unscharf, dort wird gröber gemessen. Meist hilft der Fokusring am Projektor. Stellen ohne Projektorlicht bleiben ohne Farbe.'
+          : 'Das ganze Projektorbild. Grün: hier hat die Kamera gemessen. Grau: noch keine Messung, dort wird die Lösung nur hochgerechnet. Für graue Stellen einen weiteren Kamera-Standort hinzufügen.')),
+      sharp ? sharpMap(last) : cov,
+      sharp ? legend([['ok', 'scharf'], ['mid', 'brauchbar'], ['bad', 'unscharf']]) : legend([['ok', 'gemessen'], ['off', 'noch nicht gemessen']]));
   }
   function coverageGrid(rep, p) {
     const ar = p.resolution[0] / p.resolution[1];
@@ -675,7 +695,7 @@ export function createCamcal(h) {
       ...rep.grid.map((v) => el('i', { class: v ? 'on' : '' })));
   }
   function sharpMap(s) {
-    const c = el('canvas', { class: 'cam-sharp', width: 320, height: Math.round((320 * s.white.h) / s.white.w) });
+    const c = el('canvas', { class: 'cam-sharp', width: 640, height: Math.round((640 * s.white.h) / s.white.w) });
     requestAnimationFrame(() => {
       const g = c.getContext('2d'), { w, h, data } = s.white, img = g.createImageData(c.width, c.height);
       for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {

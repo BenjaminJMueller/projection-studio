@@ -89,3 +89,11 @@ test('Neue Texte: weiterer Standort ohne Bezug', () => {
   assert.match(tr('Die Kamera sieht zu wenig vom schon gemessenen Teil von Projektor 2. Kamera so drehen, dass sich das Bild etwas mit dem vorigen Standort überschneidet, oder einen kalibrierten Projektor als Bezug wählen.'), /^The camera sees too little of the already measured part of Projector 2\./);
   setLang('de');
 });
+
+test('Neue Texte: Ergebnisseite Kamera', () => {
+  setLang('en');
+  assert.equal(tr('82 % des Bilds gemessen · 3 Kamera-Standort(e)'), '82 % of the image measured · 3 camera position(s)');
+  assert.match(tr('Die Bildgröße passt eher zum Bildmodus „Nativ“. Im Projektormenü prüfen und den Bildmodus gleich einstellen.'), /^The image size fits the image mode “Native”/);
+  assert.equal(tr('noch nicht gemessen'), 'not measured yet');
+  setLang('de');
+});

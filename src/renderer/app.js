@@ -2,7 +2,7 @@
 import { buildModel } from '../shared/scene.js';
 import { newProject, migrateProject, groupLabel, groupsOf, addProjector, addOutput, connectionOf, setConnection, MAX_PROJECTORS, MAX_VIDEO_OUTPUTS, QUADRANT_NAMES, LAYOUTS, layoutOf, cellCount, cellName, arrangeOutput, quadrantRect, assignCell, imageToScreen } from '../shared/project.js';
 import { LENS_PRESETS, PROJECTOR_DB, OFFSET_FORMATS, offsetToBelow, lensFor, nativeOf, IMAGE_MODES } from '../core/lenses.js';
-import { projectPoint, suggestNextImageRegion } from '../core/solver.js';
+import { projectPoint, suggestNextImageRegion, manualWeight } from '../core/solver.js';
 import { exportProjector } from '../core/export.js';
 import { View3D } from './view3d.js';
 import { Preview } from './preview.js';
@@ -115,13 +115,15 @@ function scheduleSolve(p, delay = 0) {
 }
 function runSolve(p) {
   const seq = ++solveSeq;
+  // Punkte von Hand neben Kamera-Punkten deutlich stärker (sonst ändern sie fast nichts)
+  const mw = manualWeight(p.points.filter((x) => x.enabled && x.world && x.image).length, p.autoPoints?.length || 0);
   latestSeq[p.id] = seq;
   worker.postMessage({
     seq,
     projectorId: p.id,
     req: {
       points: [
-        ...p.points.filter((x) => x.world && x.image).map((x) => ({ id: x.id, world: x.world, image: x.image, enabled: x.enabled })),
+        ...p.points.filter((x) => x.world && x.image).map((x) => ({ id: x.id, world: x.world, image: x.image, enabled: x.enabled, weight: mw })),
         ...(p.autoPoints || []).map((x, i) => ({ id: `K${i + 1}`, world: x.world, image: x.image, enabled: true })),
       ],
       width: p.resolution[0],
