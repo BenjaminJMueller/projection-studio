@@ -24,6 +24,20 @@ export function createCamcal(h) {
     busy: false, message: '', progress: null, level: 255, settle: 250, live: false, best: 0, focusNow: 0,
     sessions: [], pose: null, result: null, blur: null, controls: {}, locked: null, abort: false,
   };
+  // Abbrechen muss immer sofort wirken, auch wenn die Kamera gerade nicht antwortet: jeder Schritt der
+  // Messung läuft gegen dieses Versprechen, das „Abbrechen“ sofort verwirft.
+  let aborted = null, abortNow = () => {};
+  function startRun() {
+    W.abort = false;
+    aborted = new Promise((_, reject) => { abortNow = () => reject(new Error('abort')); });
+    aborted.catch(() => {});
+  }
+  function cancel() { W.abort = true; abortNow(); W.blur?.resolve('cancel'); }
+  /** p, außer es wird abgebrochen. */
+  const g = (p) => (W.abort ? Promise.reject(new Error('abort')) : aborted ? Promise.race([p, aborted]) : p);
+  const pause = (ms) => g(wait(ms));
+  const grab = (n) => g(W.source.grab(n));
+  const frame = (small) => g(W.source.frame(small));
   const root = () => document.getElementById('camSheet');
   const target = () => S.project.projectors.find((p) => p.id === W.targetId);
   const refs = () => S.project.projectors.filter((p) => p.id !== W.targetId && p.solution && p.enabled !== false);
@@ -93,7 +107,11 @@ export function createCamcal(h) {
     if (W.live) return;
     W.live = true;
     while (W.live && W.source && !root().classList.contains('hidden')) {
-      const f = await W.source.frame(true);
+      let f;
+      try { f = await W.source.frame(true); } catch (e) {
+        if (!W.busy) { W.message = tr(e.message); render(); }
+        break;
+      }
       const v = focusMeasure(f.data, f.w, f.h);
       W.focusNow = v; W.best = Math.max(W.best * 0.999, v);
       const cv = document.getElementById('camPreview');
@@ -150,7 +168,7 @@ export function createCamcal(h) {
   }
   function close() {
     stopLive();
-    W.abort = true;
+    cancel();
     clearPattern();
     if (!W.simulated) { W.cam?.close(); W.cam = null; W.source = null; }
     root().classList.add('hidden');
@@ -169,33 +187,38 @@ export function createCamcal(h) {
   async function prepare(ids) {
     const src = W.source;
     W.progress = { text: tr('Belichtung wird eingestellt …'), value: 0 }; render();
-    await src.auto?.();
-    await showOrFail(ids, { kind: 'white' });
-    await wait(W.simulated ? 0 : 1500);
-    W.locked = await src.lock?.() || null;
+    await g(src.auto?.());
+    await g(showOrFail(ids, { kind: 'white' }));
+    await pause(W.simulated ? 0 : 1500);
+    W.locked = (await g(src.lock?.())) || null;
+    // Kamera ohne feste Belichtung (häufig unter macOS): sie regelt selbst nach, die Messung geht trotzdem,
+    // weil jedes Streifenmuster gegen sein Gegenbild verglichen wird. Projektorhelligkeit regelt das Übersteuern.
+    const fixed = !!W.locked?.exposure;
+    if (!fixed && !W.simulated) W.message = tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.');
     // Weiß darf nicht übersteuern: je Projektor einzeln prüfen (Überlappungen wären sonst doppelt hell)
-    await showOrFail(ids, { kind: 'black' }); await wait(W.simulated ? 0 : 400);
-    const b = await src.grab(1);
+    W.progress = { text: tr('Helligkeit wird geprüft …'), value: 0 }; render();
+    await g(showOrFail(ids, { kind: 'black' })); await pause(W.simulated ? 0 : 400);
+    const b = await grab(1);
     for (let k = 0; k < 6; k++) {
       let worst = 0;
       for (const id of ids) {
-        await showOrFail([id], { kind: 'white' }); await wait(W.simulated ? 0 : 400);
-        const w = await src.grab(1);
+        await g(showOrFail([id], { kind: 'white' })); await pause(W.simulated ? 0 : 400);
+        const w = await grab(1);
         let lit = 0, sat = 0;
         for (let i = 0; i < w.length; i += 7) if (w[i] - b[i] > 12) { lit++; if (w[i] >= 250) sat++; }
         if (lit) worst = Math.max(worst, sat / lit);
       }
       if (worst < 0.02) break;
-      if (!(await src.darker?.(0.6))) W.level = Math.max(110, Math.round(W.level * 0.75)); // sonst Projektor dunkler
+      if (!(fixed && (await g(src.darker?.(0.6))))) W.level = Math.max(110, Math.round(W.level * 0.75)); // sonst Projektor dunkler
     }
     // Verzögerung: Schwarz → Weiß, bis die Kamera es sieht
     W.progress = { text: tr('Verzögerung wird gemessen …'), value: 0 }; render();
-    await showOrFail(ids, { kind: 'black' }); await wait(W.simulated ? 0 : 400);
+    await g(showOrFail(ids, { kind: 'black' })); await pause(W.simulated ? 0 : 400);
     const mean = (f) => { let s = 0; for (let i = 0; i < f.data.length; i += 3) s += f.data[i]; return s / (f.data.length / 3); };
-    const b0 = mean(await src.frame(true));
-    await showOrFail(ids, { kind: 'white' });
+    const b0 = mean(await frame(true));
+    await g(showOrFail(ids, { kind: 'white' }));
     const t0 = performance.now(), samples = [];
-    while (performance.now() - t0 < (W.simulated ? 50 : 1200)) samples.push([performance.now() - t0, mean(await src.frame(true))]);
+    while (performance.now() - t0 < (W.simulated ? 50 : 1200)) samples.push([performance.now() - t0, mean(await frame(true))]);
     const top = samples.at(-1)?.[1] ?? b0;
     const hit = samples.find(([, m]) => m >= b0 + 0.9 * (top - b0));
     W.settle = Math.max(W.simulated ? 0 : 100, Math.min(1000, (hit?.[0] ?? 300) + 70));
@@ -212,16 +235,16 @@ export function createCamcal(h) {
       const f = plan.frames[i];
       W.progress = { text: tr(`${label}: Muster ${i + 1} von ${plan.frames.length}`), value: i / plan.frames.length };
       updateProgress();
-      await showOrFail([p.id], f);
-      await wait(W.settle);
-      const img = await src.grab(W.simulated ? 1 : 2);
+      await g(showOrFail([p.id], f));
+      await pause(W.settle);
+      const img = await grab(W.simulated ? 1 : 2);
       if (f.kind === 'white') white0 = img;
       dec.add(f, img);
       if (f.kind === 'black' && dec.litFraction < 0.002) throw new Error(tr(`Die Kamera sieht kein Licht von ${displayName(p)}. Kamera auf die Fläche dieses Projektors richten.`));
     }
     // Bewegt? Weiß am Ende mit Weiß am Anfang vergleichen
-    await showOrFail([p.id], { kind: 'white' }); await wait(W.settle);
-    const white1 = await src.grab(W.simulated ? 1 : 2);
+    await g(showOrFail([p.id], { kind: 'white' })); await pause(W.settle);
+    const white1 = await grab(W.simulated ? 1 : 2);
     let d = 0, r = 0;
     for (let i = 0; i < white1.length; i += 5) { const rg = white0[i] - dec.black[i]; if (rg >= 12) { d += Math.abs(white1[i] - white0[i]); r += rg; } }
     return { dec, moved: r > 0 && d / r > 0.08, white: white0 };
@@ -241,15 +264,15 @@ export function createCamcal(h) {
       if (!triedAf && W.controls.autofocus) {
         triedAf = true;
         W.progress = { text: tr('Bild ist unscharf. Kamera stellt neu scharf …'), value: 0 }; updateProgress();
-        await showOrFail([p.id], { kind: 'focus' });
-        const fm = async () => { const f = await W.source.frame(true); return focusMeasure(f.data, f.w, f.h); };
+        await g(showOrFail([p.id], { kind: 'focus' }));
+        const fm = async () => { const f = await frame(true); return focusMeasure(f.data, f.w, f.h); };
         const before = await fm();
-        await W.source.autofocus();
+        await g(W.source.autofocus());
         const after = await fm();
         if (after > before * 1.1) continue; // Kamera war unscharf, jetzt neu messen
       }
       // Weiter unscharf: liegt am Projektor (oder Kamera ohne Fokus-Steuerung) → anhalten und anleiten
-      const choice = await askBlur(p, a, triedAf);
+      const choice = await g(askBlur(p, a, triedAf));
       if (choice === 'use') return c;
       if (choice === 'cancel') throw new Error('abort');
       triedAf = false;
@@ -266,12 +289,12 @@ export function createCamcal(h) {
   /** Welche Projektoren sieht die Kamera? Je Projektor Weiß gegen Schwarz. */
   async function visible(ids) {
     const src = W.source, out = [];
-    await showOrFail(ids, { kind: 'black' }); await wait(W.simulated ? 0 : W.settle);
-    const b = await src.grab(1);
+    await g(showOrFail(ids, { kind: 'black' })); await pause(W.simulated ? 0 : W.settle);
+    const b = await grab(1);
     for (const id of ids) {
       if (W.abort) throw new Error('abort');
-      await showOrFail([id], { kind: 'white' }); await wait(W.simulated ? 0 : W.settle);
-      const w = await src.grab(1);
+      await g(showOrFail([id], { kind: 'white' })); await pause(W.simulated ? 0 : W.settle);
+      const w = await grab(1);
       let lit = 0, n = 0;
       for (let i = 0; i < w.length; i += 3) { n++; if (w[i] - b[i] > 20) lit++; }
       if (lit / n > 0.005) out.push(id);
@@ -281,7 +304,8 @@ export function createCamcal(h) {
 
   async function measureGlobal() {
     stopLive();
-    Object.assign(W, { busy: true, message: '', abort: false, step: 'measure' });
+    Object.assign(W, { busy: true, message: '', step: 'measure' });
+    startRun();
     render();
     try {
       await ensureMesh();
@@ -310,7 +334,8 @@ export function createCamcal(h) {
       W.step = 'result';
     } catch (e) {
       W.step = W.sessions.length && W.result?.ok && e.message === 'abort' ? 'result' : 'setup';
-      if (e.message !== 'abort') W.message = e.message;
+      if (e.message !== 'abort') W.message = tr(e.message);
+      else W.message = '';
     }
     W.busy = false; W.progress = null;
     if (!root().classList.contains('hidden')) { await show([], { kind: 'black' }); render(); if (W.step === 'setup') showAim(); }
@@ -324,7 +349,8 @@ export function createCamcal(h) {
     if (self && !canSelf()) { W.message = tr('Erst 4 grobe Punkte von Hand setzen.'); return render(); }
     if (!self && !W.pose && !ref) { W.message = tr('Kein kalibrierter Bezugsprojektor gewählt.'); return render(); }
     stopLive();
-    Object.assign(W, { busy: true, message: '', abort: false, step: 'measure' });
+    Object.assign(W, { busy: true, message: '', step: 'measure' });
+    startRun();
     render();
     try {
       await ensureMesh();
@@ -368,7 +394,8 @@ export function createCamcal(h) {
       }
     } catch (e) {
       W.step = W.sessions.length && W.result?.ok && e.message === 'abort' ? 'result' : 'setup';
-      if (e.message !== 'abort') W.message = e.message;
+      if (e.message !== 'abort') W.message = tr(e.message);
+      else W.message = '';
     }
     W.busy = false; W.progress = null;
     if (!root().classList.contains('hidden')) { await show([], { kind: 'black' }); render(); if (W.step === 'setup') showAim(); }
@@ -460,7 +487,7 @@ export function createCamcal(h) {
   // ------------------------------------------------------------ Oberfläche
   function preview() {
     const v = W.source?.video;
-    if (v) { v.className = 'cam-video'; return el('div', { class: 'cam-view' }, v); }
+    if (v) { const pv = W.source.preview?.() || v; pv.className = 'cam-video'; return el('div', { class: 'cam-view' }, pv); }
     return el('div', { class: 'cam-view' }, el('canvas', { id: 'camPreview', class: 'cam-video' }));
   }
   function focusBar(label = 'Schärfe') {
@@ -651,7 +678,7 @@ export function createCamcal(h) {
           W.sessions.length ? el('button', { class: 'btn', onclick: () => { W.step = 'result'; render(); } }, 'Zurück zum Ergebnis') : null,
           el('button', { class: 'btn primary', id: 'btnCamMeasure', disabled: !canMeasure || W.busy, onclick: measure }, 'Messen')]
         : W.step === 'measure'
-          ? [el('button', { class: 'btn', onclick: () => { W.abort = true; } }, 'Abbrechen')]
+          ? [el('button', { class: 'btn', id: 'btnCamCancel', onclick: cancel }, 'Abbrechen')]
           : [el('button', { class: 'btn', onclick: another, id: 'btnCamAnother' }, 'Weiterer Standort'),
             el('button', { class: 'btn primary', onclick: apply, id: 'btnCamApply', disabled: !W.result?.ok }, 'Übernehmen')];
     r.replaceChildren(el('div', { class: 'sheet tune cam' },
@@ -660,5 +687,5 @@ export function createCamcal(h) {
     updateProgress();
   }
 
-  return { open, openGlobal, close, render, onShown, useSource, state: W };
+  return { open, openGlobal, close, cancel, render, onShown, useSource, state: W };
 }

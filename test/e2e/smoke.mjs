@@ -253,6 +253,26 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
 
 // Kamera-Kalibrierung mit simulierter Kamera: P2 vergessen, über P1 als Bezug neu bestimmen
 await win.click('#modes button[data-mode=calibrate]');
+// Kamera, die beim Feststellen der Belichtung nicht mehr antwortet (so unter macOS gesehen):
+// „Abbrechen“ muss trotzdem sofort zurück zum Einrichten führen.
+await win.evaluate(() => {
+  const { camcal } = window.__app;
+  const never = () => new Promise(() => {});
+  const black = { data: new Uint8Array(64 * 36), w: 64, h: 36 };
+  camcal.useSource({ width: 64, height: 36, video: null, controls: () => ({}), auto: async () => true, lock: never, darker: never,
+    frame: async () => { await new Promise((r) => setTimeout(r, 30)); return black; }, grab: never, autofocus: never });
+});
+await win.evaluate(() => window.__app.camcal.open('P2'));
+await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
+await win.click('#btnCamMeasure');
+await win.waitForSelector('#btnCamCancel', { timeout: 5000 });
+await win.waitForTimeout(800);
+const hang = await win.evaluate(() => document.getElementById('camProgText')?.textContent || '');
+await win.click('#btnCamCancel');
+const cancelled = await win.waitForSelector('#btnCamMeasure', { timeout: 3000 }).then(() => true, () => false);
+const hangState = await win.evaluate(() => ({ step: window.__app.camcal.state.step, busy: window.__app.camcal.state.busy }));
+if (!/Belichtung|exposure/i.test(hang) || !cancelled || hangState.step !== 'setup' || hangState.busy) errors.push('error: Abbrechen bei hängender Kamera ' + JSON.stringify({ hang, cancelled, ...hangState }));
+await win.evaluate(() => window.__app.camcal.close());
 await win.evaluate(async (simUrl) => {
   const { makeSimSource } = await import(simUrl);
   const { S, camcal, refresh } = window.__app;

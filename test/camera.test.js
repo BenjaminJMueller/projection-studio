@@ -1,0 +1,104 @@
+// Kamera-Steuerung ohne echte Kamera: hängende Treiber, angehaltenes Video, stehen gebliebene Kamera.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// Minimales DOM: Video, das wie im Browser angehalten wird, wenn es aus dem Dokument genommen wird
+class FakeVideo {
+  constructor() { this.paused = true; this.currentTime = 0; this.readyState = 0; this.videoWidth = 0; this.videoHeight = 0; this.style = {}; this.frames = true; this.plays = 0; }
+  async play() { this.plays++; this.paused = false; this.readyState = 4; this.videoWidth = 64; this.videoHeight = 36; }
+  requestVideoFrameCallback(cb) {
+    // nur ein laufendes Video liefert Bilder
+    const id = setTimeout(() => { if (!this.paused && this.frames) { this.currentTime += 1 / 30; cb(); } }, 10);
+    return id;
+  }
+  cancelVideoFrameCallback(id) { clearTimeout(id); }
+  remove() { this.paused = true; }
+}
+const ctx = { drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) };
+globalThis.document = {
+  body: { append() {} },
+  createElement: (tag) => (tag === 'video' ? new FakeVideo()
+    : tag === 'canvas' ? { getContext: () => ctx }
+      : { style: {}, append() {}, remove() {} }),
+};
+const track = (opts = {}) => ({
+  label: 'Testkamera', readyState: 'live',
+  getSettings: () => ({ deviceId: 'cam1', exposureTime: 50 }),
+  getCapabilities: () => ({ exposureMode: ['continuous', 'manual'], exposureTime: { min: 10, max: 100 } }),
+  applyConstraints: opts.hang ? () => new Promise(() => {}) : async () => {},
+  stop() {},
+});
+let nextTrack = track();
+Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [nextTrack], getTracks: () => [nextTrack] }) } }, configurable: true });
+
+const { Camera } = await import('../src/renderer/camera.js');
+
+test('Kamera antwortet nicht auf Belichtung: lock gibt nach Frist auf, statt zu hängen', async () => {
+  nextTrack = track({ hang: true });
+  const cam = await new Camera().open();
+  cam.constraintMs = 100;
+  const t0 = Date.now();
+  const r = await cam.lock();
+  assert.deepEqual(r, { exposure: false, focus: false, whiteBalance: false });
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(await cam.auto(), false);
+  assert.equal(await cam.darker(), false);
+  cam.close();
+});
+
+test('Belichtung lässt sich feststellen: lock meldet es', async () => {
+  nextTrack = track();
+  const cam = await new Camera().open();
+  assert.equal((await cam.lock()).exposure, true);
+  cam.close();
+});
+
+test('Video wurde angehalten (Vorschau aus dem Dokument genommen): Bilder kommen trotzdem', async () => {
+  nextTrack = track();
+  const cam = await new Camera().open();
+  cam.video.remove(); // so verhält sich der Browser beim Wechsel zu „Misst …“
+  assert.equal(cam.video.paused, true);
+  const f = await cam.frame(true);
+  assert.equal(f.w, 640);
+  assert.equal((await cam.grab(2)).length, 64 * 36);
+  assert.ok(cam.video.plays >= 2);
+  cam.close();
+});
+
+test('Vorschau ist ein eigenes Video am selben Stream', async () => {
+  nextTrack = track();
+  const cam = await new Camera().open();
+  const v = cam.preview();
+  assert.notEqual(v, cam.video);
+  assert.equal(v.srcObject, cam.stream);
+  cam.close();
+});
+
+test('Kamera liefert keine Bilder mehr: frame wirft nach Frist, statt ewig zu warten', async () => {
+  nextTrack = track();
+  const cam = await new Camera().open();
+  cam.stallMs = 400;
+  cam.video.frames = false;
+  const t0 = Date.now();
+  await assert.rejects(cam.frame(), /keine Bilder/);
+  assert.ok(Date.now() - t0 < 2000);
+  cam.close();
+});
+
+test('Kamera abgezogen: frame meldet es', async () => {
+  nextTrack = track();
+  const cam = await new Camera().open();
+  cam.video.frames = false;
+  nextTrack.readyState = 'ended';
+  await assert.rejects(cam.frame(), /nicht mehr verbunden/);
+  cam.close();
+});
+
+test('Neue Texte: Kamera hängt', async () => {
+  const { tr, setLang } = await import('../src/shared/i18n.js');
+  setLang('en');
+  assert.equal(tr('Helligkeit wird geprüft …'), 'Checking brightness …');
+  assert.match(tr('Die Kamera liefert keine Bilder mehr. Kabel prüfen oder Kamera neu wählen.'), /stopped delivering/);
+  assert.match(tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.'), /^Exposure stays automatic/);
+  setLang('de');
+});
