@@ -2,13 +2,14 @@
 // Zeichnet nur bei Änderungen neu (spart GPU, wenn TD parallel läuft).
 import * as THREE from 'three';
 import { buildModel, applySolutionToCamera, makeUvGridTexture } from '../shared/scene.js';
-import { quadrantRect } from '../shared/project.js';
+import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas } from '../shared/masks.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { isIdentity, makeWarp } from '../shared/warp.js';
 import { drawWarpOverlay } from '../shared/warpdraw.js';
 import { tr, setLang } from '../shared/i18n.js';
 import { stripeRuns, focusValue } from '../shared/graycode.js';
+import { pointState, overlayVisible, drawPointMarker } from '../shared/pointmarks.js';
 
 // Rohe Farbwerte durchreichen: Video, Masken und Testbilder werden 1:1 ausgegeben.
 THREE.ColorManagement.enabled = false;
@@ -346,19 +347,21 @@ function drawFrame(full = true) {
       renderer.setScissorTest(false);
     }
     if (!full) continue;
-    // Overlay: Rahmen, Kennung, Punkte (nicht während der Videowiedergabe)
-    if (mode === 'video') continue;
-    const sx = w / p.resolution[0], sy = h / p.resolution[1];
+    // Overlay: Rahmen, Kennung, Punkte. Bei der Videowiedergabe nur beim Kalibrieren und in der Feinkorrektur.
+    if (!overlayVisible(mode, st.markers, st.warpEdit)) continue;
     ov.save();
     ov.translate(x, y);
     ov.beginPath(); ov.rect(0, 0, w, h); ov.clip();
     const lw = Math.max(2, 3 * dpr);
-    if (mode !== 'black' || active) {
+    if ((mode !== 'black' && mode !== 'video') || active) {
       ov.strokeStyle = p.color;
       ov.lineWidth = active ? lw * 2 : lw;
       ov.strokeRect(ov.lineWidth / 2, ov.lineWidth / 2, w - ov.lineWidth, h - ov.lineWidth);
     }
-    if (mode === 'ident' || !p.solution) {
+    if (mode === 'ident') {
+      // Zuordnung: ganze Fläche in der Projektorfarbe, Name groß, darunter Ausgang und Viertel
+      drawIdent(p, w, h, dpr);
+    } else if (!p.solution && mode !== 'video') {
       ov.fillStyle = p.color;
       ov.font = `bold ${h * 0.28}px -apple-system, Segoe UI, sans-serif`;
       ov.textAlign = 'center'; ov.textBaseline = 'middle';
@@ -369,35 +372,25 @@ function drawFrame(full = true) {
     }
     if (active && st.warpEdit && p.warp) {
       drawWarpGrid(p.warp, w, h, dpr);
-    } else if (active && st.markers) {
+    } else if (st.markers && p.points?.length) {
+      // Alle gesetzten Punkte; die des gewählten Projektors voll, die anderen gedämpft.
+      // Der gerade bearbeitete Punkt ist blau wie im 3D-Modell und wird zuletzt (obenauf) gezeichnet.
       const wev = makeWarp(p.warp);
+      const errs = new Map((p.solution?.errors || []).map((e) => [e.id, e.error]));
+      const at = (pt) => { const [fu, fv] = wev.forward(pt.image[0] / p.resolution[0], pt.image[1] / p.resolution[1]); return [fu * w, fv * h]; };
+      let act = null;
       for (const pt of p.points) {
         if (!pt.image) continue;
-        const [fu, fv] = wev.forward(pt.image[0] / p.resolution[0], pt.image[1] / p.resolution[1]);
-        const u = fu * w, v = fv * h;
-        const isA = pt.id === st.activePointId;
-        if (isA) {
-          // großes Fadenkreuz über das ganze Bild
-          ov.strokeStyle = 'rgba(77,163,255,0.9)';
-          ov.lineWidth = 2 * dpr;
-          ov.beginPath(); ov.moveTo(0, v); ov.lineTo(w, v); ov.moveTo(u, 0); ov.lineTo(u, h); ov.stroke();
-          ov.strokeStyle = '#ffffff';
-          ov.lineWidth = 3 * dpr;
-          ov.beginPath(); ov.arc(u, v, 22 * dpr, 0, Math.PI * 2); ov.stroke();
-        }
-        ov.strokeStyle = isA ? '#4da3ff' : pt.enabled ? '#ffffff' : '#666';
-        ov.lineWidth = 2 * dpr;
-        ov.beginPath(); ov.arc(u, v, 9 * dpr, 0, Math.PI * 2); ov.stroke();
-        ov.beginPath(); ov.moveTo(u - 4 * dpr, v); ov.lineTo(u + 4 * dpr, v); ov.moveTo(u, v - 4 * dpr); ov.lineTo(u, v + 4 * dpr); ov.stroke();
-        ov.fillStyle = ov.strokeStyle;
-        ov.font = `bold ${16 * dpr}px -apple-system, Segoe UI, sans-serif`;
-        ov.fillText(String(pt.id), u + 12 * dpr, v - 12 * dpr);
+        if (active && pt.id === st.activePointId) { act = pt; continue; }
+        const [u, v] = at(pt);
+        drawPointMarker(ov, u, v, { id: pt.id, state: pointState(pt, errs.get(pt.id), false), px: dpr, dim: !active });
       }
+      if (act) { const [u, v] = at(act); drawPointMarker(ov, u, v, { id: act.id, state: pointState(act, null, true), px: dpr, w, h }); }
     }
     ov.restore();
   }
   // lokales Maus-Fadenkreuz
-  if (st.mouse && full && st.project?.view.outputMode !== 'video') {
+  if (st.mouse && full && overlayVisible(st.project?.view.outputMode, st.markers, st.warpEdit)) {
     const { cx, cy } = st.mouse;
     ov.strokeStyle = '#ffff00';
     ov.lineWidth = 2 * dpr;
@@ -449,6 +442,29 @@ function drawPattern(Wc, Hc) {
   }
   // Rückmeldung, sobald das Bild auf dem Schirm ist (nächster Bildwechsel)
   requestAnimationFrame(() => api.sendOutputEvent({ type: 'patternShown', seq: pt.seq, outputId, mine: mine.map(({ p }) => p.id) }));
+}
+
+/** Testbild „Nummer“: vollflächige Farbe und Nummer, damit man sieht, welcher Beamer welcher ist. */
+function drawIdent(p, w, h, dpr) {
+  ov.fillStyle = p.color;
+  ov.fillRect(0, 0, w, h);
+  const out = st.project.outputs.find((o) => o.id === outputId);
+  const where = out && !out.solo && cellCount(out) > 1 ? `${out.name || outputId} · ${tr(cellName(out, p.quadrant % cellCount(out)))}` : out?.name || outputId;
+  ov.textAlign = 'center'; ov.textBaseline = 'middle';
+  ov.lineJoin = 'round';
+  const big = Math.min(h * 0.42, w * 0.32);
+  ov.font = `700 ${big}px -apple-system, Segoe UI, sans-serif`;
+  ov.lineWidth = Math.max(4 * dpr, big * 0.06);
+  ov.strokeStyle = 'rgba(0,0,0,.55)';
+  ov.strokeText(p.name, w / 2, h * 0.44);
+  ov.fillStyle = '#ffffff';
+  ov.fillText(p.name, w / 2, h * 0.44);
+  const small = Math.max(14 * dpr, h * 0.06);
+  ov.font = `600 ${small}px -apple-system, Segoe UI, sans-serif`;
+  ov.lineWidth = Math.max(3 * dpr, small * 0.12);
+  ov.strokeText(where, w / 2, h * 0.76);
+  ov.fillText(where, w / 2, h * 0.76);
+  ov.textAlign = 'left'; ov.textBaseline = 'alphabetic';
 }
 
 /** Feinkorrektur: verzerrte Linien, Gitterpunkte und freie Punkte. */

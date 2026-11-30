@@ -184,6 +184,42 @@ await win.evaluate(() => { window.__app.S.project.view.outputMode = 'grid'; wind
 await outWin.waitForTimeout(1500);
 await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
 
+// Kalibrierpunkte am Ausgang: auch wenn als Testbild noch „Video“ gewählt ist (Fehler aus dem Praxistest),
+// alle Punkte sichtbar, der bearbeitete blau wie im 3D-Modell.
+{
+  const bluePixels = () => outWin.evaluate(() => {
+    const c = document.getElementById('overlay'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] > 100 && d[i + 1] < 170 && d[i + 2] > 220) n++;
+    return n;
+  });
+  await win.click('#modes button[data-mode=calibrate]');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P1'; S.activePointId = 3; S.project.view.outputMode = 'video'; refresh(); });
+  await outWin.waitForTimeout(1200);
+  await outWin.screenshot({ path: path.join(outDir, '07b-ausgang-A-punkte-video.png') });
+  if ((await bluePixels()) < 50) errors.push('error: Kalibrierpunkte im Videomodus am Ausgang nicht sichtbar');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.outputMode = 'edges'; refresh(); });
+  await outWin.waitForTimeout(800);
+  await outWin.screenshot({ path: path.join(outDir, '07c-ausgang-A-punkte.png') });
+  // Einrichten → „Nummern zeigen“: vollflächige Farbe und Nummer je Projektor
+  await win.click('#modes button[data-mode=setup]');
+  await win.waitForTimeout(200);
+  await win.click('#btnIdent');
+  await outWin.waitForTimeout(800);
+  await outWin.screenshot({ path: path.join(outDir, '07d-ausgang-A-nummern.png') });
+  await win.screenshot({ path: path.join(outDir, '07e-einrichten-nummern.png') });
+  if ((await win.evaluate(() => window.__app.S.project.view.outputMode)) !== 'ident') errors.push('error: Nummern zeigen schaltet Testbild nicht um');
+  await win.click('#btnIdent');
+  if ((await win.evaluate(() => window.__app.S.project.view.outputMode)) !== 'edges') errors.push('error: Nummern ausblenden stellt Testbild nicht wieder her');
+  await win.click('#modes button[data-mode=calibrate]');
+  await win.waitForTimeout(200);
+  await win.click('#btnAddPoint');
+  await win.waitForTimeout(200);
+  await win.screenshot({ path: path.join(outDir, '07f-punkt-hinzufuegen.png') });
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.outputMode = 'grid'; refresh(); });
+}
+
 // Maus springt mit: Klick auf eine Modellecke setzt Punkt, Maus landet auf dessen Stelle am Ausgang
 {
   await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('cursor:move'); globalThis.__cur = []; ipcMain.handle('cursor:move', (_e, p) => { globalThis.__cur.push(p); return true; }); });

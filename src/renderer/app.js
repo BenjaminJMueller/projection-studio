@@ -42,6 +42,7 @@ const S = {
   activeId: 'P1',
   activePointId: null,
   pendingRepick: false,
+  pendingAdd: false, // „+“ gedrückt: nächster Klick ins Modell setzt einen neuen Punkt
   activeMaskId: null,
   results: {}, // projectorId -> { warnings, quality, suggest, message }
   displays: [],
@@ -185,6 +186,7 @@ function onModelPick(world, snapped) {
     toast(`Bildmitte für ${displayName(p)} gesetzt`);
     return refresh();
   }
+  S.pendingAdd = false;
   if (S.pendingRepick && activePoint()) {
     pushUndo();
     activePoint().world = world;
@@ -242,9 +244,18 @@ function suggestModelCandidates(p, suggest) {
   return pick.map((c) => c.world);
 }
 
+/** „+“: Auswahl aufheben und auf den Klick ins Modell warten (ein Klick ins Modell setzt ohnehin einen Punkt). */
+function startAddPoint() {
+  S.pendingAdd = !S.pendingAdd;
+  S.pendingRepick = false;
+  if (S.pendingAdd) S.activePointId = null;
+  refresh();
+}
+
 function selectPoint(id) {
   S.activePointId = id;
   S.pendingRepick = false;
+  S.pendingAdd = false;
   refresh();
 }
 
@@ -305,7 +316,7 @@ function setMode(m) {
   try { localStorage.setItem('kalib.mode', m); } catch { /* egal */ }
   for (const x of MODES) document.body.classList.toggle(`mode-${x}`, x === m);
   document.querySelectorAll('#modes button').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-selected', String(b.dataset.mode === m)); });
-  if (m !== 'calibrate') { S.pendingRepick = false; S.pickCenter = false; }
+  if (m !== 'calibrate') { S.pendingRepick = false; S.pendingAdd = false; S.pickCenter = false; }
   if (m !== 'blend') S.activeMaskId = null;
   refresh();
 }
@@ -823,6 +834,25 @@ function modelRow() {
     el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: chooseModel }, m ? 'Ändern …' : 'Wählen …')));
 }
 
+/** Zuordnung prüfen: Testbild „Nummer“ auf allen Projektoren; nochmal drücken stellt das vorige Testbild wieder her. */
+function identOn() { return S.project.view.outputMode === 'ident' && outputsOn(); }
+function toggleIdent() {
+  const v = S.project.view;
+  if (identOn()) v.outputMode = S.prevOutputMode && S.prevOutputMode !== 'ident' ? S.prevOutputMode : 'edges';
+  else {
+    if (v.outputMode !== 'ident') S.prevOutputMode = v.outputMode;
+    v.outputMode = 'ident';
+    if (!outputsOn()) toggleOutputs(true);
+  }
+  markDirty();
+  refresh();
+}
+function identRow() {
+  const on = identOn();
+  return r('Zuordnung prüfen', el('button', { class: `btn ${on ? 'on' : ''}`, id: 'btnIdent', 'aria-pressed': String(on), onclick: toggleIdent }, ic('projector', 14), on ? 'Nummern ausblenden' : 'Nummern zeigen'),
+    { tip: 'Füllt jeden Projektor vollflächig mit seiner Farbe und zeigt Name, Ausgang und Viertel. Schaltet die Ausgabe dafür ein. Entspricht dem Testbild „Nummer“ unter „Ausgabe“.' });
+}
+
 function renderSetup() {
   const p = active();
   const lens = lensFor(p, S.project);
@@ -831,8 +861,8 @@ function renderSetup() {
   put('#paneSetup', 
     gtitle('3D-Modell'),
     group(modelRow()),
-    gtitle('Bildschirme', infoBtn('Jeder Ausgang der Grafikkarte wird in Viertel geteilt, jedes Viertel geht an einen Projektor. Zuordnen: links einen Projektor wählen und hier auf sein Feld klicken, danach ist der nächste Projektor dran. Das Testbild „Nummer“ unter „Ausgabe“ zeigt auf jedem Projektor seine Nummer.')),
-    group(connectionRow(), ...outputRows(),
+    gtitle('Bildschirme', infoBtn('Jeder Ausgang der Grafikkarte wird in Viertel geteilt, jedes Viertel geht an einen Projektor. Zuordnen: links einen Projektor wählen und hier auf sein Feld klicken, danach ist der nächste Projektor dran. „Nummern zeigen“ füllt jeden Projektor mit seiner Farbe und Nummer. So sieht man, welcher Beamer welcher ist.')),
+    group(connectionRow(), identRow(), ...outputRows(),
       S.project.outputs.filter((x) => !x.solo).length < MAX_VIDEO_OUTPUTS ? el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', { class: 'sub' }, 'Weiterer Grafikkarten-Ausgang')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnAddOutput', onclick: () => { const o = addOutput(S.project); if (o) { markDirty(); refresh(); toast(`${o.name} angelegt`); } } }, ic('plus', 14), 'Ausgang hinzufügen'))) : null,
       r('Maus springt mit', switchCtl(!!S.project.view.mouseFollow, (v) => { S.project.view.mouseFollow = v; markDirty(); refresh(); if (v) mouseToProjector(); }),
@@ -1031,7 +1061,8 @@ function renderCalibrate() {
   put('#paneCalibrate', tabs,
     statusCard(p),
     gtitle('Punkte',
-      iconBtn('target', 'Gewählten Punkt im Modell neu setzen', () => { S.pendingRepick = !S.pendingRepick; refresh(); }, { disabled: !activePoint(), on: S.pendingRepick, id: 'btnRepick' }),
+      iconBtn('plus', 'Neuen Punkt hinzufügen: im Modell auf eine Ecke klicken', startAddPoint, { on: S.pendingAdd, id: 'btnAddPoint' }),
+      iconBtn('edit', 'Gewählten Punkt im Modell neu setzen', () => { S.pendingRepick = !S.pendingRepick; S.pendingAdd = false; refresh(); }, { disabled: !activePoint(), on: S.pendingRepick, id: 'btnRepick' }),
       iconBtn('trash', 'Gewählten Punkt löschen (Entf)', deleteActivePoint, { disabled: !activePoint(), id: 'btnDeletePoint' })),
     rows.length ? el('div', { class: 'group plist' }, ...rows) : group(el('div', { class: 'empty-note' }, p.autoPoints?.length ? 'Die Kamera-Punkte werden verwendet. Punkte von Hand sind optional.' : 'Klicke im 3D-Modell auf eine Ecke, um den ersten Punkt zu setzen.')),
     p.points.length ? el('div', { style: 'padding:6px 4px 0' }, el('button', { class: 'link danger', id: 'btnClearPoints', onclick: clearPoints }, 'Alle Punkte löschen')) : null,
@@ -1257,6 +1288,7 @@ function renderGuide() {
   if (S.mode !== 'calibrate' || warpEditing()) return g.replaceChildren();
   if (S.pickCenter) return coach(ic('focus', 16), 'Bildmitte wählen', `Ungefähr die Bildmitte von ${displayName(p)} anklicken.`);
   if (S.pendingRepick) return coach(String(S.activePointId), `Punkt ${S.activePointId} neu setzen`, 'Die richtige Stelle im Modell anklicken.');
+  if (S.pendingAdd) return coach(ic('plus', 16), 'Neuen Punkt setzen', 'Eine Ecke im Modell anklicken, dann dieselbe Stelle am Ausgang treffen.');
   g.replaceChildren();
 }
 
@@ -1838,7 +1870,7 @@ function handleKey(e) {
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && pt) { deleteActivePoint(); return true; }
   if (e.key === ' ' && items().length) { togglePlay(); return true; }
-  if (e.key === 'Escape') { S.activePointId = null; S.pendingRepick = false; S.pickCenter = false; S.activeMaskId = null; $('#helpMenu').classList.add('hidden'); refresh(); return true; }
+  if (e.key === 'Escape') { S.activePointId = null; S.pendingRepick = false; S.pendingAdd = false; S.pickCenter = false; S.activeMaskId = null; $('#helpMenu').classList.add('hidden'); refresh(); return true; }
   if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
     const target = S.project.projectors[Number(e.key) - 1];
     if (target) selectProjector(target.id);
