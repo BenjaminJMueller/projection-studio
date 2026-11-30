@@ -7,13 +7,18 @@ const luma = (d, out) => {
   return out;
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** p, aber höchstens ms warten; danach fallback (Kamera-Treiber antworten nicht immer, v. a. unter macOS). */
+export const within = (p, ms, fallback) => Promise.race([Promise.resolve(p), wait(ms).then(() => fallback)]);
+
+export const CONSTRAINT_MS = 3000; // applyConstraints: länger wartet niemand
+export const STALL_MS = 4000; // so lange ohne neues Kamerabild gilt die Kamera als stehen geblieben
 
 export async function listCameras() {
   try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch { return []; }
 }
 
 export class Camera {
-  constructor() { this.stream = null; this.track = null; this.video = null; this.width = 0; this.height = 0; this.caps = {}; }
+  constructor() { this.stream = null; this.track = null; this.video = null; this.host = null; this.width = 0; this.height = 0; this.caps = {}; this.stallMs = STALL_MS; this.constraintMs = CONSTRAINT_MS; }
 
   async open(deviceId = '') {
     this.close();
@@ -24,7 +29,15 @@ export class Camera {
     this.label = this.track.label;
     this.deviceId = this.track.getSettings?.().deviceId || deviceId;
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: this.stream });
-    await this.video.play();
+    // Das Aufnahme-Video bleibt immer im Dokument: ein Video, das aus dem Dokument genommen wird, hält der
+    // Browser an, dann kommen keine Bilder mehr und die Messung bliebe stehen. Die Vorschau ist ein eigenes
+    // Video am selben Stream (preview()).
+    this.host = Object.assign(document.createElement('div'), { className: 'cam-capture' });
+    this.host.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1';
+    this.video.style.cssText = 'width:2px;height:2px';
+    this.host.append(this.video);
+    document.body.append(this.host);
+    await within(this.video.play().catch(() => {}), CONSTRAINT_MS);
     for (let i = 0; i < 50 && !this.video.videoWidth; i++) await wait(20);
     this.width = this.video.videoWidth; this.height = this.video.videoHeight;
     this.canvas = Object.assign(document.createElement('canvas'), { width: this.width, height: this.height });
@@ -47,9 +60,17 @@ export class Camera {
     };
   }
 
+  /** Eigenes Vorschau-Video am selben Stream, darf beliebig ein- und ausgehängt werden. */
+  preview() {
+    const v = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true, srcObject: this.stream });
+    v.play?.().catch(() => {});
+    return v;
+  }
+
   async #apply(adv) {
     if (!this.track || !Object.keys(adv).length) return false;
-    try { await this.track.applyConstraints({ advanced: [adv] }); return true; } catch { return false; }
+    // Manche Kameras (macOS) beantworten applyConstraints nie: nach CONSTRAINT_MS gilt es als nicht möglich
+    try { return await within(this.track.applyConstraints({ advanced: [adv] }).then(() => true), this.constraintMs, false); } catch { return false; }
   }
 
   /** Alles wieder automatisch (Vorschau, Ausrichten). */
@@ -67,7 +88,7 @@ export class Camera {
     if (exposure && ctl.exposure) { adv.exposureMode = 'manual'; if (s.exposureTime) adv.exposureTime = s.exposureTime; }
     if (focus && ctl.focus) { adv.focusMode = 'manual'; if (s.focusDistance != null) adv.focusDistance = s.focusDistance; }
     if (whiteBalance && ctl.whiteBalance) { adv.whiteBalanceMode = 'manual'; if (s.colorTemperature) adv.colorTemperature = s.colorTemperature; }
-    await this.#apply(adv);
+    if (!(await this.#apply(adv))) return { exposure: false, focus: false, whiteBalance: false };
     return { exposure: !!adv.exposureMode, focus: !!adv.focusMode, whiteBalance: !!adv.whiteBalanceMode };
   }
 
@@ -92,11 +113,24 @@ export class Camera {
     return true;
   }
 
-  /** Nächstes neues Kamerabild abwarten. */
-  #next() {
+  /** Nächstes neues Kamerabild abwarten. Wirft, wenn die Kamera STALL_MS lang nichts liefert. */
+  async #next() {
     const v = this.video;
-    if (v.requestVideoFrameCallback) return new Promise((r) => v.requestVideoFrameCallback(() => r()));
-    return wait(40);
+    if (!v) throw new Error('Die Kamera ist nicht mehr verbunden.');
+    if (v.paused) v.play().catch(() => {}); // z. B. nach Ruhezustand
+    const t0 = performance.now(), last = v.currentTime;
+    for (;;) {
+      let fresh;
+      if (v.requestVideoFrameCallback) {
+        let h = 0;
+        fresh = await within(new Promise((r) => { h = v.requestVideoFrameCallback(() => r(true)); }), 250, false);
+        if (!fresh) v.cancelVideoFrameCallback?.(h);
+      } else { await wait(40); fresh = v.currentTime !== last; }
+      if (fresh || (v.readyState >= 2 && v.currentTime !== last)) return;
+      if (this.track?.readyState === 'ended') throw new Error('Die Kamera ist nicht mehr verbunden.');
+      if (performance.now() - t0 > this.stallMs) throw new Error('Die Kamera liefert keine Bilder mehr. Kabel prüfen oder Kamera neu wählen.');
+      if (v.paused) v.play().catch(() => {});
+    }
   }
 
   /** Ein Bild als Helligkeit. small: auf 640 px Breite verkleinert (Vorschau, Schärfe). */
@@ -122,5 +156,6 @@ export class Camera {
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null; this.track = null;
     if (this.video) this.video.srcObject = null;
+    this.host?.remove(); this.host = null;
   }
 }
