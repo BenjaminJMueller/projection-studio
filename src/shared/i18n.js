@@ -408,6 +408,7 @@ const EN = {
   'Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.': 'Exposure stays automatic (this camera cannot lock it). Keep the room as dark as possible.',
   'Die Kamera liefert keine Bilder mehr. Kabel prüfen oder Kamera neu wählen.': 'The camera has stopped delivering images. Check the cable or select the camera again.',
   'Die Kamera ist nicht mehr verbunden.': 'The camera is no longer connected.',
+  'Die Kamera liefert noch kein Bild. Kamera neu wählen oder Projection Studio neu starten.': 'The camera is not delivering an image yet. Select the camera again or restart Projection Studio.',
   'Bestwert der letzten Sekunden = voller Balken': 'Best value of the last seconds = full bar',
   'Bild ist unscharf': 'Image is out of focus',
   'Bild ist unscharf. Kamera stellt neu scharf …': 'Image is out of focus. Camera is refocusing …',
