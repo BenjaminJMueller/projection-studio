@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isNewer, pickFile, autoCheckDue, macInstallBlocker, manualDownloadUrl, releasePageUrl } from '../shared/version.js';
 import { tr } from '../shared/i18n.js';
@@ -58,12 +58,15 @@ async function download(url, file, onProgress) {
   const res = await net.fetch(url, { cache: 'no-store' });
   if (!res.ok) throw new Error(`${tr('Download fehlgeschlagen')} (${res.status})`);
   const total = Number(res.headers.get('content-length')) || 0;
-  const hash = createHash('sha256');
   let done = 0;
-  const body = Readable.fromWeb(res.body);
-  body.on('data', (c) => { hash.update(c); done += c.length; if (total) onProgress(done / total); });
-  await pipeline(body, fs.createWriteStream(file));
-  return hash.digest('hex');
+  // Jeden Block kopieren: net.fetch kann den Puffer wiederverwenden, bevor er auf der Platte ist.
+  const copy = new Transform({
+    transform(c, _enc, cb) { done += c.length; if (total) onProgress(done / total); cb(null, Buffer.from(c)); },
+  });
+  await pipeline(Readable.fromWeb(res.body), copy, fs.createWriteStream(file));
+  if (total && fs.statSync(file).size !== total) throw new Error(`${tr('Download fehlgeschlagen')} (${fs.statSync(file).size} / ${total})`);
+  // Prüfsumme der Datei auf der Platte, nicht der übertragenen Blöcke
+  return sha256File(file);
 }
 
 /** Update-Datei aus dem Zwischenspeicher oder neu laden; ältere Versionen dort werden entfernt. */
