@@ -135,36 +135,65 @@ async function flushAutosave(win) {
   ]);
 }
 
-async function installMac(zipFile, win) {
-  const bundle = macBundle();
-  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'projection-studio-update-'));
-  const out = path.join(tmp, 'neu');
-  await run('/usr/bin/ditto', ['-x', '-k', zipFile, out]);
-  const name = (await fsp.readdir(out)).find((n) => n.endsWith('.app'));
-  if (!name) throw new Error(tr('Das Update enthält keine App.'));
-  // Nach dem Beenden: altes Bundle zur Seite, neues hinein, bei Fehler zurück, dann neu starten.
-  const script = path.join(tmp, 'update.sh');
-  await fsp.writeFile(script, `#!/bin/sh
-APP="$1"; NEW="$2"; PID="$3"; TMP="$4"; ZIP="$5"; LOG="$6"
-exec >>"$LOG" 2>&1
-echo "$(date -u +%FT%TZ) Austausch: warte auf Ende von $PID"
+// Entpacken und Austausch laufen als eigener launchd-Auftrag, nicht als Kindprozess der App:
+// macOS (App-Verwaltung, ab 13) verbietet einer nicht beglaubigten App, App-Bundles anzulegen oder zu ersetzen,
+// und rechnet ihr dabei auch ihre Kindprozesse zu.
+const MAC_SCRIPT = `#!/bin/sh
+APP="$1"; ZIP="$2"; PID="$3"; TMP="$4"; LABEL="$5"
+log() { echo "$(date -u +%FT%TZ) $*"; }
+log "Austausch: warte auf Ende von $PID"
 while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
-rm -rf "$APP.alt"
-if mv "$APP" "$APP.alt" && /usr/bin/ditto "$NEW" "$APP"; then
-  rm -rf "$APP.alt"
-  rm -f "$ZIP"
-  echo "$(date -u +%FT%TZ) Austausch fertig"
+NEW=""
+if /usr/bin/ditto -x -k "$ZIP" "$TMP/neu"; then
+  for a in "$TMP/neu"/*.app; do [ -d "$a" ] && NEW="$a" && break; done
+fi
+if [ -z "$NEW" ]; then
+  log "Update ließ sich nicht entpacken, alte Version bleibt"
 else
-  echo "$(date -u +%FT%TZ) Austausch fehlgeschlagen, alte Version zurück"
-  rm -rf "$APP"; mv "$APP.alt" "$APP"
+  rm -rf "$APP.alt"
+  if mv "$APP" "$APP.alt" && /usr/bin/ditto "$NEW" "$APP"; then
+    rm -rf "$APP.alt"
+    rm -f "$ZIP"
+    log "Austausch fertig"
+  else
+    log "Austausch fehlgeschlagen, alte Version zurück"
+    rm -rf "$APP"; mv "$APP.alt" "$APP"
+  fi
 fi
 /usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null
 /usr/bin/open "$APP"
 rm -rf "$TMP"
-`, { mode: 0o755 });
+/bin/launchctl remove "$LABEL" 2>/dev/null
+`;
+
+const xml = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+async function installMac(zipFile, win) {
+  const bundle = macBundle();
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'projection-studio-update-'));
+  const script = path.join(tmp, 'update.sh');
+  await fsp.writeFile(script, MAC_SCRIPT, { mode: 0o755 });
+  const label = `de.pixelcampus.projection-studio.update.${process.pid}`;
+  const args = ['/bin/sh', script, bundle, zipFile, String(process.pid), tmp, label];
+  const plist = path.join(tmp, `${label}.plist`);
+  await fsp.writeFile(plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>${xml(label)}</string>
+<key>ProgramArguments</key><array>${args.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
+<key>RunAtLoad</key><true/>
+<key>StandardOutPath</key><string>${xml(logFile())}</string>
+<key>StandardErrorPath</key><string>${xml(logFile())}</string>
+</dict></plist>
+`);
   await flushAutosave(win);
   log(`Austausch vorbereitet: ${bundle}`);
-  spawn('/bin/sh', [script, bundle, path.join(out, name), String(process.pid), tmp, zipFile, logFile()], { detached: true, stdio: 'ignore' }).unref();
+  try {
+    await run('/bin/launchctl', ['bootstrap', `gui/${process.getuid()}`, plist]);
+  } catch (e) {
+    log(`launchctl: ${e.message}, starte direkt`);
+    spawn(args[0], args.slice(1), { detached: true, stdio: 'ignore' }).unref();
+  }
   app.quit();
 }
 
