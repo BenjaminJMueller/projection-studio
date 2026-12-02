@@ -371,6 +371,47 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await win.screenshot({ path: path.join(outDir, '02f-standort.png') });
   await win.click('#swPrior');
 }
+// Planung: P5 (nicht kalibriert) von P1 übernehmen, um 90° drehen. Kalibrierungen bleiben unverändert.
+{
+  await win.click('#modes button[data-mode=setup]');
+  const before = await win.evaluate(() => JSON.stringify(window.__app.S.project.projectors.map((p) => p.solution)));
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P5'; refresh(); });
+  await win.waitForTimeout(300);
+  await win.click('#swPlan');
+  await win.waitForTimeout(300);
+  await win.selectOption('#selPlanFrom', 'P1');
+  await win.waitForTimeout(300);
+  await win.click('#btnPlanRotR');
+  await win.waitForTimeout(300);
+  await win.click('#paneSetup .stepfield:has(input[aria-label^="Neigung"]) .stepper .up', { modifiers: ['Shift'] });
+  await win.waitForTimeout(600);
+  const r = await win.evaluate(() => {
+    const { S } = window.__app;
+    const [p1, p5] = [S.project.projectors[0], S.project.projectors[4]];
+    return { after: JSON.stringify(S.project.projectors.map((p) => p.solution)), plan: p5.plan, sol5: p5.solution, prior5: p5.positionPrior || null, c1: p1.solution.center, legend: document.querySelector('#legend3d')?.textContent || '' };
+  });
+  if (r.after !== before) errors.push('error: Planung hat eine Kalibrierung verändert');
+  if (!r.plan || r.sol5) errors.push('error: Planung P5 ' + JSON.stringify(r.plan));
+  else if (Math.abs(Math.hypot(r.plan.center[0] - r.c1[0], r.plan.center[2] - r.c1[2])) < 0.3) errors.push('error: Planung nicht gedreht ' + JSON.stringify(r.plan));
+  if (!/Gestrichelt|Dashed/.test(r.legend)) errors.push('error: Legende für Planung fehlt: ' + r.legend);
+  await win.screenshot({ path: path.join(outDir, '03c-planung.png') });
+  // Kalibrierter Projektor mit Planung: Kalibrierung gilt, Planung nur zum Vergleich
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P1'; refresh(); });
+  await win.waitForTimeout(300);
+  await win.click('#swPlan');
+  await win.waitForTimeout(300);
+  await win.click('#paneSetup .stepfield:has(input[aria-label^="Richtung"]) .stepper .up', { modifiers: ['Shift'] });
+  await win.waitForTimeout(600);
+  const r2 = await win.evaluate(() => JSON.stringify(window.__app.S.project.projectors.map((p) => p.solution)));
+  if (r2 !== before) errors.push('error: Planung bei kalibriertem Projektor hat die Kalibrierung verändert');
+  await win.screenshot({ path: path.join(outDir, '03d-planung-kalibriert.png') });
+  await win.click('#swPlan');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P5'; refresh(); });
+  await win.waitForTimeout(200);
+  await win.click('#swPlan');
+  await win.waitForTimeout(200);
+  if (await win.evaluate(() => window.__app.S.project.projectors.some((p) => p.plan))) errors.push('error: Planung lässt sich nicht ausschalten');
+}
 // Schnelle Zuordnung: P1 in HDMI B unten rechts, P8 tauscht, danach ist P2 gewählt
 {
   await win.click('#modes button[data-mode=setup]');

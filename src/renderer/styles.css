@@ -625,6 +625,7 @@ input.switch:checked:hover { filter: brightness(1.1); }
 .legend3d .sw { width: 12px; height: 12px; border-radius: 3px; opacity: 0.8; flex: none; }
 .legend3d .sw.zone { background: repeating-linear-gradient(-45deg, rgba(255,255,255,.75) 0 2px, rgba(120,120,128,.9) 2px 4px); opacity: 1; }
 .legend3d .sw.seam { height: 2px; border-radius: 1px; background: #fff; opacity: 1; }
+.legend3d .sw.dash { height: 0; border-radius: 0; background: none; border-top: 2px dashed rgba(255,255,255,.85); opacity: 1; }
 .legend3d .sw.off { background: #3a3a3e; opacity: 1; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,.25); }
 .legend3d .ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; flex: none; }
 .legend3d .ring.bad { border-color: #ff5a52; }

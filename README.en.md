@@ -96,6 +96,8 @@ Under *Displays*, each HDMI output gets a display and a layout, such as *2 × 2*
 
 If a projector receives a signal that does not match its panel (e.g. 1920 × 1080 on a 1280 × 800 panel), the *Image mode* setting appears. It has to match the projector's menu (aspect ratio): *Normal / 16:9* shows the whole signal with borders, *Zoom* fills the panel and crops the sides, *Native* shows the pixels 1:1 and crops all round. Calibration, 3D view, preview and blending use the part that is actually visible. A stretched image (*Full*) is not supported because the pixels are then no longer square.
 
+Under *Planning* you can set a projector's position (X, Y, Z in meters), direction, tilt, rotation and throw ratio by hand before it is set up or calibrated. The 3D model then shows its image area and the overlaps with the other projectors, with a dashed outline. *Copy from* takes another projector's values as a start, *Rotate around model center* turns them by 90°, handy for projectors around a column. The plan is stored separately from the calibration: once a projector is calibrated, the model shows the calibration and the plan stays only as a faint outline for comparison. It does not change calibration, blending, outputs or export. *Use as location* takes the planned position as the approximate location for calibration. With a mirror, as for the location, the mirror image of the lens counts.
+
 ### 2. Calibrate
 
 For each projector you set points that mark the same spot in the model and in the room. The possible points, i.e. corners and ridges of the model where a click snaps, are shown in the 3D view as small white dots. Hold Alt to pick a free spot instead.
