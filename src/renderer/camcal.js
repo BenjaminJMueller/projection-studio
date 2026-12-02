@@ -4,9 +4,10 @@
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
 import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, whiteChange, SHARP_LIMIT } from '../shared/graycode.js';
 import { Camera, listCameras } from './camera.js';
-import { projectPoint } from '../core/solver.js';
+import { projectPoint, cameraCenter } from '../core/solver.js';
 import { cellsInCovered } from '../core/autocal.js';
 import { suggestImageMode, IMAGE_MODES } from '../core/lenses.js';
+import { Coverage3D } from './coverage3d.js';
 
 const SELF = '__self'; // Standort über die groben Punkte des Projektors selbst
 const PREV = '__prev'; // weiterer Standort: über den schon gemessenen Teil dieses Projektors, ohne Bezugsprojektor
@@ -152,6 +153,7 @@ export function createCamcal(h) {
     const remembered = refMemory.get(W.targetId);
     W.refId = r.some((p) => p.id === remembered) ? remembered : remembered === SELF ? SELF : r.some((p) => p.id === W.refId) ? W.refId : nearestRef(r)?.id || SELF;
     W.start = null;
+    if (room3d) room3d.posed = false; // 3D-Ergebnis startet mit dem aktuellen Blick der Hauptansicht
     root().classList.remove('hidden');
     h.setPlay?.('pause');
     if (!W.simulated) {
@@ -409,7 +411,7 @@ export function createCamcal(h) {
       } else {
         W.progress = { text: tr('Punkte werden berechnet …'), value: 1 }; updateProgress();
         const points = await run({ kind: 'points', cells, cam: pose.solution });
-        W.sessions.push({ ...session, points, poseRms: pose.rms });
+        W.sessions.push({ ...session, points, poseRms: pose.rms, camCenter: pose.solution.center || cameraCenter(pose.solution.R, pose.solution.t) });
         W.pose = pose;
         await solve();
         W.step = 'result';
@@ -564,7 +566,7 @@ export function createCamcal(h) {
           el('div', {}, el('b', {}, res?.ok ? tr(`${Object.values(res.results).filter((r) => r.ok).length} Projektoren ausgeglichen`) : 'Keine Lösung'),
             el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e) · Kamera ${nf(res.camRms, 2)} px`) : res?.message || '')))),
       el('div', { class: 'group' }, ...rows),
-      last ? resultMaps(last, null) : null,
+      last ? resultMaps(last, null, res?.ok ? globalRoom(res) : null) : null,
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
     ];
   }
@@ -669,29 +671,50 @@ export function createCamcal(h) {
           el('div', {}, el('b', {}, ok ? tr(`Fehler ${nf(res.solution.rms, 1)} px`) : 'Keine Lösung'),
             el('span', {}, ok ? tr(`${Math.round(rep.filled * 100)} % des Bilds gemessen · ${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
           ok ? h.infoBtn(tr(`Fehler: mittlere Abweichung zwischen Messung und Lösung im Projektorbild, unter 1 px ist sehr gut. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
-      ok ? resultMaps(last, coverageGrid(rep, p)) : null,
+      ok ? resultMaps(last, coverageGrid(rep, p), room([coverItem(p, res.solution, rep)], selfMode() ? res.joint?.cameras?.map((c) => c.center) : W.sessions.map((s) => s.camCenter))) : null,
       // höchstens zwei Hinweise, der wichtigste zuerst
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.slice(0, 2).map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
     ];
   }
-  /** Eine große Karte mit Umschalter statt zwei kleiner: gemessene Fläche im Projektorbild / Schärfe im Kamerabild. */
-  function resultMaps(last, cov) {
-    const sharp = !!last && (W.mapView === 'sharp' || !cov);
-    const legend = (items) => el('div', { class: 'cam-legend' }, ...items.map(([c, t]) => el('span', {}, el('i', { class: c }), t)));
+  /**
+   * Eine große Karte mit Umschalter statt zwei kleiner: gemessene Fläche im Projektorbild (darunter dieselbe
+   * Fläche auf dem 3D-Modell) / Schärfe im Kamerabild.
+   */
+  function resultMaps(last, cov, roomEl) {
+    const hasCov = !!(cov || roomEl);
+    const sharp = !!last && (W.mapView === 'sharp' || !hasCov);
+    const legend = (items) => el('div', { class: 'cam-legend' }, ...items.map(([c, t]) => el('span', {}, el('i', { class: c }, c === 'cam' ? '1' : ''), t)));
     return el('div', { class: 'cam-maps' },
       el('div', { class: 'cam-maps-head' },
         el('div', { class: 'seg' },
-          cov ? el('button', { class: sharp ? '' : 'on', onclick: () => { W.mapView = 'cov'; render(); } }, 'Gemessen') : null,
+          hasCov ? el('button', { class: sharp ? '' : 'on', onclick: () => { W.mapView = 'cov'; render(); } }, 'Gemessen') : null,
           last ? el('button', { class: sharp ? 'on' : '', onclick: () => { W.mapView = 'sharp'; render(); } }, 'Schärfe') : null),
         h.infoBtn(sharp
           ? 'Kamerabild vom letzten Standort. Grün: scharf. Orange: noch brauchbar. Rot: unscharf, dort wird gröber gemessen. Meist hilft der Fokusring am Projektor. Stellen ohne Projektorlicht bleiben ohne Farbe.'
-          : 'Das ganze Projektorbild. Grün: hier hat die Kamera gemessen. Grau: noch keine Messung, dort wird die Lösung nur hochgerechnet. Für graue Stellen einen weiteren Kamera-Standort hinzufügen.')),
-      sharp ? sharpMap(last) : cov,
-      sharp ? legend([['ok', 'scharf'], ['mid', 'brauchbar'], ['bad', 'unscharf']]) : legend([['ok', 'gemessen'], ['off', 'noch nicht gemessen']]));
+          : cov
+            ? 'Oben das ganze Projektorbild, darunter dieselben Kacheln auf dem 3D-Modell. Grün: hier hat die Kamera gemessen. Grau: noch keine Messung, dort wird die Lösung nur hochgerechnet. Für graue Stellen einen weiteren Kamera-Standort hinzufügen. Die Zahlen zeigen die Kamera-Standorte. Ziehen dreht das Modell, Doppelklick stellt die Ansicht zurück.'
+            : 'Gemessene Flächen aller Projektoren auf dem 3D-Modell, Rand in Projektorfarbe. Grün: hier hat die Kamera gemessen. Grau: noch keine Messung. Die Zahlen zeigen die Kamera-Standorte. Ziehen dreht das Modell, Doppelklick stellt die Ansicht zurück.')),
+      sharp ? sharpMap(last) : el('div', { class: 'cam-cov-wrap' }, cov, roomEl),
+      sharp ? legend([['ok', 'scharf'], ['mid', 'brauchbar'], ['bad', 'unscharf']])
+        : legend([['ok', 'gemessen'], ['off', 'noch nicht gemessen'], ...(roomEl ? [['cam', 'Kamera-Standort']] : [])]));
+  }
+  // ------------------------------------------------------------ 3D-Ansicht der gemessenen Fläche
+  let room3d = null;
+  const coverItem = (p, sol, rep) => ({ sol: { ...sol, width: sol.width || p.resolution[0], height: sol.height || p.resolution[1] }, color: p.color, vis: lensFor(p, S.project).visible, grid: rep.grid, gx: rep.gx, gy: rep.gy });
+  /** 3D-Modell mit den gemessenen Kacheln; null ohne Modell oder WebGL. */
+  function room(items, cams = []) {
+    if (!S.model || !items.length) return null;
+    try { room3d ||= new Coverage3D(); } catch { return null; }
+    room3d.show(S.model, items, (cams || []).filter(Boolean), h.viewPose?.());
+    return el('div', { class: 'cam-room-wrap', role: 'img', 'aria-label': '3D-Modell mit gemessener Fläche' }, room3d.attach());
+  }
+  function globalRoom(res) {
+    const items = calibrated().map((p) => [p, res.results?.[p.id]]).filter(([, r]) => r?.ok && r.report).map(([p, r]) => coverItem(p, r.solution, r.report));
+    return room(items, res.cameras?.map((c) => c.center));
   }
   function coverageGrid(rep, p) {
     const ar = p.resolution[0] / p.resolution[1];
-    return el('div', { class: 'cam-cov', style: `aspect-ratio:${ar.toFixed(3)};grid-template-columns:repeat(${rep.gx},1fr)` },
+    return el('div', { class: 'cam-cov small', style: `aspect-ratio:${ar.toFixed(3)};grid-template-columns:repeat(${rep.gx},1fr)` },
       ...rep.grid.map((v) => el('i', { class: v ? 'on' : '' })));
   }
   function sharpMap(s) {

@@ -422,6 +422,12 @@ await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
 const third = await win.evaluate(() => ({ filled: window.__app.camcal.state.result.report.filled, sessions: window.__app.camcal.state.sessions.length, rms: window.__app.camcal.state.result.solution.rms, msg: window.__app.camcal.state.message }));
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-gemessen.png') });
+// darunter dieselben Kacheln auf dem 3D-Modell, mit Kamera-Standorten
+{
+  const room = await win.evaluate(() => { const c = document.querySelector('#camSheet .cam-room'); return c ? { w: c.width, h: c.height } : null; });
+  if (!(room?.w > 100 && room?.h > 100)) errors.push('error: 3D-Ansicht der gemessenen Fläche fehlt ' + JSON.stringify(room));
+  await win.locator('#camSheet .cam-maps').screenshot({ path: path.join(outDir, '14-kamera-ergebnis-3d.png') });
+}
 await win.click('#camSheet .cam-maps .seg button:nth-child(2)');
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-schaerfe.png') });
@@ -572,6 +578,9 @@ for (const [k, pair] of [['P1', 'P2'], ['P2', 'P4'], ['P3', 'P1'], ['P4', 'P3']]
 }
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '15-gesamtausgleich-2.png') });
+await win.click('#camSheet .cam-maps .seg button:nth-child(1)');
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '15-gesamtausgleich-3d.png') });
 const globalInfo = await win.evaluate(() => {
   const W = window.__app.camcal.state;
   return { sessions: W.sessions.map((x) => x.views.map((v) => `${v.id}:${v.cells.length}`).join(' ')), results: Object.fromEntries(Object.entries(W.result?.results || {}).map(([id, r]) => [id, r.ok ? `${r.used} Punkte, ${r.solution.rms.toFixed(2)} px` : r.message])) };
