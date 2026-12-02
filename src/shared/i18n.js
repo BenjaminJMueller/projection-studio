@@ -624,6 +624,15 @@ const EN = {
   "Kamera und Projektor passen nicht gut zusammen ({0} px). Stand die Kamera fest? Sonst die groben Punkte prüfen.": "Camera and projector do not fit together well ({0} px). Was the camera fixed? Otherwise check the rough points.",
   "Ohne kalibrierten Nachbarn wird das Ergebnis mit jedem weiteren Kamera-Standort deutlich genauer, besonders an den Bildrändern.": "Without a calibrated neighbor, every additional camera position makes the result much more accurate, especially at the image edges.",
   "Die Kamera sieht zu wenig vom Projektorbild auf dem Modell. Grobe Punkte prüfen.": "The camera sees too little of the projector image on the model. Check the rough points.",
+  // ---- Instabiles Bildschirmsignal (z. B. 4K mit 60 Hz über Videowand-Controller)
+  'Bildschirmsignal instabil, Ausgabe angehalten': 'Display signal unstable, output paused',
+  'Der Bildschirm meldet sich ständig neu an. Bei {0} Hz ist das Signal zu viel für die Verbindung, oft bei {1}K über einen Videowand-Controller.': 'The display keeps reconnecting. At {0} Hz the signal is too much for the connection, often with {1}K through a video wall controller.',
+  'Der Bildschirm meldet sich ständig neu an. Meist ist das Signal zu viel für die Verbindung, oft bei {0}K mit {1} Hz über einen Videowand-Controller.': 'The display keeps reconnecting. Usually the signal is too much for the connection, often with {0}K at {1} Hz through a video wall controller.',
+  'Abhilfe: Bildwiederholrate auf {0} Hz stellen, dann „Erneut versuchen“.': 'Fix: set the refresh rate to {0} Hz, then click “Try again”.',
+  'Systemeinstellungen → Bildschirme → Bildwiederholrate': 'System Settings → Displays → Refresh rate',
+  'Einstellungen → System → Anzeige → Erweiterte Anzeige → Bildwiederholfrequenz': 'Settings → System → Display → Advanced display → Refresh rate',
+  'Erneut versuchen': 'Try again', 'Schließen': 'Close',
+  'Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf {0} Hz stellen und gleich noch einmal versuchen.': 'A display keeps reconnecting. Set its refresh rate to {0} Hz and try again in a moment.',
 };
 
 // Muster mit Namen statt Zahlen
