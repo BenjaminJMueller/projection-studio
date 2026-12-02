@@ -172,6 +172,9 @@ const preview = new Preview($('#preview3d'), $('#preview2d'), {
   onSelectPoint: (id) => selectPoint(id),
   onMaskPointer: (uv, phase, e) => onMaskPointer(uv, phase, e),
   onWarpPointer: (uv, phase) => onWarpPointer(uv, phase),
+  // in der kleinen Ansicht nichts ändern (versehentliche Klicks), ein Klick vergrößert sie
+  canEdit: () => !!S.previewBig,
+  onSmallClick: () => setPreviewBig(true),
 });
 
 function setImage(pt, u, v, solveDelay = 0) {
@@ -279,7 +282,6 @@ function selectProjector(id) {
   S.pendingRepick = false;
   S.activeMaskId = null;
   refresh();
-  mouseToProjector();
 }
 
 // ------------------------------------------------------------------ Masken-Editor
@@ -982,7 +984,7 @@ function renderSetup() {
     group(connectionRow(), identRow(), ...outputRows(),
       S.project.outputs.filter((x) => !x.solo).length < MAX_VIDEO_OUTPUTS ? el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', { class: 'sub' }, 'Weiterer Grafikkarten-Ausgang')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnAddOutput', onclick: () => { const o = addOutput(S.project); if (o) { markDirty(); refresh(); toast(`${o.name} angelegt`); } } }, ic('plus', 14), 'Ausgang hinzufügen'))) : null,
-      r('Maus springt mit', switchCtl(!!S.project.view.mouseFollow, (v) => { S.project.view.mouseFollow = v; markDirty(); refresh(); if (v) mouseToProjector(); }),
+      r('Maus springt mit', switchCtl(!!S.project.view.mouseFollow, (v) => { S.project.view.mouseFollow = v; markDirty(); refresh(); }),
         { tip: 'Nach dem Klick ins Modell springt der Mauszeiger auf die Stelle des neuen Punkts am Ausgang, beim Wechsel des Projektors auf dessen Bild. So muss man die Maus auf den Projektionen nicht suchen. Auch über das Maus-Symbol in der 3D-Ansicht schaltbar.' })),
     gtitle('Mehrere Rechner', infoBtn('Weitere Rechner im selben Netz können Ausgänge übernehmen. Dort die App starten und „Ausgaberechner“ wählen, hier „Hauptrechner“. Projekt, Modell und Videos werden automatisch übertragen, die Wiedergabe läuft über eine gemeinsame Uhr. Ton kommt nur vom Hauptrechner.')),
     group(...clusterGroup()),
@@ -1165,7 +1167,7 @@ function renderCalibrate() {
   const errs = new Map((s?.errors || []).map((e) => [e.id, e.error]));
   const rows = p.points.map((pt) => {
     const e = errs.get(pt.id);
-    return el('div', { class: `r ${pt.id === S.activePointId ? 'active' : ''} ${pt.enabled ? '' : 'off'}`, onclick: () => selectPoint(pt.id) },
+    return el('div', { class: `r ${pt.id === S.activePointId ? 'active' : ''} ${pt.enabled ? '' : 'off'}`, onclick: () => { selectPoint(pt.id); mouseToPointSoon(pt); } },
       el('span', { class: 'pid' }, String(pt.id)),
       el('span', { class: 'nm' }, `Punkt ${pt.id}`, pt.snapped ? null : el('span', { class: 'sub' }, 'Freie Stelle, nicht eingerastet')),
       el('span', { class: 'err' }, e != null && pt.enabled ? [e >= 3 ? el('i', { class: errClass(e) }) : null, `${nf(e)} px`] : ''),
@@ -1995,6 +1997,7 @@ function handleKey(e) {
     const i = p.points.findIndex((x) => x.id === S.activePointId);
     const n = p.points.length;
     selectPoint(p.points[(i + (e.shiftKey ? -1 : 1) + n) % n].id);
+    mouseToPointSoon(activePoint());
     return true;
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && pt) { deleteActivePoint(); return true; }
@@ -2025,11 +2028,13 @@ function setPreviewBig(on) {
   document.body.classList.toggle('preview-big', on);
   const b = $('#btnPreviewBig');
   b.setAttribute('aria-pressed', String(on));
-  b.dataset.tip = on ? 'Wieder klein (Esc)' : 'Groß anzeigen (Esc schließt)';
-  b.innerHTML = icon(on ? 'shrink' : 'expand', 16);
+  b.dataset.tip = tr(on ? 'Wieder klein (Esc)' : 'Groß anzeigen, um Punkte, Feinkorrektur und Masken zu bearbeiten (Esc schließt)');
+  b.setAttribute('aria-label', tr(on ? 'Verkleinern' : 'Vergrößern'));
+  b.innerHTML = `${icon(on ? 'shrink' : 'expand', 14)}<span>${tr(on ? 'Verkleinern' : 'Vergrößern')}</span>`;
   layoutPreviewBig();
 }
 $('#btnPreviewBig').onclick = () => setPreviewBig(!S.previewBig);
+setPreviewBig(false);
 window.addEventListener('resize', () => { if (S.previewBig) layoutPreviewBig(); });
 
 window.addEventListener('keydown', (e) => {
@@ -2402,7 +2407,7 @@ toolToggle('#tglVertices', () => S.project.view.showVertices !== false, (v) => {
 toolToggle('#tglMouse', () => !!S.project.view.mouseFollow, (v) => {
   S.project.view.mouseFollow = v;
   markDirty();
-  toast(v ? (S.openOutputs.size ? 'Maus springt zum Projektor' : 'Maus springt zum Projektor, sobald die Ausgänge geöffnet sind') : 'Maus bleibt, wo sie ist');
+  toast(v ? (S.openOutputs.size ? 'Maus springt zum gewählten Punkt am Projektor' : 'Maus springt zum gewählten Punkt, sobald die Ausgänge geöffnet sind') : 'Maus bleibt, wo sie ist');
 });
 /** Schalter, deren Zustand im Projekt steht (ändert sich auch durch Laden und Rückgängig). */
 function syncToolToggles() {
@@ -2502,5 +2507,5 @@ api.onUpdateStatus((text) => toast(text));
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

@@ -178,8 +178,11 @@ export class Preview {
       }
       return best;
     };
+    // kleine Ansicht: nur ansehen, ein Klick vergrößert (h.canEdit / h.onSmallClick)
+    const locked = () => this.h.canEdit && !this.h.canEdit();
     this.c2.addEventListener('pointerdown', (e) => {
       if (!this.p || e.button !== 0) return;
+      if (locked()) { drag = null; this.h.onSmallClick?.(); return; }
       const uv = this.toPx(e);
       this.c2.setPointerCapture(e.pointerId);
       if (this.mode === 'warp') {
@@ -223,10 +226,11 @@ export class Preview {
     this.c2.addEventListener('contextmenu', (e) => {
       if (this.mode !== 'warp' || !this.p) return;
       e.preventDefault();
+      if (locked()) return;
       this.h.onWarpPointer?.(this.toPx(e), 'context');
     });
     this.c2.addEventListener('dblclick', (e) => {
-      if (this.mode === 'masks') this.h.onMaskPointer?.(this.toPx(e), 'dblclick', e);
+      if (this.mode === 'masks' && !locked()) this.h.onMaskPointer?.(this.toPx(e), 'dblclick', e);
     });
   }
 }
