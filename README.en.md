@@ -139,6 +139,19 @@ Under Output → Playback, off by default. Each output measures for every video 
 
 Limits: without hardware genlock the computers can be up to about one frame apart, which can be visible at blend edges with fast motion. Sound only comes from the main computer. Wired LAN is recommended. The app uses TCP 47810, UDP 47811 and TCP 47812 and only accepts connections from the local network, without a password. On first start macOS asks on each computer whether the app may find devices on the local network: choose *Allow* (later under System Settings → Privacy & Security → Local Network). If the macOS firewall is on, the main computer shows an *Allow …* button. On Windows the firewall asks on first start. After an app update macOS may ask again, because the app is not notarised by Apple. Tested on Linux and on a macOS 26 machine at GitHub (two app instances over the LAN address, firewall on), not yet with two separate computers.
 
+## Lights via DMX
+
+Under *Output → Lights* the app controls lights to match the video. Each light takes its colour from an area of the image (as it lies on the model, i.e. with rotation and top view). Pixel lights such as the Ape Labs Tube PIX read a line along which their pixels are spread. Output is Art-Net or sACN.
+
+Setup, for example: computer → network cable → ENTTEC ODE Mk3 → DMX cable (5-pin to 3-pin) → Ape Labs Connect → wireless → lights. No grandMA3 or dmxKey is needed (the dmxKey only outputs DMX together with grandMA3 onPC).
+
+1. In the ODE (web interface) set the port to output and choose Art-Net or sACN and the universe. In the app, under *Interface and colour*, set the same and enter the ODE's IP address as target (empty = all devices on the network).
+2. In the Connect, set group, DMX mode and start address as in the app. The types in the app match the Ape Labs modes: *7 channels* (red, green, blue, warm white, dimmer, strobe, music), *4 channels*, *8 channels (16 bit)* and Tube PIX with 8, 16 or 32 pixels (red, green, blue, warm white per pixel). 6 Tube PIX with 16 pixels and 12 lights with 7 channels use 468 of 512 channels, so they fit into one universe.
+3. *Set up …* opens the video image. At the bottom choose type, count, arrangement (around the centre, along the edge) and group, then *Add*. Addresses are assigned in sequence. Then select a light and drag in the image: a rectangle for simple lights, a line for tubes (the dot marks pixel 1).
+4. Turn on *Send lights*. The test colours (white, red, green, blue) help to check the addresses. Master, per-group and per-light dimming.
+
+Saturation boosts colours (averages of large areas otherwise look grey), smoothing calms fast changes, turning off *Brightness from image* takes only the hue from the video. For types with a white channel, the common part of red, green and blue goes to white. Cost: while sending, the main window additionally plays the video invisibly and samples a 160-pixel-wide image 30 times per second. Packets are sent only on change, otherwise once per second. So far only tested with a simulated interface, not yet with an ODE and Connect.
+
 ## Features and limits
 
 | | |

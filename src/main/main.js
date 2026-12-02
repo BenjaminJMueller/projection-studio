@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import dgram from 'node:dgram';
 import { oscMessage } from '../core/osc.js';
+import { sendDmx } from './dmxOut.js';
 import { checkForUpdates, updatesEnabled } from './updater.js';
 import { execFile, spawn } from 'node:child_process';
 import { tr, setLang, getLang, LANGS } from '../shared/i18n.js';
@@ -401,6 +402,11 @@ ipcMain.handle('osc:send', (_e, { host, port, address, args }) => new Promise((r
   const msg = oscMessage(address, args);
   oscSocket.send(msg, port, host || '127.0.0.1', (err) => resolve(err ? { ok: false, error: err.message } : { ok: true, bytes: msg.length }));
 }));
+
+// ---------------- DMX (Licht passend zum Bild, siehe renderer/lights.js)
+ipcMain.handle('dmx:send', (_e, frame) => sendDmx(frame));
+// Solange Licht gesendet wird, darf das Hauptfenster im Hintergrund nicht gebremst werden (Video und Takt laufen dort).
+ipcMain.handle('dmx:active', (e, on) => { e.sender.setBackgroundThrottling(!on); });
 
 function buildMenu() {
   const send = (cmd) => () => mainWin?.webContents.send('menu', cmd);

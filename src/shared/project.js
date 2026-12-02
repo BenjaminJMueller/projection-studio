@@ -1,5 +1,6 @@
 // Projekt-Datenmodell (wird als .kalib.json gespeichert).
 import { PROJECTOR_COLORS } from './scene.js';
+import { DEFAULT_LIGHTS } from '../core/dmx.js';
 
 export const PROJECT_VERSION = 1;
 
@@ -148,6 +149,7 @@ export function newProject() {
     td: { live: false, host: '127.0.0.1', port: 7000 },
     playback: { items: [], mapping: 'top', rotate: 0, loop: true, fps: 0 },
     audio: { enabled: false, deviceId: '', sampleRate: 0, buffer: 1024, speakers: 2, master: 0, channels: [] },
+    lights: DEFAULT_LIGHTS(), // DMX-Leuchten passend zum Bild (siehe core/dmx.js)
   };
 }
 
@@ -236,6 +238,9 @@ export function migrateProject(p) {
   if (!Array.isArray(p.playback?.items)) out.playback.items = p.playback?.src ? [{ src: p.playback.src, name: p.playback.name || p.playback.src.split(/[\\/]/).pop() }] : [];
   delete out.playback.src; delete out.playback.name;
   out.audio = { ...base.audio, ...(p.audio || {}) };
+  out.lights = { ...base.lights, ...(p.lights || {}) };
+  out.lights.fixtures = Array.isArray(p.lights?.fixtures) ? p.lights.fixtures.map((f) => ({ ...f })) : [];
+  out.lights.groupDim = { ...(p.lights?.groupDim || {}) };
   out.projectorTypes = Array.isArray(p.projectorTypes) ? p.projectorTypes : [];
   out.outputs = (p.outputs || base.outputs).map((o) => ({ ...o }));
   if (!out.outputs.some((o) => o.solo)) out.outputs.push({ ...base.outputs[2] });
