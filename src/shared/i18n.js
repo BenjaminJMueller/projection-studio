@@ -628,6 +628,7 @@ const EN = {
 
 // Muster mit Namen statt Zahlen
 const PATTERNS = [
+  [/^Maus springt mit: Zeiger ließ sich nicht setzen \((.*)\)$/, (m) => `Mouse follows: could not move the pointer (${m[1]})`],
   [/^Verzögerung (.+) in ms$/, (m) => `Delay ${m[1]} in ms`],
   [/^Verzögerung (.+)$/, (m) => `Delay ${m[1]}`],
   [/^Verbunden mit (.+)$/, (m) => `Connected to ${m[1]}`],
