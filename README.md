@@ -6,7 +6,7 @@ Projection Studio ist ein Werkzeug für 3D-Projection-Mapping auf macOS und Wind
 
 ![Kalibrieren](docs/screenshots/02-kalibriert.png)
 
-> Beta: Projection Studio ist an einem konkreten Aufbau entstanden und dort erprobt, auf anderen Systemen aber noch wenig. Fehler und Lücken sind wahrscheinlich, siehe [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen). Wenn es trotzdem jemandem bei einem eigenen Projekt weiterhilft, freue ich mich.
+> Beta: Projection Studio ist [mit KI entwickelt](#mit-ki-entwickelt), an einem konkreten Aufbau entstanden und dort erprobt, auf anderen Systemen aber noch wenig. Fehler und Lücken sind wahrscheinlich, siehe [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen). Wenn es trotzdem jemandem bei einem eigenen Projekt weiterhilft, freue ich mich.
 
 Herunterladen: [macOS (.dmg, auf der Seite der neuesten Version)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, Installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, ohne Installation (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [Hinweise zur Installation](#installation)
 
@@ -229,6 +229,12 @@ Projektion_Px → Blend_Px (× Maske_Px) → Fein_Px (GLSL TOP) → …
 Läuft das Skript ein zweites Mal, aktualisiert es nur, was schon da ist.
 
 Für die Live-Verbindung braucht es in TouchDesigner einen OSC In DAT auf Port 7000 mit `osc_callbacks.py` als Callbacks DAT. Wie genau, steht oben in der Datei. In der App dann unter *Ausgabe* „Live senden“ einschalten. Ab da landet jede Änderung sofort auf den Kameras.
+
+## Mit KI entwickelt
+
+Projection Studio ist mit künstlicher Intelligenz entstanden. Programmcode, Tests und Dokumentation hat [Claude Code](https://claude.com/claude-code) geschrieben, ein KI-Programmierwerkzeug von Anthropic. Von mir kommen die Idee, die Anforderungen aus der Lehre, die Vorgaben zur technischen Umsetzung und die Gestaltung der Bedienung. Ich habe beschrieben, was das Werkzeug können soll und wie es umgesetzt werden soll, Zwischenstände ausprobiert, Projektoren am realen Aufbau damit kalibriert und Änderungen angefordert.
+
+Jede Änderung läuft durch dieselben automatischen Tests (siehe [Entwickeln](#entwickeln)), auf macOS, Windows und Linux, und neue Stände werden am echten Aufbau unter einer gewölbten Decke ausprobiert. Änderungen der KI sind in der Versionsgeschichte als Co-Autor gekennzeichnet. Wer einen Fehler findet, schreibt am besten ein [Issue](https://github.com/BenjaminJMueller/projection-studio/issues).
 
 ## Entwickeln
 
