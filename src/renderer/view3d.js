@@ -1,7 +1,7 @@
 // 3D-Arbeitsansicht: Modell, Projektionen aller Projektoren auf dem Modell, Frustums, Punkte.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { makeCoverageMaterial, frustumLines, viewProjMatrix, applySolutionToCamera } from '../shared/scene.js';
+import { makeCoverageMaterial, frustumLines, viewProjMatrix, applySolutionToCamera, wallMaterial } from '../shared/scene.js';
 import { lensFor } from '../core/lenses.js';
 import { BlendGPU } from '../shared/blendgpu.js';
 import { nearestPoint } from '../shared/pointmarks.js';
@@ -25,6 +25,7 @@ export class View3D {
     this.showCoverage = true;
     this.showFrustums = true;
     this.material = makeCoverageMaterial(8);
+    this.wallMat = new THREE.MeshBasicMaterial({ color: 0x24272d, side: THREE.DoubleSide }); // ausgeblendete Wände
     this.groups = {
       frustums: new THREE.Group(),
       points: new THREE.Group(),
@@ -145,6 +146,7 @@ export class View3D {
       this.blendGPU.update(this.model, project, { eref: false });
       mat = this.blendGPU.vizMaterial() || this.material;
     }
+    if (!Array.isArray(mat)) mat = wallMaterial(mat, this.wallMat, this.model, project.view?.hideWalls);
     if (this.mesh && this.mesh.material !== mat) this.mesh.material = mat;
     this._buildFrustums();
     this._buildPoints();
