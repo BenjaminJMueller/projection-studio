@@ -200,6 +200,26 @@ await win.evaluate(() => { window.__app.S.project.view.outputMode = 'grid'; wind
 await outWin.waitForTimeout(1500);
 await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
 
+// Ausgänge live: kleine Vorschau im Hauptfenster zeigt das Bild von HDMI A, abschaltbar
+{
+  const thumb = () => win.evaluate(() => {
+    const box = document.getElementById('outMonitor'), img = box.querySelector('figure[data-out="A"] img');
+    return { shown: !box.hidden, w: img?.naturalWidth || 0, src: img?.src?.slice(0, 22) || '' };
+  });
+  await win.waitForTimeout(1200);
+  let t = await thumb();
+  if (!t.shown || t.w < 100 || !t.src.startsWith('data:image/jpeg')) errors.push(`error: Ausgänge-live-Vorschau fehlt (${JSON.stringify(t)})`);
+  await win.screenshot({ path: path.join(outDir, '07a-ausgaenge-live.png') });
+  await win.click('#tglMonitor');
+  await win.waitForTimeout(300);
+  t = await thumb();
+  if (t.shown) errors.push('error: Ausgänge-live-Vorschau lässt sich nicht ausschalten');
+  if (await outWin.evaluate(() => window.__out.st.thumbs)) errors.push('error: Ausgang schickt weiter Vorschaubilder, obwohl aus');
+  await win.click('#tglMonitor');
+  await win.waitForTimeout(1200);
+  if (!(await thumb()).shown) errors.push('error: Ausgänge-live-Vorschau kommt nicht zurück');
+}
+
 // Wände ausblenden: im Weißbild werden die senkrechten Flächen dunkel, es bleibt aber Bild auf dem Gewölbe
 {
   const lit = async (file) => {

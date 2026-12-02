@@ -29,7 +29,7 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 maskCanvas.style.display = 'none';
 const ov = ovCanvas.getContext('2d');
 
-const st = { pattern: null, project: null, activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
+const st = { thumbs: false, pattern: null, project: null, activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
 
 // ---------------- GPU-Zusammensetzung pro Projektor: 3D-Bild -> Feinkorrektur -> Maske
 const rts = new Map(); // projectorId -> WebGLRenderTarget
@@ -324,6 +324,43 @@ function drawNow(full = true) {
   drawFrame(full);
   perf.frames++; perf.ms += performance.now() - t0;
   reportPerf();
+  thumbAfterDraw();
+}
+
+// ---------------- Kleine Vorschau fürs Hauptfenster („Ausgänge live“)
+// Höchstens zwei kleine Bilder pro Sekunde und nur, wenn sich etwas geändert hat. Das 3D-Bild wird direkt
+// nach dem Zeichnen auf der GPU verkleinert; zurückgelesen werden nur die rund 320 × 180 Pixel.
+const THUMB_W = 320, THUMB_MS = 500;
+const thumb = { canvas: document.createElement('canvas'), last: -1e9, timer: 0, pending: false };
+function thumbAfterDraw() {
+  if (!st.thumbs) return;
+  const wait = THUMB_MS - (performance.now() - thumb.last);
+  if (wait <= 0) return sendThumb();
+  // zu früh: merken. Kommt bis kurz nach der Pause kein Bild mehr (Standbild), einmal nachzeichnen,
+  // denn das Zeichenbild ist dann schon verworfen. Bei laufendem Video übernimmt das nächste Bild.
+  thumb.pending = true;
+  thumb.lastDraw = performance.now();
+  if (!thumb.timer) thumb.timer = setTimeout(thumbCheck, wait + 20);
+}
+function thumbCheck() {
+  thumb.timer = 0;
+  if (!st.thumbs || !thumb.pending) return;
+  if (performance.now() - thumb.lastDraw > 80) draw(false); // Standbild: einmal nachzeichnen
+  else thumb.timer = setTimeout(thumbCheck, 100); // es wird gerade gezeichnet, das nächste Bild nimmt es mit
+}
+function sendThumb() {
+  thumb.last = performance.now();
+  thumb.pending = false;
+  const Wc = glCanvas.width, Hc = glCanvas.height;
+  if (!Wc || !Hc) return;
+  const c = thumb.canvas, w = THUMB_W, h = Math.max(1, Math.round((THUMB_W * Hc) / Wc));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'low';
+  g.drawImage(glCanvas, 0, 0, w, h);
+  g.drawImage(ovCanvas, 0, 0, w, h);
+  api.sendOutputEvent({ type: 'thumb', outputId, url: c.toDataURL('image/jpeg', 0.72), w: Wc, h: Hc });
 }
 
 function drawFrame(full = true) {
@@ -561,6 +598,7 @@ api.onStateUpdate(async (msg) => {
     st.markers = msg.markers ?? true;
     st.activeHandle = msg.activeHandle ?? null;
     st.activePin = msg.activePin ?? null;
+    st.thumbs = !!msg.thumbs;
     await ensureModel(msg.modelPath);
     // Überblendung: Tiefenbilder nur bei neuer Kalibrierung, Regler wirken sofort
     if (st.model && st.project.view.showMask) {

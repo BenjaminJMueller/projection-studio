@@ -625,6 +625,18 @@ input.switch:checked:hover { filter: brightness(1.1); }
 .legend3d { position: absolute; left: 14px; bottom: 16px; display: flex; flex-direction: column; gap: 5px; padding: 8px 12px; border-radius: 10px; font-size: 11px; color: #f2f2f4;
   background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.12); pointer-events: none; max-width: 220px; }
 .legend3d:empty { display: none; }
+/* Ausgänge live: kleine Vorschau der HDMI-Ausgänge, oben rechts unter der Werkzeugleiste */
+.out-monitor { position: absolute; right: 12px; top: 50px; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 10px;
+  background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.12); max-height: calc(100% - 66px); overflow-y: auto; }
+.out-monitor[hidden] { display: none; }
+.out-monitor figure { margin: 0; cursor: zoom-in; }
+.out-monitor.big figure { cursor: zoom-out; }
+.out-monitor .frame { width: 192px; aspect-ratio: 16 / 9; border-radius: 4px; background: #000; overflow: hidden; display: grid; place-items: center; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.18); }
+.out-monitor.big .frame { width: 384px; }
+.out-monitor img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.out-monitor .wait { font-size: 11px; color: rgba(235,235,245,0.5); }
+.out-monitor figcaption { font-size: 11px; color: #f2f2f4; margin-top: 4px; display: flex; justify-content: space-between; gap: 8px; }
+.out-monitor figcaption span:last-child { color: rgba(235,235,245,0.55); font-variant-numeric: tabular-nums; }
 .legend3d > span { display: flex; align-items: center; gap: 8px; }
 .legend3d .sw { width: 12px; height: 12px; border-radius: 3px; opacity: 0.8; flex: none; }
 .legend3d .sw.zone { background: repeating-linear-gradient(-45deg, rgba(255,255,255,.75) 0 2px, rgba(120,120,128,.9) 2px 4px); opacity: 1; }
