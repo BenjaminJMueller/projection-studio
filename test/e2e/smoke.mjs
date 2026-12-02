@@ -390,7 +390,7 @@ await win.evaluate(() => {
   navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
 });
 await win.waitForTimeout(600);
-const unplugged = await win.evaluate(() => ({ lost: window.__app.camcal.state.lost, msg: window.__app.camcal.state.message, opt: document.querySelector('#camSheet select')?.selectedOptions[0]?.textContent, opened: window.__plug.opened.join() }));
+const unplugged = await win.evaluate(() => ({ lost: window.__app.camcal.state.lost, msg: window.__app.camcal.state.message, opt: document.querySelector('#camSheet select')?.selectedOptions[0]?.textContent, measureOff: document.getElementById('btnCamMeasure')?.disabled, opened: window.__plug.opened.join() }));
 await win.screenshot({ path: path.join(outDir, '14-kamera-getrennt.png') });
 // wieder anstecken, mit neuer ID
 await win.evaluate(() => {
@@ -399,7 +399,7 @@ await win.evaluate(() => {
 });
 const replugged = await win.waitForFunction(() => window.__app.camcal.state.cameraId === 'cam-2' && !window.__app.camcal.state.lost, null, { timeout: 5000 }).then(() => true, () => false);
 const replugState = await win.evaluate(() => ({ msg: window.__app.camcal.state.message, opened: window.__plug.opened.join(), live: window.__plug.track.readyState }));
-if (!unplugged.lost || !/getrennt|disconnected/i.test(unplugged.msg) || !/getrennt|disconnected/i.test(unplugged.opt || '') || unplugged.opened !== 'cam-1'
+if (!unplugged.lost || !unplugged.measureOff || !/getrennt|disconnected/i.test(unplugged.msg) || !/getrennt|disconnected/i.test(unplugged.opt || '') || unplugged.opened !== 'cam-1'
   || !replugged || replugState.msg || replugState.opened !== 'cam-1,cam-2' || replugState.live !== 'live') errors.push('error: Kamera neu angesteckt ' + JSON.stringify({ unplugged, replugged, replugState }));
 await win.evaluate(() => {
   window.__app.camcal.close();

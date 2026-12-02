@@ -725,7 +725,7 @@ export function createCamcal(h) {
       : W.step === 'setup'
         ? [el('button', { class: 'btn', onclick: close }, 'Abbrechen'),
           W.sessions.length ? el('button', { class: 'btn', onclick: () => { W.step = 'result'; render(); } }, 'Zurück zum Ergebnis') : null,
-          el('button', { class: 'btn primary', id: 'btnCamMeasure', disabled: !canMeasure || W.busy, onclick: measure }, 'Messen')]
+          el('button', { class: 'btn primary', id: 'btnCamMeasure', disabled: !canMeasure || W.busy || W.lost, onclick: measure }, 'Messen')]
         : W.step === 'measure'
           ? [el('button', { class: 'btn', id: 'btnCamCancel', onclick: cancel }, 'Abbrechen')]
           : [el('button', { class: 'btn', onclick: another, id: 'btnCamAnother' }, 'Weiterer Standort'),
