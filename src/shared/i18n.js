@@ -621,6 +621,29 @@ const EN = {
   'Systemeinstellungen → Bildschirme → Bildwiederholrate': 'System Settings → Displays → Refresh rate',
   'Einstellungen → System → Anzeige → Erweiterte Anzeige → Bildwiederholfrequenz': 'Settings → System → Display → Advanced display → Refresh rate',
   'Erneut versuchen': 'Try again', 'Schließen': 'Close',
+  // ---- Planung (Position und Winkel von Hand)
+  'Planung': 'Planning', 'Position planen': 'Plan position',
+  'Position und Winkel von Hand vorgeben, um den Aufbau vorab im 3D-Modell zu sehen: Bildfläche und Überschneidungen mit den anderen Projektoren. Gilt nur, solange der Projektor nicht kalibriert ist. Danach zeigt das Modell die Kalibrierung, die Planung bleibt als gestrichelter Umriss zum Vergleich. Kalibrierung, Überblendung, Ausgänge und Export verändert die Planung nicht. Bei einem Spiegel zählt das Spiegelbild des Objektivs, also die Stelle hinter dem Spiegel.': 'Set position and angles by hand to see the setup in the 3D model in advance: image area and overlaps with the other projectors. Applies only while the projector is not calibrated. After that the model shows the calibration and the plan stays as a dashed outline for comparison. Planning does not change calibration, blending, outputs or export. With a mirror, the mirror image of the lens counts, i.e. the spot behind the mirror.',
+  'Kalibriert: im Modell gilt die Kalibrierung, die Planung ist gestrichelt.': 'Calibrated: the model shows the calibration, the plan is dashed.',
+  'Aus: nur die Kalibrierung zählt': 'Off: only the calibration counts',
+  'Lage des Objektivs im Modell. Pfeile rechts oder ↑/↓ im Feld: 1 cm je Schritt, mit ⇧ 10 cm, mit ⌥ (Alt) 1 mm.': 'Position of the lens in the model. Arrows on the right or ↑/↓ in the field: 1 cm per step, with ⇧ 10 cm, with ⌥ (Alt) 1 mm.',
+  'Geplant X in Metern': 'Planned X in meters', 'Geplant Y in Metern': 'Planned Y in meters', 'Geplant Z in Metern': 'Planned Z in meters',
+  'Richtung (°)': 'Direction (°)', 'Neigung (°)': 'Tilt (°)', 'Drehung (°)': 'Rotation (°)',
+  'Richtung (°) in Grad': 'Direction in degrees', 'Neigung (°) in Grad': 'Tilt in degrees', 'Drehung (°) in Grad': 'Rotation in degrees',
+  'Wohin die Objektivachse waagerecht zeigt. 0° = entlang +Z, 90° = entlang +X.': 'Where the lens axis points horizontally. 0° = along +Z, 90° = along +X.',
+  '0° = waagerecht, 90° = senkrecht nach oben, negativ = nach unten.': '0° = horizontal, 90° = straight up, negative = downward.',
+  'Drehung des Bildes um die Objektivachse.': 'Rotation of the image around the lens axis.',
+  'Geplantes Wurfverhältnis': 'Planned throw ratio',
+  'Abstand geteilt durch Bildbreite. {0} bis {1} bei diesem Projektor-Typ. Die Lage der Objektivachse kommt aus Projektor-Typ und Montage.': 'Distance divided by image width. {0} to {1} for this projector type. The lens axis position comes from projector type and mounting.',
+  'Übernehmen von': 'Copy from', 'Wählen …': 'Choose …', 'Eigene Kalibrierung': 'Own calibration',
+  'Position und Winkel eines anderen Projektors als Startwert nehmen, z. B. vom kalibrierten Nachbarn. Danach um die Modellmitte drehen.': 'Use position and angles of another projector as a starting point, e.g. from the calibrated neighbor. Then rotate around the model center.',
+  'Um Modellmitte drehen': 'Rotate around model center',
+  'Dreht Position und Richtung um die senkrechte Achse durch die Mitte des Modells. Praktisch bei Projektoren, die rings um eine Säule stehen.': 'Rotates position and direction around the vertical axis through the model center. Handy for projectors arranged around a column.',
+  'Für die Kalibrierung': 'For calibration', 'Als Standort vorgeben': 'Use as location',
+  'Übernimmt die geplante Position als ungefähren Standort unter „Kalibrieren“. Die Kalibrierung verwirft dann Lösungen, die weit davon entfernt liegen.': 'Uses the planned position as the approximate location under “Calibrate”. Calibration then discards solutions far away from it.',
+  'Geplante Position als Standort vorgegeben (± {0} cm)': 'Planned position set as location (± {0} cm)',
+  'Gestrichelt: geplant, noch nicht kalibriert': 'Dashed: planned, not calibrated yet',
+  'Gestrichelt: Planung zum Vergleich': 'Dashed: plan for comparison',
   'Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf {0} Hz stellen und gleich noch einmal versuchen.': 'A display keeps reconnecting. Set its refresh rate to {0} Hz and try again in a moment.',
 };
 
@@ -682,6 +705,8 @@ const PATTERNS = [
   [/^Gruppe (\d+)$/, (m) => `Group ${m[1]}`],
   [/^(.+) tauscht den Platz$/, (m) => `${tr(m[1])} swaps places`],
   [/^(.+): frei$/, (m) => `${tr(m[1])}: free`],
+  [/^(.+) \(kalibriert\)$/, (m) => `${tr(m[1])} (calibrated)`],
+  [/^(.+) \(geplant\)$/, (m) => `${tr(m[1])} (planned)`],
   [/^(.+) → (.+)$/, (m) => `${tr(m[1])} → ${tr(m[2])}`],
 ];
 

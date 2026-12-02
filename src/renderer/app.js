@@ -4,6 +4,7 @@ import { newProject, migrateProject, groupLabel, groupsOf, addProjector, addOutp
 import { LENS_PRESETS, PROJECTOR_DB, OFFSET_FORMATS, offsetToBelow, lensFor, nativeOf, IMAGE_MODES } from '../core/lenses.js';
 import { projectPoint, suggestNextImageRegion, manualWeight, visibleImageRect, clampToVisible } from '../core/solver.js';
 import { exportProjector } from '../core/export.js';
+import { planSolution, planFromSolution, rotatePlan, shownPose } from '../core/plan.js';
 import { View3D } from './view3d.js';
 import { Preview } from './preview.js';
 import { computeBlendMasks, blendPreview } from './blend.js';
@@ -1015,6 +1016,8 @@ function renderSetup() {
       r('Montage', select([['auto', 'Automatisch'], ['normal', 'Achse unter dem Bild'], ['flipped', 'Achse über dem Bild']], p.mountMode, (v) => set(() => { p.mountMode = v; }, true)),
         { tip: 'Kurzdistanz-Beamer projizieren komplett auf eine Seite der Objektivachse. Je nach Menü-Einstellung (Decke/Tisch) liegt sie über oder unter dem Bild. Automatisch prüft beides.' }),
     ),
+    gtitle('Planung', infoBtn('Position und Winkel von Hand vorgeben, um den Aufbau vorab im 3D-Modell zu sehen: Bildfläche und Überschneidungen mit den anderen Projektoren. Gilt nur, solange der Projektor nicht kalibriert ist. Danach zeigt das Modell die Kalibrierung, die Planung bleibt als gestrichelter Umriss zum Vergleich. Kalibrierung, Überblendung, Ausgänge und Export verändert die Planung nicht. Bei einem Spiegel zählt das Spiegelbild des Objektivs, also die Stelle hinter dem Spiegel.')),
+    group(...planRows(p)),
     S.project.projectors.length > 1 ? el('div', { class: 'act' }, el('span', { class: 'hint' }, S.confirmRemove === p.id ? 'Punkte, Warp und Masken gehen verloren.' : ''),
       el('button', { class: `btn ${S.confirmRemove === p.id ? 'danger' : ''}`, id: 'btnRemoveProj', onclick: () => removeProjector(p) }, S.confirmRemove === p.id ? 'Wirklich entfernen' : 'Projektor entfernen …')) : null,
     more('setupAdv', 'TouchDesigner-Namen',
@@ -1023,6 +1026,51 @@ function renderSetup() {
         r('Render', input(p.tdRender, (v) => { p.tdRender = v; markDirty(); }), { tip: 'Name des Render TOP, hinter den die Maske gehängt wird' }),
       )),
   );
+}
+
+/**
+ * Planung: Position und Winkel von Hand (p.plan, siehe core/plan.js). Ändert nie p.solution
+ * und startet keine Kalibrierung, nur die 3D-Ansicht zeigt sie.
+ */
+function planRows(p) {
+  const pl = p.plan;
+  const setPlan = (v) => { pushUndo(); p.plan = v; markDirty(); refresh(); };
+  const defaultPlan = () => {
+    if (p.solution) return planFromSolution(p.solution);
+    const c = S.model?.center, y = S.model?.box.min.y;
+    return { center: [c?.x || 0, (y ?? 0) - 1, c?.z || 0].map((v) => Math.round(v * 100) / 100), yaw: 0, pitch: 60, roll: 0 };
+  };
+  const rows = [r('Position planen', switchCtl(!!pl, (v) => setPlan(v ? defaultPlan() : null), { id: 'swPlan' }),
+    { sub: pl ? (p.solution ? 'Kalibriert: im Modell gilt die Kalibrierung, die Planung ist gestrichelt.' : null) : 'Aus: nur die Kalibrierung zählt' })];
+  if (!pl) return rows;
+  const num = (v) => Number(String(v).replace(',', '.'));
+  const m = (v) => { const t = Math.round(v * 1000) / 1000; return t.toFixed(Math.abs(t * 100 - Math.round(t * 100)) > 1e-6 ? 3 : 2); };
+  const axis = (k, name) => input(m(pl.center[k]), (v) => { const x = num(v); if (Number.isFinite(x)) setPlan({ ...pl, center: pl.center.map((c, i) => (i === k ? x : c)) }); }, 'text', { inputmode: 'decimal', 'aria-label': `Geplant ${name} in Metern`, stepper: 0.01 });
+  const angle = (k, label, tip, min = -180, max = 180) => r(label, input(String(Math.round((pl[k] || 0) * 10) / 10), (v) => { const x = num(v); if (Number.isFinite(x)) setPlan({ ...pl, [k]: Math.max(min, Math.min(max, x)) }); }, 'text', { inputmode: 'decimal', 'aria-label': `${label} in Grad`, stepper: 1, min, max, style: 'width:72px' }), { tip });
+  const lens = lensFor(p, S.project);
+  const others = S.project.projectors.filter((x) => x !== p && shownPose(x, S.project));
+  const pivot = [S.model?.center.x || 0, 0, S.model?.center.z || 0];
+  rows.push(
+    el('div', { class: 'r stack' }, el('div', { class: 'lbl' }, el('span', {}, 'Position (m)'), infoBtn('Lage des Objektivs im Modell. Pfeile rechts oder ↑/↓ im Feld: 1 cm je Schritt, mit ⇧ 10 cm, mit ⌥ (Alt) 1 mm.')),
+      el('div', { class: 'ctl' }, el('div', { class: 'pair' }, el('span', {}, 'X'), axis(0, 'X'), el('span', {}, 'Y'), axis(1, 'Y'), el('span', {}, 'Z'), axis(2, 'Z')))),
+    angle('yaw', 'Richtung (°)', 'Wohin die Objektivachse waagerecht zeigt. 0° = entlang +Z, 90° = entlang +X.'),
+    angle('pitch', 'Neigung (°)', '0° = waagerecht, 90° = senkrecht nach oben, negativ = nach unten.', -90, 90),
+    angle('roll', 'Drehung (°)', 'Drehung des Bildes um die Objektivachse.'),
+    r('Wurfverhältnis', input(String(pl.throw || lens.throwNominal), (v) => { const x = num(v); if (x > 0) setPlan({ ...pl, throw: x }); }, 'text', { inputmode: 'decimal', 'aria-label': 'Geplantes Wurfverhältnis', stepper: 0.01, min: 0.1, max: 10, style: 'width:72px' }),
+      { tip: `Abstand geteilt durch Bildbreite. ${lens.throwMin.toFixed(2).replace('.', ',')} bis ${lens.throwMax.toFixed(2).replace('.', ',')} bei diesem Projektor-Typ. Die Lage der Objektivachse kommt aus Projektor-Typ und Montage.` }),
+    others.length || p.solution ? r('Übernehmen von', select([['', 'Wählen …'], ...(p.solution ? [[p.id, 'Eigene Kalibrierung']] : []), ...others.map((x) => [x.id, `${displayName(x)} (${x.solution ? 'kalibriert' : 'geplant'})`])], '', (id) => {
+      const src = S.project.projectors.find((x) => x.id === id);
+      const s = src && shownPose(src, S.project);
+      if (s) setPlan(planFromSolution(s));
+    }, { id: 'selPlanFrom', 'aria-label': 'Übernehmen von' }), { tip: 'Position und Winkel eines anderen Projektors als Startwert nehmen, z. B. vom kalibrierten Nachbarn. Danach um die Modellmitte drehen.' }) : null,
+    r('Um Modellmitte drehen', el('div', { style: 'display:flex;gap:6px' },
+      el('button', { class: 'btn', id: 'btnPlanRotL', onclick: () => setPlan(rotatePlan(pl, -90, pivot)) }, '−90°'),
+      el('button', { class: 'btn', id: 'btnPlanRotR', onclick: () => setPlan(rotatePlan(pl, 90, pivot)) }, '+90°')),
+      { tip: 'Dreht Position und Richtung um die senkrechte Achse durch die Mitte des Modells. Praktisch bei Projektoren, die rings um eine Säule stehen.' }),
+    !p.solution ? r('Für die Kalibrierung', el('button', { class: 'btn', id: 'btnPlanPrior', onclick: () => { pushUndo(); p.positionPrior = { center: [...pl.center], sigma: 0.5 }; scheduleSolve(p); markDirty(); refresh(); toast('Geplante Position als Standort vorgegeben (± 50 cm)'); } }, 'Als Standort vorgeben'),
+      { tip: 'Übernimmt die geplante Position als ungefähren Standort unter „Kalibrieren“. Die Kalibrierung verwirft dann Lösungen, die weit davon entfernt liegen.' }) : null,
+  );
+  return rows;
 }
 
 /** Bildmodus am Projektor, nur wenn Signal und Panel nicht gleich sind (z. B. 1080p auf 1280 × 800). */
@@ -1424,6 +1472,12 @@ function renderLegend() {
       el('span', {}, el('i', { class: 'sw seam' }), 'Mitte der Überblendung (50 %)'),
       f ? el('span', {}, el('i', { class: 'sw off' }), 'Ausgeblendet (Bogenseiten)') : null,
     );
+  }
+  if (S.model && S.mode === 'setup' && view.showFrustums) {
+    const planned = S.project.projectors.some((x) => x.enabled && !x.solution && x.plan);
+    const cmp = !!(p.solution && p.plan);
+    if (!planned && !cmp) return g.replaceChildren();
+    return g.replaceChildren(el('span', {}, el('i', { class: 'sw dash' }), planned ? 'Gestrichelt: geplant, noch nicht kalibriert' : 'Gestrichelt: Planung zum Vergleich'));
   }
   if (!S.model || S.mode !== 'calibrate' || warpEditing()) return g.replaceChildren();
   const errs = (p.solution?.errors || []).filter((e) => typeof e.id === 'number' && p.points.find((x) => x.id === e.id)?.enabled);
