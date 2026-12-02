@@ -142,6 +142,9 @@ const EN = {
   'Gleichmäßiges Raster über das Modell': 'Even grid across the model', 'Weiß': 'White', 'Weiße Fläche, zeigt Überblendung und Helligkeit': 'White surface, shows blending and brightness',
   'Nummer': 'Number', 'Projektornummer groß': 'Large projector number', 'Bild ausgeben': 'Output image', 'Vollbild auf den zugeordneten Bildschirmen': 'Full screen on the assigned displays',
   'Masken anwenden': 'Apply masks', 'Überblendung und eigene Masken': 'Blending and custom masks', 'Wiedergabe': 'Playback',
+  'Wände ausblenden': 'Hide walls', 'Nur Decke und Gewölbe bekommen Bild': 'Only ceiling and vault receive an image',
+  'Keine Wände im Modell erkannt': 'No walls found in the model', 'Senkrechte Flächen bleiben dunkel': 'Vertical surfaces stay dark',
+  'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.': 'Vertical surfaces of the model (walls, sides of the arches) stay black in all test images and in the video. Works without masks too and in the TouchDesigner export. The calibration is not changed.',
   'Spielt ein Video auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Beide HDMI-Ausgänge laufen synchron.':
     'Plays a video on the model across all projectors with blending and masks. Both HDMI outputs run in sync.',
   'Live senden schickt jede Änderung per OSC an TouchDesigner. Dort einen OSC In DAT mit osc_callbacks.py aus dem Export-Ordner anlegen.':
