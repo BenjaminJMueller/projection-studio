@@ -341,6 +341,23 @@ function showSuggest() {
   const p = active();
   return S.mode === 'calibrate' && (enabledPoints(p) < 6 || !isGood(S.results[p.id]?.quality));
 }
+/** Beschriftung oben links in der Vorschau: was man dort sieht. */
+const PREVIEW_LABELS = {
+  points: ['Projektorbild: Kanten des 3D-Modells aus Sicht des Projektors', 'Das Bild dieses Projektors (Signal in voller Größe): weiße Linien sind die Kanten des 3D-Modells, so wie der Projektor sie mit der aktuellen Lösung zeigen würde. Kreuze sind die Kalibrierpunkte, der blaue Kreis schlägt die Stelle für den nächsten Punkt vor. Abgedunkelt: Teil des Signals, den der Projektor im Bildmodus abschneidet.'],
+  none: ['Projektorbild: noch ohne Lösung (ab 4 Punkten)', 'Das Bild dieses Projektors (Signal in voller Größe). Ab 4 Punkten erscheinen hier die Kanten des 3D-Modells aus Sicht des Projektors. Der blaue Kreis schlägt die Stelle für den nächsten Punkt vor.'],
+  warp: ['Projektorbild: Gitter der Feinkorrektur', 'Verzerrungsgitter und freie Punkte der Feinkorrektur im Bild dieses Projektors.'],
+  blend: ['Projektorbild: berechnete Überblendmaske', 'Berechnete Helligkeitsmaske dieses Projektors: dunkel, wo andere Projektoren die Fläche mit abdecken.'],
+  masks: ['Projektorbild: eigene Masken', 'Eigene weiche Masken dieses Projektors.'],
+};
+function previewLabel(p, mode) {
+  const [text, tip] = PREVIEW_LABELS[mode === 'points' && !p.solution ? 'none' : mode] || PREVIEW_LABELS.points;
+  const l = $('#previewLabel');
+  if (l.dataset.k === text) return;
+  l.dataset.k = text;
+  l.textContent = tr(text);
+  l.dataset.tip = tr(tip);
+}
+
 function previewMode() {
   if (warpEditing()) return 'warp';
   if (S.mode === 'blend') return S.activeMaskId ? 'masks' : 'blend';
@@ -378,6 +395,7 @@ function refresh(light = false) {
     view.update(S.project, S.activeId, S.activePointId, S.pendingRepick, showSuggest() ? S.results[S.activeId]?.candidates : null);
     preview.mode = previewMode();
     preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, blendImg: preview.mode === 'blend' ? blendPreviewFor(active()) : null });
+    previewLabel(active(), preview.mode);
     $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', {}, `${active().resolution[0]} × ${active().resolution[1]}`));
     $('#btnUndo').disabled = !undoStack.length;
     $('#btnRedo').disabled = !redoStack.length;
@@ -399,7 +417,8 @@ const QUAD_SHORT = ['oben links', 'oben rechts', 'unten links', 'unten rechts'];
 const indexOf = (p) => S.project.projectors.indexOf(p);
 const displayName = (p) => (/^P\d+$/.test(p.name) ? tr(`Projektor ${p.name.slice(1)}`) : p.name);
 const enabledPoints = (p) => p.points.filter((x) => x.enabled && x.world && x.image).length + (p.autoPoints?.length || 0);
-const QUALITY_TEXT = { 'sehr gut': 'Sitzt sehr gut', gut: 'Sitzt gut', 'vorläufig': 'Erste Lösung', unsicher: 'Noch unsicher' };
+// Einordnung des Reprojektionsfehlers (siehe qualityGrade im Solver)
+const QUALITY_TEXT = { 'sehr gut': 'Sehr genau', gut: 'Genau', 'vorläufig': 'Vorläufig, weniger als 5 Punkte oder mehrdeutig', unsicher: 'Ungenau, Punkte prüfen' };
 const isGood = (q) => q === 'sehr gut' || q === 'gut';
 
 function outputLabel(p) {
@@ -522,7 +541,7 @@ function statusOf(p) {
   const n = enabledPoints(p);
   const q = S.results[p.id]?.quality;
   if (!p.enabled) return { cls: '', node: 'aus' };
-  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: `Kalibriert, ${nf(p.solution.rms)} px Abweichung` };
+  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: `Kalibriert, Reprojektionsfehler ${nf(p.solution.rms)} px` };
   if (p.solution) return { cls: 'warn', node: ic('alert', 16), tip: QUALITY_TEXT[q] || 'Unsicher' };
   return { cls: '', node: n ? `${n} / 4` : '' };
 }
@@ -1193,8 +1212,8 @@ function statusCard(p) {
     const good = isGood(res.quality);
     cls = good ? 'ok' : 'warn';
     mark = ic(good ? 'check' : 'alert', 16);
-    head = QUALITY_TEXT[res.quality] || 'Berechnet';
-    sub = `Abweichung ${nf(s.rms)} px · Position ± ${nf(s.sigmaCenter * 100, 0)} cm`;
+    head = `Reprojektionsfehler ${nf(s.rms)} px (RMS)`;
+    sub = `${tr(QUALITY_TEXT[res.quality] || 'Berechnet')} · ${tr(`Projektorposition ± ${nf(s.sigmaCenter * 100, 0)} cm`)}`;
   } else if (n >= 4) {
     mark = String(n); head = 'Rechnet …'; sub = res.message || '';
   } else {
@@ -2074,7 +2093,7 @@ function handleKey(e) {
 function layoutPreviewBig() {
   const pb = $('.preview-block');
   if (!S.previewBig) { pb.style.cssText = ''; return; }
-  const r = $('.stage').getBoundingClientRect(), pad = 16, cap = 34;
+  const r = $('.stage').getBoundingClientRect(), pad = 16, cap = 52;
   const w = Math.min(r.width - 2 * pad, ((r.height - 2 * pad - cap) * 16) / 9);
   Object.assign(pb.style, { left: `${r.left + (r.width - w) / 2}px`, top: `${r.top + pad}px`, width: `${w}px` });
 }
