@@ -277,6 +277,14 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
     await win.screenshot({ path: path.join(outDir, '02e-kalibrierpunkte.png') });
     await win.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
   }
+  // Projektor wählen lässt die Maus, wo sie ist (nur das Wählen eines Punkts springt)
+  {
+    const n0 = (await app.evaluate(() => globalThis.__cur.length));
+    await win.evaluate(() => { const a = window.__app; a.selectProjector('P2'); a.selectProjector('P1'); });
+    await win.waitForTimeout(500);
+    const n1 = (await app.evaluate(() => globalThis.__cur.length));
+    if (n1 !== n0) errors.push(`error: Maus springt beim Wählen eines Projektors (${n1 - n0}×)`);
+  }
   // Klick auf einen vorhandenen Punkt im 3D-Modell wählt ihn aus, statt dort einen neuen anzulegen
   const existing = await win.evaluate(() => {
     const { S, view, refresh } = window.__app;
@@ -747,7 +755,15 @@ await win.waitForTimeout(800);
 await win.screenshot({ path: path.join(outDir, '09-feinkorrektur.png') });
 // Freier Punkt per Klick in die Vorschau setzen und ziehen, dann Bézier-Anfasser
 {
+  // kleine Vorschau ist nur zum Ansehen: ein Klick setzt nichts, sondern vergrößert sie
+  const small = await win.locator('#preview2d').boundingBox();
+  await win.mouse.click(small.x + small.width * 0.72, small.y + small.height * 0.35);
+  await win.waitForTimeout(500);
+  const st0 = await win.evaluate(() => ({ pins: window.__app.S.project.projectors[0].warp.pins?.length || 0, big: document.body.classList.contains('preview-big') }));
+  if (st0.pins !== 0) errors.push(`error: Klick in die kleine Vorschau ändert die Feinkorrektur (${st0.pins} freie Punkte)`);
+  if (!st0.big) errors.push('error: Klick in die kleine Vorschau vergrößert sie nicht');
   const box = await win.locator('#preview2d').boundingBox();
+  if (box.width < small.width * 1.5) errors.push(`error: Vorschau wird nicht groß (${box.width} px)`);
   const x = box.x + box.width * 0.72, y = box.y + box.height * 0.35;
   await win.mouse.move(x, y); await win.mouse.down();
   await win.mouse.move(x + 14, y + 6, { steps: 4 }); await win.mouse.up();
@@ -768,16 +784,17 @@ await win.screenshot({ path: path.join(outDir, '09-feinkorrektur.png') });
   await win.waitForTimeout(300);
   const left = await win.evaluate(() => window.__app.S.project.projectors[0].warp.pins.length);
   if (left !== 1) errors.push(`error: Rechtsklick hat den freien Punkt nicht entfernt (${left})`);
-  // Projektorbild groß über der 3D-Ansicht
-  await win.click('#btnPreviewBig');
-  await win.waitForTimeout(500);
-  const bigW = (await win.locator('#preview2d').boundingBox()).width;
-  if (bigW < box.width * 1.5) errors.push(`error: Vorschau wird nicht groß (${bigW} px)`);
   await win.screenshot({ path: path.join(outDir, '09e-feinkorrektur-gross.png') });
   await win.evaluate(() => { const { S, refresh } = window.__app; S.activeHandle = null; S.activePin = null; refresh(); });
   await win.keyboard.press('Escape');
   await win.waitForTimeout(300);
   if (await win.evaluate(() => document.body.classList.contains('preview-big'))) errors.push('error: Esc schließt die große Vorschau nicht');
+  // Knopf schaltet ebenfalls um
+  await win.click('#btnPreviewBig');
+  await win.waitForTimeout(300);
+  if (!(await win.evaluate(() => document.body.classList.contains('preview-big')))) errors.push('error: Knopf „Vergrößern“ wirkt nicht');
+  await win.click('#btnPreviewBig');
+  await win.waitForTimeout(300);
 }
 await outWin.screenshot({ path: path.join(outDir, '09b-ausgang-A-feinkorrektur.png') });
 await win.click('#modes button[data-mode=output]');
