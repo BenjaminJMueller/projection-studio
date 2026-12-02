@@ -50,12 +50,10 @@ test('Bildmodus-Hinweis mit Zahlen', () => {
   setLang('de');
 });
 
-test('Neue Texte: Kamera ohne Bezugsprojektor', () => {
+test('Neue Texte: Kamera mit groben Punkten', () => {
   setLang('en');
-  assert.equal(tr('Projektor 2 (kalibriert)'), 'Projector 2 (calibrated)');
   assert.equal(tr('4 grobe Punkte abgewählt'), '4 rough points deselected');
   assert.equal(tr('Kamera und Projektor passen nicht gut zusammen (1,8 px). Stand die Kamera fest? Sonst die groben Punkte prüfen.'), 'Camera and projector do not fit together well (1,8 px). Was the camera fixed? Otherwise check the rough points.');
-  assert.equal(tr('Grobe Punkte dieses Projektors'), 'Rough points of this projector');
   setLang('de');
 });
 
@@ -83,10 +81,11 @@ test('Neue Texte: Kamera sieht kein Licht', () => {
   setLang('de');
 });
 
-test('Neue Texte: weiterer Standort ohne Bezug', () => {
+test('Neue Texte: Kamera startet immer mit den Punkten von Hand', () => {
   setLang('en');
-  assert.equal(tr('Schon gemessenen Teil dieses Projektors'), 'Already measured part of this projector');
-  assert.match(tr('Die Kamera sieht zu wenig vom schon gemessenen Teil von Projektor 2. Kamera so drehen, dass sich das Bild etwas mit dem vorigen Standort überschneidet, oder einen kalibrierten Projektor als Bezug wählen.'), /^The camera sees too little of the already measured part of Projector 2\./);
+  assert.equal(tr('5 Punkte von Hand'), '5 points by hand');
+  assert.match(tr('Start sind die Punkte von Hand dieses Projektors. 4 reichen, auch wenn sie ungenau sind. Projektor und Kamera werden dann gemeinsam gelöst, jeder weitere Kamera-Standort macht das Ergebnis genauer.'), /^The start is the points set by hand/);
+  assert.equal(tr('Die Kamera sieht zu wenig vom Projektorbild auf dem Modell. Grobe Punkte prüfen.'), 'The camera sees too little of the projector image on the model. Check the rough points.');
   setLang('de');
 });
 

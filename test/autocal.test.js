@@ -85,18 +85,18 @@ test('Raycaster trifft das Modell wie die Projektion erwartet', () => {
   assert.ok(n > 20 && ok / n > 0.8, `${ok}/${n}`);
 });
 
-test('Kamera-Kalibrierung: Bezugsprojektor → Kamera → zweiter Projektor (Teilabdeckung)', { timeout: 120000 }, () => {
+test('Bausteine: Kamera über bekannte Projektor-Lösung → Punktpaare → zweiter Projektor (Teilabdeckung)', { timeout: 120000 }, () => {
   const ref = proj([0.5, -2.2, -3.2], [0.8, 1.8, -2.2]);
   const truth = proj([2.6, -2.0, -2.4], [3.0, 1.8, -1.2], true); // über Spiegel: seitenverkehrt
   const fCam = CW / (2 * Math.tan((67 * Math.PI) / 360));
   const cam = lookAt([0.7, -0.3, -3.2], [0.7, 2.0, -4.2], [0, 1, 0.1], fCam, CW / 2 + 3, CH / 2 - 2);
 
-  // 1) Kamera-Standort über den Bezugsprojektor
+  // 1) Kamera-Standort über eine bekannte Projektor-Lösung (so starten die Kameras beim gemeinsamen Lösen)
   const shift = 3;
   const dRef = decode(lightMap(cam, ref), shift, 11);
   const cRef = thinCells(filterCells(dRef.cells(dRef.assess().drop)), PW, PH, 250);
   assert.ok(dRef.assess().sharp > 0.6, `Schärfe ${dRef.assess().sharp}`);
-  assert.ok(cRef.length > 40, `Bezug: ${cRef.length} Zellen`);
+  assert.ok(cRef.length > 40, `Bekannter Projektor: ${cRef.length} Zellen`);
   const camRes = cameraFromReference(cRef, ref, intersect, CW, CH, { lens: cameraLens(67) });
   assert.ok(camRes.ok, camRes.message);
   const dC = norm3(sub3(camRes.solution.center, cameraCenter(cam.R, cam.t)));
@@ -139,7 +139,7 @@ function imageError(truth, sol) {
   return { rms: Math.sqrt(se / n), worst };
 }
 
-for (const mirror of [false, true]) test(`Erster Projektor${mirror ? ' (über Spiegel)' : ''}: 4 grobe Punkte + Kamera an 3 Standorten, ohne Bezugsprojektor`, { timeout: 180000 }, () => {
+for (const mirror of [false, true]) test(`Kamera-Kalibrierung${mirror ? ' (über Spiegel)' : ''}: 4 grobe Punkte + Kamera an 3 Standorten`, { timeout: 180000 }, () => {
   const truth = proj([0.5, -2.2, -3.2], [0.8, 1.8, -2.2], mirror);
   const fCam = CW / (2 * Math.tan((67 * Math.PI) / 360));
   // Kamera zu schmal für das ganze Bild: drei Standorte, jeder sieht einen Teil
@@ -226,11 +226,3 @@ test('Gesamtausgleich: grober Startwert falsch gespiegelt', { timeout: 240000 },
   p.start = r.solution;
 }));
 
-
-import { cellsInCovered } from '../src/core/autocal.js';
-test('Weiterer Standort ohne Bezug: nur Zellen im schon gemessenen Teil des Projektorbilds', () => {
-  const images = [[100, 100], [300, 120], [200, 500]];
-  const cells = [{ u: 110, v: 90 }, { u: 1800, v: 1000 }, { u: 210, v: 510 }, { u: 960, v: 540 }];
-  assert.deepEqual(cellsInCovered(cells, images, 1920, 1080).map((c) => c.u), [110, 210]);
-  assert.equal(cellsInCovered(cells, [], 1920, 1080).length, 0);
-});
