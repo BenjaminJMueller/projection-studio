@@ -44,6 +44,11 @@ const EN = {
   'Maus springt zum Projektor': 'Mouse jumps to the projector',
   'Maus springt zum Projektor, sobald die Ausgänge geöffnet sind': 'Mouse jumps to the projector once the outputs are open',
   'Maus bleibt, wo sie ist': 'Mouse stays where it is',
+  'Ausgänge live': 'Live outputs',
+  'Ausgänge live: kleine Vorschau dessen, was gerade über HDMI rausgeht (etwa 2 Bilder pro Sekunde)':
+    'Live outputs: small preview of what is going out over HDMI right now (about 2 frames per second)',
+  'Klicken: größer': 'Click: larger', 'Klicken: wieder klein': 'Click: smaller again', 'wartet …': 'waiting …',
+  'Die Vorschau erscheint, sobald die Projektoren eingeschaltet sind.': 'The preview appears as soon as the projectors are turned on.',
   'Standort': 'Location', 'Standort vorgeben': 'Set location', 'Aus: der Projektor darf überall stehen': 'Off: the projector may be anywhere',
   'Position (m)': 'Position (m)', 'Toleranz': 'Tolerance', 'Übernehmen': 'Take over',
   'Aktuelle Position aus der Kalibrierung übernehmen': 'Take the current position from the calibration',

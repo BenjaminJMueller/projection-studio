@@ -491,7 +491,7 @@ export function startClient({ id, name = os.hostname(), cacheDir, displays = () 
     /** Meldung eines eigenen Ausgabefensters. */
     fromOutput(msg) {
       if (msg.type === 'ready') { apply(); if (lastBlend) toOutputs(lastBlend); return; }
-      if (msg.type === 'stats' || msg.type === 'patternShown') send({ type: 'event', msg });
+      if (msg.type === 'stats' || msg.type === 'patternShown' || msg.type === 'thumb') send({ type: 'event', msg });
     },
     displaysChanged() { lastStatusStr = ''; emit(); },
     async clearCache() {

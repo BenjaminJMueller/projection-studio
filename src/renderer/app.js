@@ -55,6 +55,7 @@ const S = {
   videoInfo: null,
   calTab: 'points', // 'points' | 'warp'
   outStats: {},
+  thumbs: {}, // outputId -> { url, w, h, at }  kleine Vorschau der Ausgänge
   activeHandle: null,
   activePin: null,
   cluster: { role: 'solo', id: '', name: '', clients: [], status: null, masters: [] },
@@ -367,6 +368,7 @@ function refresh(light = false) {
     renderCalibrate();
     renderGuide();
     renderLegend();
+    renderMonitor();
     renderDocState();
     renderTransport();
     if (A().enabled) syncAudio();
@@ -1704,7 +1706,7 @@ function playbackGroup() {
           list.length > 1 ? iconBtn('next', 'Nächstes Video', () => step(1)) : null,
           iconBtn('restart', 'Von vorn', () => setPlay('restart'))),
         el('div', { class: 'ctl' }, el('span', { class: 'muted', id: 'playPos' }, posText()))),
-      r('Abbildung', select([['top', 'Draufsicht'], ['uv', 'Modell-UV']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
+      r('Abbildung', select([['uv', 'Modell-UV'], ['top', 'Draufsicht']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
         { tip: 'Draufsicht legt das Video wie von oben gesehen über den Grundriss, Norden oben. Modell-UV nutzt die Texturkoordinaten aus dem 3D-Modell.' }),
       r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
         { tip: 'Dreht das Video auf allen Ausgängen, z. B. wenn es nach dem Umstecken oder durch die Lage des Modells auf dem Kopf steht. Die Kalibrierung bleibt unverändert.' }),
@@ -1882,6 +1884,7 @@ function broadcast() {
       activeHandle: S.activeHandle,
       activePin: S.activePin,
       lang: getLang(),
+      thumbs: monitorWanted(),
       modelPath: S.project.model.path,
     });
   });
@@ -1924,6 +1927,7 @@ api.onOutputEvent((msg) => {
   if (msg.type === 'patternShown') return camcal.onShown(msg);
   if (msg.type === 'key') return handleKey(msg);
   if (msg.type === 'stats') { S.outStats[msg.outputId] = { ...msg, at: Date.now() }; return showOutStats(); }
+  if (msg.type === 'thumb') { S.thumbs[msg.outputId] = { url: msg.url, w: msg.w, h: msg.h, at: Date.now() }; return renderMonitor(); }
   if (msg.type === 'pointer') {
     // Klick/Ziehen auf einem Projektor-Ausgang
     if (msg.projectorId !== S.activeId) {
@@ -2409,6 +2413,54 @@ toolToggle('#tglMouse', () => !!S.project.view.mouseFollow, (v) => {
   markDirty();
   toast(v ? (S.openOutputs.size ? 'Maus springt zum gewählten Punkt am Projektor' : 'Maus springt zum gewählten Punkt, sobald die Ausgänge geöffnet sind') : 'Maus bleibt, wo sie ist');
 });
+
+// ------------------------------------------------------------------ Ausgänge live (kleine Vorschau)
+// Die Ausgabefenster schicken nur dann kleine Bilder, wenn diese Vorschau an ist und Ausgänge laufen.
+// Die Einstellung gehört zum Rechner, nicht zum Projekt.
+let monitorOn = true, monitorBig = false;
+try { monitorOn = localStorage.getItem('kalib.monitor') !== '0'; monitorBig = localStorage.getItem('kalib.monitorBig') === '1'; } catch { /* egal */ }
+function monitorWanted() { return monitorOn && outputsOn(); }
+/** Ausgänge, die gerade Bild liefern: eigene Fenster und, als Hauptrechner, die der Ausgaberechner. */
+function liveOutputs() {
+  return S.project.outputs.filter((o) => (isRemote(o) ? S.remoteOn && o.hostDisplay != null : o.displayId != null && S.openOutputs.has(o.displayId)));
+}
+function renderMonitor() {
+  const box = $('#outMonitor');
+  const list = monitorWanted() ? liveOutputs() : [];
+  if (!list.length) { if (!box.hidden) { box.hidden = true; box.replaceChildren(); } S.thumbs = {}; return; }
+  box.hidden = false;
+  box.classList.toggle('big', monitorBig);
+  const key = list.map((o) => `${o.id}:${o.name}`).join('|') + getLang();
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.replaceChildren(...list.map((o) => el('figure', { 'data-out': o.id, 'data-tip': tr(monitorBig ? 'Klicken: wieder klein' : 'Klicken: größer'), onclick: () => {
+      monitorBig = !monitorBig;
+      try { localStorage.setItem('kalib.monitorBig', monitorBig ? '1' : '0'); } catch { /* egal */ }
+      box.dataset.key = '';
+      renderMonitor();
+    } },
+    el('div', { class: 'frame' }, el('span', { class: 'wait' }, tr('wartet …'))),
+    el('figcaption', {}, el('span', {}, o.name || o.id), el('span', {})))));
+  }
+  for (const o of list) {
+    const f = box.querySelector(`figure[data-out="${CSS.escape(o.id)}"]`), t = S.thumbs[o.id];
+    if (!f || !t) continue;
+    let img = f.querySelector('img');
+    if (!img) { img = el('img', { alt: '' }); f.querySelector('.frame').replaceChildren(img); }
+    if (img.getAttribute('src') !== t.url) img.src = t.url;
+    f.querySelector('.frame').style.aspectRatio = `${t.w} / ${t.h}`;
+    f.querySelector('figcaption span:last-child').textContent = `${t.w} × ${t.h}`;
+  }
+}
+toolToggle('#tglMonitor', () => monitorOn, (v) => {
+  monitorOn = v;
+  try { localStorage.setItem('kalib.monitor', v ? '1' : '0'); } catch { /* egal */ }
+  if (!v) S.thumbs = {};
+  broadcast();
+  if (v && !outputsOn()) toast('Die Vorschau erscheint, sobald die Projektoren eingeschaltet sind.');
+});
+{ const b = $('#tglMonitor'); b.classList.toggle('on', monitorOn); b.setAttribute('aria-pressed', String(monitorOn)); }
+
 /** Schalter, deren Zustand im Projekt steht (ändert sich auch durch Laden und Rückgängig). */
 function syncToolToggles() {
   for (const [id, on] of [['#tglVertices', S.project.view.showVertices !== false], ['#tglMouse', !!S.project.view.mouseFollow]]) {
