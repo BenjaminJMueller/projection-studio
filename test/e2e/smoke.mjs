@@ -359,6 +359,53 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   if (back !== 'A0') errors.push('error: Zuordnung nicht rückgängig ' + back);
 }
 
+// Kamera ab- und wieder angesteckt (neue Geräte-ID wie an einem anderen USB-Anschluss): wird ohne
+// Umweg über eine andere Kamera automatisch neu verbunden. Kamera und Geräteliste sind nachgebildet.
+await win.click('#modes button[data-mode=calibrate]');
+await win.evaluate(() => {
+  const md = navigator.mediaDevices;
+  const devs = [{ deviceId: 'facetime', label: 'FaceTime HD-Kamera', kind: 'videoinput' }, { deviceId: 'cam-1', label: 'Logitech StreamCam', kind: 'videoinput' }];
+  window.__plug = { devs, opened: [], orig: { gum: md.getUserMedia, enumerate: md.enumerateDevices } };
+  md.enumerateDevices = async () => devs.map((d) => ({ ...d }));
+  md.getUserMedia = async ({ video }) => {
+    const id = video.deviceId?.exact || devs[0].deviceId, dev = devs.find((d) => d.deviceId === id);
+    if (!dev) throw Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' });
+    const cv = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+    const g = cv.getContext('2d'), stream = cv.captureStream(30), real = stream.getVideoTracks()[0];
+    const tick = setInterval(() => { g.fillStyle = `hsl(${Date.now() % 360} 50% 50%)`; g.fillRect(0, 0, 64, 36); }, 33);
+    const t = Object.assign(new EventTarget(), { label: dev.label, readyState: 'live', getSettings: () => ({ deviceId: id }), applyConstraints: async () => {}, stop() { clearInterval(tick); real.stop(); t.readyState = 'ended'; } });
+    stream.getVideoTracks = () => [t];
+    stream.getTracks = () => [t];
+    window.__plug.opened.push(id); window.__plug.track = t;
+    return stream;
+  };
+});
+await win.evaluate(() => window.__app.camcal.open('P2'));
+await win.waitForFunction(() => window.__app.camcal.state.cameraId === 'cam-1' && window.__plug.track?.readyState === 'live', null, { timeout: 10000 });
+// abstecken
+await win.evaluate(() => {
+  const p = window.__plug;
+  p.devs.splice(p.devs.findIndex((d) => d.deviceId === 'cam-1'), 1);
+  p.track.readyState = 'ended'; p.track.dispatchEvent(new Event('ended'));
+  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+});
+await win.waitForTimeout(600);
+const unplugged = await win.evaluate(() => ({ lost: window.__app.camcal.state.lost, msg: window.__app.camcal.state.message, opt: document.querySelector('#camSheet select')?.selectedOptions[0]?.textContent, opened: window.__plug.opened.join() }));
+await win.screenshot({ path: path.join(outDir, '14-kamera-getrennt.png') });
+// wieder anstecken, mit neuer ID
+await win.evaluate(() => {
+  window.__plug.devs.push({ deviceId: 'cam-2', label: 'Logitech StreamCam', kind: 'videoinput' });
+  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+});
+const replugged = await win.waitForFunction(() => window.__app.camcal.state.cameraId === 'cam-2' && !window.__app.camcal.state.lost, null, { timeout: 5000 }).then(() => true, () => false);
+const replugState = await win.evaluate(() => ({ msg: window.__app.camcal.state.message, opened: window.__plug.opened.join(), live: window.__plug.track.readyState }));
+if (!unplugged.lost || !/getrennt|disconnected/i.test(unplugged.msg) || !/getrennt|disconnected/i.test(unplugged.opt || '') || unplugged.opened !== 'cam-1'
+  || !replugged || replugState.msg || replugState.opened !== 'cam-1,cam-2' || replugState.live !== 'live') errors.push('error: Kamera neu angesteckt ' + JSON.stringify({ unplugged, replugged, replugState }));
+await win.evaluate(() => {
+  window.__app.camcal.close();
+  Object.assign(navigator.mediaDevices, { getUserMedia: window.__plug.orig.gum, enumerateDevices: window.__plug.orig.enumerate });
+});
+
 // Kamera-Kalibrierung mit simulierter Kamera
 await win.click('#modes button[data-mode=calibrate]');
 // Kamera, die beim Feststellen der Belichtung nicht mehr antwortet (so unter macOS gesehen):
