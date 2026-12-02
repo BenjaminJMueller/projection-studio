@@ -539,6 +539,9 @@ window.addEventListener('pointerup', (e) => {
   if (h.projectorId) api.sendOutputEvent({ type: 'pointer', phase: 'up', ...h });
 });
 window.addEventListener('pointerleave', () => { st.mouse = null; draw(); });
+// „Maus springt mit“: der Zeiger wurde hierher gesetzt. Ohne Mausbewegung kommt kein pointermove,
+// und der Systemzeiger ist hier ausgeblendet, also das Fadenkreuz gleich zeichnen.
+api.onCursor?.(({ x, y }) => { st.mouse = hitTest({ clientX: x, clientY: y }); draw(); });
 window.addEventListener('keydown', (e) => {
   e.preventDefault();
   api.sendOutputEvent({ type: 'key', key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, repeat: e.repeat });

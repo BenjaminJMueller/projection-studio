@@ -713,7 +713,10 @@ function mouseToProjector(image = null) {
   // Feinkorrektur verschiebt den Punkt auf dem Ausgang
   if (image && !isIdentity(p.warp)) { const [fu, fv] = forward(p.warp, u / W, v / H); u = fu * W; v = fv * H; }
   const at = imageToScreen(d.bounds, quadrantRect(o, p.quadrant), u, v, W, H);
-  api.moveCursor(at.x, at.y);
+  api.moveCursor(at.x, at.y).then((r) => {
+    // nur einmal je Sitzung melden, sonst kommt bei jedem Punkt dieselbe Meldung
+    if (r?.ok === false && !S.cursorFailed) { S.cursorFailed = true; toast(`Maus springt mit: Zeiger ließ sich nicht setzen (${r.error})`); }
+  }, () => {});
 }
 /** Nach dem Setzen eines Punkts im Modell: kurz warten, dann die Maus auf seine Stelle am Projektor setzen. */
 let mouseTimer = 0;

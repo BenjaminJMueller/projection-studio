@@ -8,6 +8,7 @@ import { oscMessage } from '../core/osc.js';
 import { checkForUpdates, updatesEnabled } from './updater.js';
 import { execFile, spawn } from 'node:child_process';
 import { tr, setLang, getLang, LANGS } from '../shared/i18n.js';
+import { macWarpScript, warpLanded } from './cursor.js';
 import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage } from './measureServer.js';
 import { startMaster, startClient } from './cluster.js';
 import os from 'node:os';
@@ -234,19 +235,40 @@ function winCursor(x, y) {
   return true;
 }
 
-/** Mauszeiger setzen (x, y in Bildschirmpunkten wie screen.getAllDisplays). Ohne native Erweiterung. */
+/**
+ * Mauszeiger setzen (x, y in Bildschirmpunkten wie screen.getAllDisplays). Ohne native Erweiterung.
+ * Rückgabe { ok, error }. Das Ausgabefenster unter der Stelle bekommt die Position sofort mitgeteilt:
+ * es blendet den Systemzeiger aus und zeichnet sein Fadenkreuz sonst erst bei der nächsten Mausbewegung.
+ */
 ipcMain.handle('cursor:move', (_e, { x, y }) => new Promise((resolve) => {
-  const done = (err) => resolve(!err);
+  x = Number(x); y = Number(y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return resolve({ ok: false, error: 'invalid position' });
+  const done = (err, out, errOut) => {
+    const r = err ? { ok: false, error: String(errOut || err.message || err).trim().slice(0, 300) } : isMac ? warpLanded(out, x, y) : { ok: true };
+    if (r.ok) showCursorOnOutput(x, y);
+    else console.warn('cursor:move', x, y, r.error);
+    resolve(r);
+  };
   if (isMac) {
     // CoreGraphics über JavaScript for Automation, braucht keine Bedienungshilfen-Freigabe
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); $.CGWarpMouseCursorPosition({ x: ${Number(x)}, y: ${Number(y)} }); $.CGAssociateMouseAndMouseCursorPosition(true);`], done);
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macWarpScript(x, y)], { timeout: 5000 }, done);
   } else if (process.platform === 'win32') {
-    const p = screen.dipToScreenPoint({ x: Number(x), y: Number(y) });
-    resolve(winCursor(Math.round(p.x), Math.round(p.y)));
+    const p = screen.dipToScreenPoint({ x, y });
+    const ok = winCursor(Math.round(p.x), Math.round(p.y));
+    if (ok) showCursorOnOutput(x, y);
+    resolve(ok ? { ok: true } : { ok: false, error: 'PowerShell' });
   } else {
-    execFile('xdotool', ['mousemove', String(Math.round(x)), String(Math.round(y))], done);
+    execFile('xdotool', ['mousemove', String(Math.round(x)), String(Math.round(y))], { timeout: 5000 }, done);
   }
 }));
+/** Position an das Ausgabefenster schicken, in dessen Bildschirm sie liegt (Koordinaten im Fenster). */
+function showCursorOnOutput(x, y) {
+  for (const w of outputWins.values()) {
+    if (w.isDestroyed()) continue;
+    const b = w.getBounds();
+    if (x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height) w.webContents.send('output:cursor', { x: x - b.x, y: y - b.y });
+  }
+}
 ipcMain.handle('output:open', (_e, { displayId, outputName }) => openOutput(displayId, outputName));
 ipcMain.handle('output:close', (_e, { displayId }) => closeOutput(displayId));
 ipcMain.handle('output:closeAll', () => {
