@@ -106,7 +106,7 @@ Four points give a first solution, six points spread well over the image are ide
 
 Under *Location* you can set roughly where the projector is, with a tolerance from 10 cm to 2 m. Solutions further away than three times the tolerance are discarded, so implausible positions no longer appear. Easiest: after a good calibration choose *Take over* and set a small tolerance. With a mirror, the mirror image of the lens counts, i.e. the spot behind the mirror. The 3D view shows the range as a sphere. The position can be fine-tuned with the arrows next to the fields or with ↑/↓: 1 cm per step, with ⇧ 10 cm, with Alt 1 mm.
 
-Alternatively a webcam measures the projector with test patterns (see [Calibration with a camera](#calibration-with-a-camera)). Remaining errors, for example from lens distortion, are corrected in the *Fine correction* tab with a grid and freely placed points.
+After that a webcam can measure the projector precisely with test patterns, starting from 4 points by hand (see [Calibration with a camera](#calibration-with-a-camera)). Remaining errors, for example from lens distortion, are corrected in the *Fine correction* tab with a grid and freely placed points.
 
 ### 3. Blend
 
@@ -149,7 +149,7 @@ Limits: without hardware genlock the computers can be up to about one frame apar
 | Resolution per projector | 1920 × 1080, 1920 × 1200, 1280 × 800, 1280 × 720, 1024 × 768, 3840 × 2160 or the native resolution of the projector type (resolution of the signal) |
 | 3D model | OBJ only; materials and textures are ignored. The demo has about 16,000 triangles; much larger models are untested. |
 | Projector types | database of verified datasheet values (Epson EB-535W, BenQ MW632ST, Optoma GT1080HDR, Epson EB-L1050U, Panasonic PT-VMZ60), custom types from a datasheet (native resolution, throw ratio, zoom, fixed offset or lens shift), plus generic presets. Lens distortion is not modelled; fine correction compensates the rest. |
-| Calibration | by hand from 4 point pairs (6 well-spread points are ideal) or with a camera and test patterns, see below. Possible points (corners and ridges of the model) are shown in the 3D model. Optionally set the projector's location with a tolerance and the projector's image mode (Normal/16:9, Zoom, Native). |
+| Calibration | by hand from 4 point pairs (6 well-spread points are ideal), then optionally more precisely with a camera and test patterns, see below. Possible points (corners and ridges of the model) are shown in the 3D model. Optionally set the projector's location with a tolerance and the projector's image mode (Normal/16:9, Zoom, Native). |
 | Fine correction | grid of 2 to 33 control points per direction, optional Bézier handles, up to 200 free points per projector |
 | Masks | automatic blending, custom polygon masks with soft edges |
 | Video | playlist, play/pause with the space bar, adjustable frame rate (free, 24, 25, 30, 50, 60), display of the current frame rate. Formats Chromium can play: H.264 and AAC in MP4/MOV, VP8, VP9 and AV1 in WebM/MKV. H.265/HEVC only where the system decodes it in hardware. ProRes, HAP, DXV and image sequences are not supported. A frame may hold briefly between two playlist videos. The achievable resolution depends on decoder and graphics card. |
@@ -175,23 +175,21 @@ Known limitations:
 
 ## Calibration with a camera
 
-Instead of setting points by hand, a webcam (e.g. Logitech StreamCam) can measure a projector. For each projector, the *Calibrate with camera …* assistant (in *Calibrate*) does this:
+A webcam (e.g. Logitech StreamCam) does the fine work. The start is always the points set by hand: first set at least 4 points for the projector; they may be 20 to 30 px off. Then the *Calibrate with camera …* assistant (in *Calibrate*) does this:
 
-1. Aim: The projector and an already calibrated neighbour show a checkerboard. The camera is set up firmly so that it sees as much of the projector as possible and part of the neighbour. A sharpness meter with a best-value marker helps with focusing. The first projector has no neighbour yet, see below.
-2. Measure: Exposure, focus and white balance are locked as far as the camera allows. Then both projectors show stripe patterns one after another (Gray code with inverses, about 15 seconds per projector). The neighbour gives the camera position; the projector gives the point pairs for the solver.
-3. Result: Error, coverage of the projector image and a sharpness map. If the camera does not see everything, add another position; the points of all positions are used together. Camera points can be combined with points set by hand.
+1. Aim: The projector shows a checkerboard. The camera is set up firmly (tripod) so that it sees as much of the projector as possible. A sharpness meter with a best-value marker helps with focusing. Without 4 points set by hand there is nothing to measure, and the assistant says why.
+2. Measure: Exposure, focus and white balance are locked as far as the camera allows. Then the projector shows stripe patterns one after another (Gray code with inverses, about 15 seconds).
+3. Result: Error, coverage of the projector image (also on the 3D model) and a sharpness map. If the camera does not see everything, add another position. Camera points can be combined with points set by hand.
+
+The camera position does not need to be known: projector and camera are solved together. A projector pixel hits the model at exactly one spot, and the camera has to see that spot at the camera pixel given by the stripe patterns. On the curved vault with the edge between wall and ceiling, only one pose of both devices fits. The points set by hand are only a starting value and are deselected on *Apply* if they do not fit the solution. Every additional camera position solves all positions together again, and that makes the biggest difference. In the simulation with 4 rough points (about 21 px error): one position 5 px, two positions 1.7 px, three positions 0.6 px. In the simulated inner ring (projector facing a wall, a shallow vault above) it is about 2 px with three positions; there the global adjustment helps, because the overlaps with the neighbours are added.
 
 Blur is detected from the patterns themselves: fine stripes only have full contrast when camera and projector are in focus, measured at a stripe width that matches the camera distance. If the image is blurry, the camera refocuses briefly and measures again. If that does not help, the assistant pauses, shows the checkerboard and guides you to the focus ring of the projector, with a live meter. Camera movement or lighting changes during the measurement are detected and the measurement is repeated.
-
-### First projector without a neighbour
-
-Under *Position via*, choose “Rough points of this projector”. 4 points set by hand are enough, and they may be 20 to 30 px off. The camera can then stand anywhere, its position does not need to be known: projector and camera are solved together. A projector pixel hits the model at exactly one spot, and the camera has to see that spot at the camera pixel given by the stripe patterns. On the curved vault with the edge between wall and ceiling, only one pose of both devices fits. The rough points are only a starting value and are deselected on *Apply* if they do not fit the solution. Every additional camera position solves all positions together again, and that makes the biggest difference here. In the simulation with 4 rough points (about 21 px error): one position 5 px, two positions 1.7 px, three positions 0.6 px. In the simulated inner ring (projector facing a wall, a shallow vault above) it is about 2 px with three positions; there the global adjustment helps, because the overlaps with the neighbours are added. The other projectors can then use the first one as a reference as before, or also run from their own rough points.
 
 ### Adjust all projectors
 
 Under *Camera* → *Global adjustment* → *Adjust all …*, all calibrated projectors are improved at once. Rough solutions by hand are enough to start. At each camera position, the assistant first finds out which projectors the camera can see and then measures only those. Ideally the camera sees parts of several projectors and their overlaps. Then all projectors and all positions are solved together. Overlaps then fit each other exactly, and errors no longer carry over from one projector to the next. The result shows, per projector, the error, how far the image moved and how much of it was measured. Hand-set points that do not fit the solution are deselected on *Apply*. In the simulation with four projectors, 5 rough points each (15 to 32 px error) and four positions, the error afterwards was about 1 px for all of them.
 
-Limits: with a neighbour as reference, its errors carry over to the following projectors. Without a neighbour, at least 4 rough points are needed, and on a flat surface (a single wall) the projector cannot be determined unambiguously this way. Camera lens distortion is not modelled. How far exposure and focus can be locked depends on camera and system (often limited on macOS); then darken the room. In the simulation on the vaulted ceiling the error was about 0.5 px with two camera positions.
+Limits: every projector needs at least 4 points set by hand, and on a flat surface (a single wall) the projector cannot be determined unambiguously this way. Camera lens distortion is not modelled. How far exposure and focus can be locked depends on camera and system (often limited on macOS); then darken the room.
 
 ## Installation
 

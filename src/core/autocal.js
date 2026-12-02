@@ -1,17 +1,15 @@
 // Kamera-Kalibrierung: aus Gray-Code-Zellen (Kamerapixel ↔ Projektorpixel) werden Punktpaare
 // (3D-Punkt ↔ Projektorpixel) für den bestehenden Solver.
 //
-// 1. Kamera-Standort bestimmen: entweder über einen schon kalibrierten Projektor, den die Kamera
-//    mit sieht (dessen Pixel werden auf das Modell zurückgeworfen), oder über Punkte, die man im
-//    Kamerabild anklickt. Die Kamera wird dabei wie ein Projektor gelöst (Lochkamera, Vorwissen).
-// 2. Für den zu kalibrierenden Projektor: Kamerastrahl je Zelle aufs Modell → 3D-Punkt.
-// 3. Robuste Lösung: Ausreißer (z. B. Reflexionen, Kanten des Modells) werden verworfen.
+// Start sind immer die (groben) Punkte von Hand des Projektors, mindestens 4. Projektor und Kamera(s)
+// werden gemeinsam gelöst (jointSolve): Ein Projektorpixel trifft das Modell an genau einer Stelle;
+// die Kamera muss diese Stelle an dem Kamerapixel sehen, das die Streifenmuster ergeben haben. Auf
+// einer gekrümmten Fläche mit Kanten (Gewölbe, Wand-Decken-Ecke) passt dazu nur eine Lage beider
+// Geräte. Die Punkte von Hand liefern nur den Startwert, mehrere Kamera-Standorte machen die Lösung
+// genau. Danach: Kamerastrahl je Zelle aufs Modell → 3D-Punkt, robuste Lösung (Ausreißer wie
+// Reflexionen oder Kanten des Modells werden verworfen).
 //
-// Erster Projektor (noch kein Bezug): Projektor und Kamera(s) werden gemeinsam gelöst (jointSolve).
-// Ein Projektorpixel trifft das Modell an genau einer Stelle; die Kamera muss diese Stelle an dem
-// Kamerapixel sehen, das die Streifenmuster ergeben haben. Auf einer gekrümmten Fläche mit Kanten
-// (Gewölbe, Wand-Decken-Ecke) passt dazu nur eine Lage beider Geräte. Ein paar grobe Punkte von Hand
-// liefern nur den Startwert, mehrere Kamera-Standorte machen die Lösung genau.
+// Gesamtausgleich (globalAdjust): alle kalibrierten Projektoren und alle Kamera-Standorte gemeinsam.
 
 import { solveProjector, pixelRay, cameraCenter, projectPoint, imageCoverage } from './solver.js';
 import { sub3, cross3, dot3, add3, scale3, rodrigues, rodriguesInv, solveSPD } from './linalg.js';
@@ -157,8 +155,9 @@ export function robustSolve(opts, { maxIter = 3, minErr = 3 } = {}) {
 }
 
 /**
- * Kamera-Standort über einen kalibrierten Projektor: dessen Zellen (u,v ↔ x,y) aufs Modell werfen.
- * Rückgabe wie solveProjector (Lösung = Kamera) oder { ok: false, message }.
+ * Kamera-Standort über eine (auch grobe) Projektor-Lösung: dessen Zellen (u,v ↔ x,y) aufs Modell werfen.
+ * Startwert der Kameras beim gemeinsamen Lösen. Rückgabe wie solveProjector (Lösung = Kamera) oder
+ * { ok: false, message }.
  */
 export function cameraFromReference(cells, refSolution, intersect, camW, camH, opt = {}) {
   const points = [];
@@ -166,17 +165,11 @@ export function cameraFromReference(cells, refSolution, intersect, camW, camH, o
     const X = surfacePoint(refSolution, c.u, c.v, intersect);
     if (X) points.push({ world: X, image: [c.x, c.y] });
   }
-  if (points.length < 12) return { ok: false, message: 'Die Kamera sieht zu wenig vom Bezugsprojektor.' };
+  if (points.length < 12) return { ok: false, message: 'Die Kamera sieht zu wenig vom Projektorbild auf dem Modell. Grobe Punkte prüfen.' };
   return robustSolve({
     points, width: camW, height: camH, lens: opt.lens || cameraLens(), mountMode: 'normal', allowMirror: false,
     pixelSigma: 1, previous: opt.previous || null,
   });
-}
-
-/** Kamera-Standort aus angeklickten Punkten (3D-Punkt ↔ Kamerapixel). */
-export function cameraFromClicks(points, camW, camH, opt = {}) {
-  if (points.length < 6) return { ok: false, message: `Noch ${6 - points.length} Punkt(e) im Kamerabild anklicken.` };
-  return solveProjector({ points, width: camW, height: camH, lens: opt.lens || cameraLens(), mountMode: 'normal', allowMirror: false, pixelSigma: 2 });
 }
 
 /** Punktpaare (3D ↔ Projektorpixel) aus Zellen des zu kalibrierenden Projektors. */
@@ -209,7 +202,7 @@ export function coverageReport(images, W, H) {
 const HUBER = 3; // Kamerapixel: größere Abweichungen zählen nur noch linear (Reflexionen, Kanten)
 
 /**
- * Projektor und Kamera-Standorte gemeinsam lösen, ohne kalibrierten Bezug.
+ * Projektor und Kamera-Standorte gemeinsam lösen, ohne Bezug auf andere Projektoren.
  * o.start: grobe Projektor-Lösung (z. B. aus 4 Punkten von Hand), gibt Spiegelung und Startwert vor.
  * o.sessions: [{ cells: [{u,v,x,y}], camW, camH, group? }] je Kamera-Standort. Standorte mit gleicher
  *   group (gleiche Kamera, gleiche Auflösung) teilen sich Brennweite und Bildmitte.
@@ -406,7 +399,7 @@ function jointOnce(o, intersect, camInit = null) {
 }
 
 /**
- * Erster Projektor: gemeinsam lösen, dann wie gewohnt Punktpaare (3D ↔ Projektorpixel) über die
+ * Projektor mit Kamera: gemeinsam lösen, dann wie gewohnt Punktpaare (3D ↔ Projektorpixel) über die
  * gefundenen Kamera-Standorte erzeugen und mit dem normalen Solver abschließen.
  */
 export function selfCalibrate(o, intersect) {
@@ -603,7 +596,7 @@ export function globalAdjust(o, intersect) {
   let cur = lm(40);
   // Ein Projektor, der in einem falschen Nebenminimum gestartet ist, passt deutlich schlechter als die
   // anderen und zieht die Kameras mit. Dann: ohne ihn lösen (saubere Kamera-Lagen), ihn aus diesen
-  // Kameras neu bestimmen (wie mit Bezugsprojektor) und alles gemeinsam noch einmal lösen.
+  // Kameras neu bestimmen (über seine Zellen in den guten Kamerabildern) und alles gemeinsam noch einmal lösen.
   const projRms = () => {
     const se = new Float64Array(NP), n = new Float64Array(NP);
     blocks.forEach((b, bi) => {
@@ -658,18 +651,6 @@ export function globalAdjust(o, intersect) {
   const projectors = {};
   P.forEach((p, j) => { const Pj = projOf(x, j); projectors[p.id] = { ...Pj, width: p.width, height: p.height, center: cameraCenter(Pj.R, Pj.t) }; });
   return { ok: true, projectors, cameras, camRms: Math.sqrt(se / Math.max(1, n)), used: n, dropped: total - n, blocks: blocks.map((b) => ({ k: b.k, id: P[b.j].id, cells: b.cells })), ms: Date.now() - t0 };
-}
-
-/**
- * Zellen, die im Projektorbild dort liegen, wo frühere Messungen schon Punkte haben (Raster gx × gy).
- * Für einen weiteren Kamera-Standort ohne Bezugsprojektor: Dort ist die bisherige Lösung gemessen und
- * nicht nur hochgerechnet, also taugt sie als Bezug für den Kamera-Standort.
- */
-export function cellsInCovered(cells, images, W, H, gx = 24, gy = 14) {
-  const tile = (u, v) => Math.min(gy - 1, Math.max(0, Math.floor((v / H) * gy))) * gx + Math.min(gx - 1, Math.max(0, Math.floor((u / W) * gx)));
-  const on = new Uint8Array(gx * gy);
-  for (const [u, v] of images) on[tile(u, v)] = 1;
-  return cells.filter((c) => on[tile(c.u, c.v)]);
 }
 
 /** Mittlere Verschiebung im Projektorbild zwischen zwei Lösungen (an Punkten des Modells), in px. */
