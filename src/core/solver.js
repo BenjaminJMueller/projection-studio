@@ -453,17 +453,35 @@ export function imageCoverage(img, W, H) {
  * Vorschlag, wo der nächste Punkt hin sollte: Bildregion (normiert 0..1),
  * die am weitesten von allen bisherigen Punkten entfernt ist.
  */
-export function suggestNextImageRegion(img, W, H) {
+export function suggestNextImageRegion(img, W, H, visible = [1, 1]) {
+  // Bildmodus Zoom/Nativ: der Projektor zeigt nur die Mitte des Signals, Vorschläge nur dort
+  const [vx, vy] = visible || [1, 1];
+  const ox = (1 - vx) / 2, oy = (1 - vy) / 2;
   const cand = [];
-  for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) cand.push([0.08 + (0.84 * i) / 4, 0.1 + (0.8 * j) / 3]);
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) cand.push([ox + vx * (0.08 + (0.84 * i) / 4), oy + vy * (0.1 + (0.8 * j) / 3)]);
+  const c0 = cand[0];
   let best = cand[0], bestD = -1;
   for (const c of cand) {
     let d = Infinity;
     for (const p of img) d = Math.min(d, Math.hypot(c[0] - p[0] / W, (c[1] - p[1] / H) * (H / W)));
-    if (!img.length) d = Math.hypot(c[0] - 0.08, c[1] - 0.1) === 0 ? 1 : 1 - Math.hypot(c[0] - 0.08, c[1] - 0.1);
+    if (!img.length) d = Math.hypot(c[0] - c0[0], c[1] - c0[1]) === 0 ? 1 : 1 - Math.hypot(c[0] - c0[0], c[1] - c0[1]);
     if (d > bestD) { bestD = d; best = c; }
   }
   return { u: best[0] * W, v: best[1] * H, distance: bestD };
+}
+
+/** Sichtbarer Teil des Signals in Pixeln [u0, v0, u1, v1] (zentriert, visible aus lensFor). */
+export function visibleImageRect(W, H, visible = [1, 1]) {
+  const [vx, vy] = visible || [1, 1];
+  const u0 = (W * (1 - vx)) / 2, v0 = (H * (1 - vy)) / 2;
+  return [u0, v0, W - u0, H - v0];
+}
+
+/** Bildpunkt in den sichtbaren Teil holen, margin in Pixeln vom Rand. */
+export function clampToVisible(u, v, W, H, visible = [1, 1], margin = 0) {
+  const [u0, v0, u1, v1] = visibleImageRect(W, H, visible);
+  const m = Math.min(margin, (u1 - u0) / 2, (v1 - v0) / 2);
+  return [Math.max(u0 + m, Math.min(u1 - m, u)), Math.max(v0 + m, Math.min(v1 - m, v))];
 }
 
 export { dot3 };
