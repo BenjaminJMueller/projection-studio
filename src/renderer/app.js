@@ -2,7 +2,7 @@
 import { buildModel } from '../shared/scene.js';
 import { newProject, migrateProject, groupLabel, groupsOf, addProjector, addOutput, connectionOf, setConnection, MAX_PROJECTORS, MAX_VIDEO_OUTPUTS, QUADRANT_NAMES, LAYOUTS, layoutOf, cellCount, cellName, arrangeOutput, quadrantRect, assignCell, imageToScreen } from '../shared/project.js';
 import { LENS_PRESETS, PROJECTOR_DB, OFFSET_FORMATS, offsetToBelow, lensFor, nativeOf, IMAGE_MODES } from '../core/lenses.js';
-import { projectPoint, suggestNextImageRegion, manualWeight } from '../core/solver.js';
+import { projectPoint, suggestNextImageRegion, manualWeight, visibleImageRect, clampToVisible } from '../core/solver.js';
 import { exportProjector } from '../core/export.js';
 import { View3D } from './view3d.js';
 import { Preview } from './preview.js';
@@ -206,12 +206,16 @@ function onModelPick(world, snapped) {
   }
   pushUndo();
   let image;
+  // Bildmodus Zoom/Nativ: nur die Mitte des Signals kommt aus dem Projektor, Punkte nur dort
+  const vis = lensFor(p, S.project).visible;
+  const [W, H] = p.resolution;
   if (p.solution) {
     const pr = projectPoint(p.solution, world);
-    image = pr.z > 0 && pr.u > -50 && pr.u < p.resolution[0] + 50 && pr.v > -50 && pr.v < p.resolution[1] + 50 ? [clamp(pr.u, 0, p.resolution[0]), clamp(pr.v, 0, p.resolution[1])] : null;
+    const [u0, v0, u1, v1] = visibleImageRect(W, H, vis);
+    image = pr.z > 0 && pr.u > u0 - 50 && pr.u < u1 + 50 && pr.v > v0 - 50 && pr.v < v1 + 50 ? clampToVisible(pr.u, pr.v, W, H, vis) : null;
   }
   if (!image) {
-    const s = suggestNextImageRegion(p.points.filter((x) => x.image).map((x) => x.image), p.resolution[0], p.resolution[1]);
+    const s = suggestNextImageRegion(p.points.filter((x) => x.image).map((x) => x.image), W, H, vis);
     image = [s.u, s.v];
   }
   // Kleinste freie Nummer: nach dem Löschen werden Lücken wieder belegt, statt hochzuzählen
@@ -709,7 +713,8 @@ function mouseToProjector(image = null) {
   const d = o && S.displays.find((x) => x.id === o.displayId);
   if (!d) return;
   const [W, H] = p.resolution;
-  let [u, v] = image || [W / 2, H / 2];
+  // nie in den Teil des Signals, den der Projektor abschneidet (Bildmodus Zoom/Nativ): dort wäre die Maus unsichtbar
+  let [u, v] = clampToVisible(...(image || [W / 2, H / 2]), W, H, lensFor(p, S.project).visible, 0.01 * W);
   // Feinkorrektur verschiebt den Punkt auf dem Ausgang
   if (image && !isIdentity(p.warp)) { const [fu, fv] = forward(p.warp, u / W, v / H); u = fu * W; v = fv * H; }
   const at = imageToScreen(d.bounds, quadrantRect(o, p.quadrant), u, v, W, H);

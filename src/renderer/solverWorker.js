@@ -8,7 +8,7 @@ self.onmessage = (e) => {
     const lens = req.lens || getLensPreset(req.lensId);
     const res = solveProjector({ ...req, lens });
     const imgs = req.points.filter((p) => p.enabled !== false && p.image).map((p) => p.image);
-    res.suggest = suggestNextImageRegion(imgs, req.width, req.height);
+    res.suggest = suggestNextImageRegion(imgs, req.width, req.height, lens?.visible);
     self.postMessage({ seq, projectorId, res });
   } catch (err) {
     self.postMessage({ seq, projectorId, res: { ok: false, message: String(err?.message || err) } });
