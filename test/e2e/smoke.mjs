@@ -359,7 +359,7 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   if (back !== 'A0') errors.push('error: Zuordnung nicht rückgängig ' + back);
 }
 
-// Kamera-Kalibrierung mit simulierter Kamera: P2 vergessen, über P1 als Bezug neu bestimmen
+// Kamera-Kalibrierung mit simulierter Kamera
 await win.click('#modes button[data-mode=calibrate]');
 // Kamera, die beim Feststellen der Belichtung nicht mehr antwortet (so unter macOS gesehen):
 // „Abbrechen“ muss trotzdem sofort zurück zum Einrichten führen.
@@ -381,93 +381,16 @@ const cancelled = await win.waitForSelector('#btnCamMeasure', { timeout: 3000 })
 const hangState = await win.evaluate(() => ({ step: window.__app.camcal.state.step, busy: window.__app.camcal.state.busy }));
 if (!/Belichtung|exposure/i.test(hang) || !cancelled || hangState.step !== 'setup' || hangState.busy) errors.push('error: Abbrechen bei hängender Kamera ' + JSON.stringify({ hang, cancelled, ...hangState }));
 await win.evaluate(() => window.__app.camcal.close());
-await win.evaluate(async (simUrl) => {
-  const { makeSimSource } = await import(simUrl);
-  const { S, camcal, refresh } = window.__app;
-  const [ref, tgt, , p4] = S.project.projectors;
-  window.__truth = JSON.parse(JSON.stringify(tgt.solution));
-  const src = makeSimSource(S.model, { [ref.id]: { solution: ref.solution, resolution: ref.resolution }, [tgt.id]: { solution: window.__truth, resolution: tgt.resolution }, [p4.id]: { solution: p4.solution, resolution: p4.resolution } });
-  window.__sim = src;
-  camcal.useSource(src);
-  tgt.points = []; tgt.solution = null;
-  S.activeId = 'P2';
-  refresh();
-}, new URL('./simCamera.js', import.meta.url).href);
-await win.evaluate(() => window.__app.camcal.open('P2'));
-await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
-await win.waitForTimeout(500);
-await win.screenshot({ path: path.join(outDir, '14-kamera-1.png') });
-await outWin.screenshot({ path: path.join(outDir, '14-kamera-fokusbild.png') });
-const tCam = Date.now();
-await win.click('#btnCamMeasure');
-await win.waitForTimeout(1500);
-await outWin.screenshot({ path: path.join(outDir, '14-kamera-muster.png') });
-await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
-await win.waitForTimeout(400);
-await win.screenshot({ path: path.join(outDir, '14-kamera-2.png') });
-const first = await win.evaluate(() => window.__app.camcal.state.result.report.filled);
-// zweiter Kamera-Standort: zwischen P2 und P4, Bezug P4
-await win.evaluate(() => window.__sim.aimAt('P2', 'P4'));
-await win.click('#btnCamAnother');
-await win.selectOption('#camSheet select', 'P4');
-await win.waitForSelector('#btnCamMeasure:not([disabled])');
-await win.click('#btnCamMeasure');
-await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
-await win.waitForTimeout(400);
-await win.screenshot({ path: path.join(outDir, '14-kamera-2b.png') });
-const second = await win.evaluate(() => ({ filled: window.__app.camcal.state.result.report.filled, sessions: window.__app.camcal.state.sessions.length, msg: window.__app.camcal.state.message }));
-console.log('Abdeckung:', first, '→', JSON.stringify(second));
-if (!(second.sessions === 2 && second.filled > first)) errors.push('error: zweiter Kamera-Standort ' + JSON.stringify(second));
-// dritter Standort ohne Bezugsprojektor: über den schon gemessenen Teil von P2 (Standard ab dem zweiten Standort)
-await win.evaluate(() => window.__sim.aimAtImage('P2', 0.5, 0.45));
-await win.click('#btnCamAnother');
-await win.waitForSelector('#btnCamMeasure:not([disabled])');
-const refSel = await win.evaluate(() => document.getElementById('camRef')?.value);
-await win.click('#btnCamMeasure');
-await win.waitForTimeout(300);
-const shownDuring = await win.evaluate(() => window.__sim.pattern?.projectors || []);
-await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
-const third = await win.evaluate(() => ({ filled: window.__app.camcal.state.result.report.filled, sessions: window.__app.camcal.state.sessions.length, rms: window.__app.camcal.state.result.solution.rms, msg: window.__app.camcal.state.message }));
-await win.waitForTimeout(300);
-await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-gemessen.png') });
-// darunter dieselben Kacheln auf dem 3D-Modell, mit Kamera-Standorten
+// Ohne Lösung aus Punkten von Hand lässt sich nicht messen, der Assistent sagt warum. Andere Startarten gibt es nicht.
 {
-  const room = await win.evaluate(() => { const c = document.querySelector('#camSheet .cam-room'); return c ? { w: c.width, h: c.height } : null; });
-  if (!(room?.w > 100 && room?.h > 100)) errors.push('error: 3D-Ansicht der gemessenen Fläche fehlt ' + JSON.stringify(room));
-  await win.locator('#camSheet .cam-maps').screenshot({ path: path.join(outDir, '14-kamera-ergebnis-3d.png') });
+  await win.evaluate(() => { const p = window.__app.S.project.projectors[1]; window.__keep = p.solution; p.solution = null; });
+  await win.evaluate(() => window.__app.camcal.open('P2'));
+  await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure', { timeout: 20000 });
+  const st = await win.evaluate(() => ({ disabled: document.getElementById('btnCamMeasure').disabled, note: document.querySelector('#camSheet .cam-notes')?.textContent || '', refSelect: !!document.getElementById('camRef') }));
+  await win.evaluate(() => { window.__app.camcal.close(); window.__app.S.project.projectors[1].solution = window.__keep; });
+  if (!st.disabled || !/4 grobe Punkte|4 rough points/.test(st.note) || st.refSelect) errors.push('error: Kamera ohne Punkte von Hand ' + JSON.stringify(st));
 }
-await win.click('#camSheet .cam-maps .seg button:nth-child(2)');
-await win.waitForTimeout(300);
-await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-schaerfe.png') });
-console.log('Dritter Standort ohne Bezug:', refSel, JSON.stringify(shownDuring), JSON.stringify(third));
-if (!(refSel === '__prev' && third.sessions === 3 && third.filled >= second.filled && third.rms < 3 && !shownDuring.includes('P4'))) errors.push('error: dritter Kamera-Standort ohne Bezug ' + JSON.stringify({ refSel, shownDuring, third }));
-await win.click('#btnCamApply');
-await win.waitForFunction(() => window.__app.S.project.projectors[1].solution, null, { timeout: 30000 });
-// Bezug wird je Projektor gemerkt: beim nächsten Öffnen für P2 wieder P4 (zuletzt gewählt), nicht der Nachbar
-await win.evaluate(() => window.__app.camcal.open('P2'));
-await win.waitForSelector('#camSheet:not(.hidden) #camRef');
-const refAgain = await win.evaluate(() => document.getElementById('camRef').value);
-if (refAgain !== 'P4') errors.push('error: Bezug nicht gemerkt ' + refAgain);
-await win.evaluate(() => window.__app.camcal.close());
-const camRes = await win.evaluate(async () => {
-  const { projectPoint } = await import('../core/solver.js');
-  const { S } = window.__app;
-  const p = S.project.projectors[1], pos = S.model.geometry.attributes.position.array;
-  let se = 0, n = 0, worst = 0;
-  for (let i = 0; i < pos.length; i += 3 * 29) {
-    const X = [pos[i], pos[i + 1], pos[i + 2]];
-    const a = projectPoint(window.__truth, X);
-    if (a.z <= 0 || a.u < 0 || a.v < 0 || a.u >= p.resolution[0] || a.v >= p.resolution[1]) continue;
-    const b = projectPoint(p.solution, X);
-    const e = Math.hypot(a.u - b.u, a.v - b.v);
-    se += e * e; n++; worst = Math.max(worst, e);
-  }
-  return { points: p.autoPoints.length, rms: Math.sqrt(se / n), worst, fit: p.solution.rms, mirror: p.solution.mirror, truthMirror: window.__truth.mirror };
-});
-console.log('Kamera-Kalibrierung:', JSON.stringify(camRes), `${((Date.now() - tCam) / 1000).toFixed(1)} s`);
-if (!(camRes.points > 30 && camRes.rms < 3 && camRes.mirror === camRes.truthMirror)) errors.push('error: Kamera-Kalibrierung ' + JSON.stringify(camRes));
-await win.screenshot({ path: path.join(outDir, '14-kamera-3.png') });
-// Erster Projektor ohne Bezug: P3 nur mit 4 groben Punkten (±25 px), dann Kamera an 3 Standorten
+// Kamera-Kalibrierung: P3 nur mit 4 groben Punkten (±25 px), dann Kamera an 3 Standorten
 await win.evaluate(async (simUrl) => {
   const { makeSimSource } = await import(simUrl);
   const { S, camcal, refresh, scheduleSolve } = window.__app;
@@ -502,12 +425,14 @@ const errOf = async (key) => win.evaluate(async (key) => {
 }, key);
 const rough3 = await errOf('solution');
 await win.evaluate(() => window.__app.camcal.open('P3'));
-await win.waitForSelector('#camSheet:not(.hidden) #camRef');
-await win.selectOption('#camRef', '__self');
-await win.waitForSelector('#btnCamMeasure:not([disabled])', { timeout: 20000 });
+await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-erster-1.png') });
+await outWin.screenshot({ path: path.join(outDir, '14-kamera-fokusbild.png') });
+const tCam = Date.now();
 await win.click('#btnCamMeasure');
+await win.waitForTimeout(1500);
+await outWin.screenshot({ path: path.join(outDir, '14-kamera-muster.png') });
 await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
 const self1 = await errOf('result');
 await win.screenshot({ path: path.join(outDir, '14-kamera-erster-2.png') });
@@ -524,13 +449,22 @@ await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-erster-3.png') });
 const self2 = await errOf('result');
+// darunter dieselben Kacheln auf dem 3D-Modell, mit Kamera-Standorten
+{
+  const room = await win.evaluate(() => { const c = document.querySelector('#camSheet .cam-room'); return c ? { w: c.width, h: c.height } : null; });
+  if (!(room?.w > 100 && room?.h > 100)) errors.push('error: 3D-Ansicht der gemessenen Fläche fehlt ' + JSON.stringify(room));
+  await win.locator('#camSheet .cam-maps').screenshot({ path: path.join(outDir, '14-kamera-ergebnis-3d.png') });
+}
+await win.click('#camSheet .cam-maps .seg button:nth-child(2)');
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '14-kamera-ergebnis-schaerfe.png') });
 await win.click('#btnCamApply');
 await win.waitForFunction(() => window.__app.S.project.projectors[2].autoPoints.length, null, { timeout: 30000 });
 await win.waitForTimeout(1500);
 const self3 = await errOf('solution');
-const selfInfo = await win.evaluate(() => ({ off: window.__app.S.project.projectors[2].points.filter((x) => !x.enabled).length, joint: window.__app.camcal.state.result?.joint }));
-console.log(`Erster Projektor: grob ${rough3.toFixed(1)} px → 1 Standort ${self1.toFixed(2)} px → 3 Standorte ${self2.toFixed(2)} px → übernommen ${self3.toFixed(2)} px`, JSON.stringify(selfInfo));
-if (!(self2 < 3 && self3 < 3 && self2 < rough3 / 3)) errors.push(`error: Kamera ohne Bezug grob ${rough3} → ${self1} → ${self2} → ${self3}`);
+const selfInfo = await win.evaluate(() => { const p = window.__app.S.project.projectors[2]; return { off: p.points.filter((x) => !x.enabled).length, points: p.autoPoints.length, mirror: !!p.solution.mirror, truthMirror: !!window.__truth3.mirror, joint: window.__app.camcal.state.result?.joint }; });
+console.log(`Kamera-Kalibrierung: grob ${rough3.toFixed(1)} px → 1 Standort ${self1.toFixed(2)} px → 3 Standorte ${self2.toFixed(2)} px → übernommen ${self3.toFixed(2)} px, ${((Date.now() - tCam) / 1000).toFixed(1)} s`, JSON.stringify(selfInfo));
+if (!(self2 < 3 && self3 < 3 && self2 < rough3 / 3 && selfInfo.points > 30 && selfInfo.mirror === selfInfo.truthMirror)) errors.push(`error: Kamera-Kalibrierung grob ${rough3} → ${self1} → ${self2} → ${self3} ` + JSON.stringify(selfInfo));
 // Gesamtausgleich: P1–P4 nur grob (4 Punkte ±25 px, keine Kamera-Punkte), Kamera an 4 Standorten
 await win.evaluate(async (simUrl) => {
   const { makeSimSource } = await import(simUrl);
