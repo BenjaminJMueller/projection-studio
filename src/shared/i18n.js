@@ -136,7 +136,7 @@ const EN = {
   'Video': 'Video', 'Gewähltes Video auf dem Modell': 'Selected video on the model', 'Kanten': 'Edges', 'Kanten des Modells': 'Model edges', 'Raster': 'Grid',
   'Gleichmäßiges Raster über das Modell': 'Even grid across the model', 'Weiß': 'White', 'Weiße Fläche, zeigt Überblendung und Helligkeit': 'White surface, shows blending and brightness',
   'Nummer': 'Number', 'Projektornummer groß': 'Large projector number', 'Bild ausgeben': 'Output image', 'Vollbild auf den zugeordneten Bildschirmen': 'Full screen on the assigned displays',
-  'Masken anwenden': 'Apply masks', 'Überblendung und eigene Masken': 'Blending and custom masks', 'Wiedergabe': 'Playback',
+  'Masken anwenden': 'Apply masks', 'Auf den Projektoren': 'On the projectors', 'Überblendung und eigene Masken anwenden': 'Apply blending and custom masks', 'Überblendung und eigene Masken': 'Blending and custom masks', 'Wiedergabe': 'Playback',
   'Spielt ein Video auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Beide HDMI-Ausgänge laufen synchron.':
     'Plays a video on the model across all projectors with blending and masks. Both HDMI outputs run in sync.',
   'Live senden schickt jede Änderung per OSC an TouchDesigner. Dort einen OSC In DAT mit osc_callbacks.py aus dem Export-Ordner anlegen.':

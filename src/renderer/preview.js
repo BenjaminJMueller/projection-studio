@@ -85,6 +85,11 @@ export class Preview {
       for (let x = 0; x <= this.W; x += 120) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, this.H); g.stroke(); }
       for (let y = 0; y <= this.H; y += 120) { g.beginPath(); g.moveTo(0, y); g.lineTo(this.W, y); g.stroke(); }
     }
+    // berechnete Blend-Maske (Tab „Blending“), vor der Abdunkelung, damit der Beschnitt sichtbar bleibt
+    const bi = this.extras.blendImg;
+    if (this.mode === 'blend' && bi && (bi.complete ?? true)) {
+      g.drawImage(this.extras.blendImg, 0, 0, this.W, this.H);
+    }
     // Bildmodus mit Beschnitt: was der Projektor nicht zeigt, abdunkeln
     const vis = this.extras.visible;
     if (vis && (vis[0] < 1 || vis[1] < 1)) {
@@ -94,11 +99,6 @@ export class Preview {
       g.fillRect(0, y0, x0, this.H - 2 * y0); g.fillRect(this.W - x0, y0, x0, this.H - 2 * y0);
       g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = px; g.setLineDash([6 * px, 5 * px]);
       g.strokeRect(x0, y0, this.W - 2 * x0, this.H - 2 * y0); g.setLineDash([]);
-    }
-    // berechnete Blend-Maske (Tab „Blending“)
-    const bi = this.extras.blendImg;
-    if (this.mode === 'blend' && bi && (bi.complete ?? true)) {
-      g.drawImage(this.extras.blendImg, 0, 0, this.W, this.H);
     }
     // Masken
     if (p.masks?.length) {

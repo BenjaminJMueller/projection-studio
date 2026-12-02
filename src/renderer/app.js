@@ -1449,9 +1449,11 @@ function renderBlend() {
     el('span', { class: 'pid' }, ic('blend', 13)),
     el('span', { class: 'nm' }, x.name, el('span', { class: 'sub' }, `${x.mode === 'hide' ? 'Blendet aus' : 'Zeigt nur diesen Bereich'} · ${x.closed ? `${x.points.length} Ecken` : 'wird gezeichnet'}`)),
     el('span', {}), el('span', {})));
+  const v = S.project.view;
   put('#paneBlend', 
     gtitle('Überblendung'),
     group(
+      r('Auf den Projektoren', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkBlendShowMask' }), { sub: 'Überblendung und eigene Masken anwenden' }),
       r('Weich überblenden', switchCtl(b.auto, (v) => set('auto', v)), { tip: 'Wo sich Projektoren überlappen, wird weich übergeblendet. Gewichtet nach Abstand zum eigenen Bildrand.' }),
       r('Breite', rangeCtl(b.width, 0.05, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('width'), (v) => set('width', v), 5), { cls: b.auto ? '' : 'dim' }),
       r('Gamma', input(b.gamma, (v) => set('gamma', Math.min(3, Math.max(1, v))), 'number', { step: 0.1, min: 1, max: 3, style: 'width:72px', 'aria-label': 'Gamma' }), { tip: 'Gamma der Beamer, meist 2,2. Verhindert dunkle oder helle Streifen in der Überblendung.' }),
@@ -2389,7 +2391,12 @@ $('#btnAddProj').onclick = () => {
 };
 $('#btnPlayTb').onclick = () => togglePlay();
 $('#btnFocus').onclick = () => view.focus();
-document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
+document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => {
+  // Beim Überblenden will man die Masken auf den Projektoren sehen, nicht nur in der Vorschau.
+  // Bisher musste dafür erst unter „Ausgabe“ „Masken anwenden“ eingeschaltet werden (Praxistest).
+  if (b.dataset.mode === 'blend' && S.mode !== 'blend' && !S.project.view.showMask) { S.project.view.showMask = true; markDirty(); }
+  setMode(b.dataset.mode);
+}; });
 document.querySelectorAll('#viewMode button').forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll('#viewMode button').forEach((x) => x.classList.toggle('on', x === b));

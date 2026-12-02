@@ -43,7 +43,12 @@ function buildShader(n) {
         if (r.x < 1.0 && r.y < 1.0) {
           float d = texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r;
           float zf = linZ(ndc.z * 0.5 + 0.5), zd = linZ(d);
-          if (zf <= zd * 1.01 + uBias) {
+          // Beim Zeichnen aus Sicht des eigenen Projektors ist jedes Fragment per Tiefentest schon das
+          // vorderste. Der Vergleich mit dem (halb aufgelösten) Tiefenbild würde an Graten und Kanten
+          // fälschlich „verdeckt“ melden: helle oder dunkle Strichel in der Maske.
+          bool own = uMode != 2 && ${i} == uSelf;
+          if (own) selfIn = 1.0;
+          if (own || zf <= zd * 1.01 + uBias) {
             // Abstand zum Bildrand als Anteil der halben sichtbaren Breite bzw. Höhe
             float e = 1.0 - max(r.x, r.y);
             vec3 toP = uC${i} - vWorld; float dist = length(toP); vec3 dir = toP / dist;
@@ -90,6 +95,7 @@ function buildShader(n) {
         // Flächenfilter: steile Flächen (z. B. Seiten der Bögen) für alle Projektoren ausblenden
         float faceOk = uTiltOn > 0.5 ? smoothstep(uTiltCos - 0.05, uTiltCos + 0.05, abs(n.y)) : 1.0;
         float wSelf = 0.0, eSelf = 0.0, wSum = 0.0;
+        float selfIn = 0.0; // 1 = im sichtbaren Teil des eigenen Bildes (Bildmodus Zoom/Nativ schneidet ab)
         float W[${n}]; float E[${n}];
         ${body}
         if (uMode == 2) {
@@ -121,6 +127,9 @@ function buildShader(n) {
         if (eSelf > 0.0 && wSelf <= 1e-5) a = 0.0; // vom Filter ausgeschlossen
         float g = 1.0;
         if (uBright > 0.5 && eSelf > 0.0) g = mix(1.0, min(1.0, uEref / eSelf), uStrength);
+        // Außerhalb des sichtbaren Teils zeigt der Projektor nichts: schwarz statt unverändert,
+        // damit Vorschau und Export dort nichts vortäuschen.
+        if (selfIn < 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
         float o = pow(clamp(a * g, 0.0, 1.0), 1.0 / uGamma);
         o += uDither * (hash(gl_FragCoord.xy) - 0.5) / 255.0;
         gl_FragColor = vec4(vec3(o), 1.0);
