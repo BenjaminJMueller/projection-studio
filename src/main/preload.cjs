@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   onOutputEvent: on('output:event'),
   onOutputConfig: on('output:config'),
   onOutputClosed: on('output:closed'),
+  onCursor: on('output:cursor'),
   onMenu: on('menu'),
   onUpdateStatus: on('update:status'),
   onDisplaysChanged: on('displays:changed'),
