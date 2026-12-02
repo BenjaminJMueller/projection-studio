@@ -59,6 +59,7 @@ const S = {
   activePin: null,
   cluster: { role: 'solo', id: '', name: '', clients: [], status: null, masters: [] },
   remoteOn: false, // Hauptrechner: Ausgänge auf Ausgaberechnern eingeschaltet
+  unstableDisplays: new Map(), // displayId -> Meldung: Bildschirm meldet sich ständig neu an, Ausgabe dort angehalten
 };
 const isMaster = () => S.cluster.role === 'master';
 /** Ausgang liegt auf einem Ausgaberechner (nur wenn dieser Rechner Hauptrechner ist). */
@@ -679,7 +680,16 @@ async function assignDisplay(o, displayId) {
 }
 
 /** Nach dem An- oder Abstecken: Ausgänge über ihr Merkmal wiederfinden, fehlende schließen, zurückgekehrte öffnen. */
+let displaysBusy = null, displaysAgain = false;
 async function displaysChanged() {
+  // nie zwei Durchläufe gleichzeitig, weitere Meldungen währenddessen zu einem zusammenfassen
+  if (displaysBusy) { displaysAgain = true; return displaysBusy; }
+  displaysBusy = (async () => {
+    do { displaysAgain = false; await displaysChangedOnce(); } while (displaysAgain);
+  })();
+  try { await displaysBusy; } finally { displaysBusy = null; }
+}
+async function displaysChangedOnce() {
   S.displays = await api.listDisplays();
   for (const o of S.project.outputs) {
     if (isRemote(o)) continue;
@@ -690,11 +700,44 @@ async function displaysChanged() {
   }
   if (S.outputsWanted) {
     for (const o of S.project.outputs) {
-      if (!isRemote(o) && o.displayId != null && S.displays.some((d) => d.id === o.displayId)) await api.openOutput(o.displayId, o.id);
+      // angehaltene (instabile) Bildschirme erst nach „Erneut versuchen“ wieder öffnen, sonst beginnt das Flackern von vorn
+      if (!isRemote(o) && o.displayId != null && !S.unstableDisplays.has(o.displayId) && S.displays.some((d) => d.id === o.displayId)) await api.openOutput(o.displayId, o.id);
     }
   }
   await syncOpenOutputs();
   refresh();
+}
+
+/** Hinweis: ein Bildschirm meldet sich ständig neu an (meist 60 Hz über den Videowand-Controller). Bleibt stehen, bis er geschlossen wird. */
+function displayAlertText(info) {
+  const mac = api.platform === 'darwin';
+  const where = mac ? 'Systemeinstellungen → Bildschirme → Bildwiederholrate' : 'Einstellungen → System → Anzeige → Erweiterte Anzeige → Bildwiederholfrequenz';
+  return {
+    title: 'Bildschirmsignal instabil, Ausgabe angehalten',
+    body: info.hz && info.hz > 30
+      ? tr(`Der Bildschirm meldet sich ständig neu an. Bei ${info.hz} Hz ist das Signal zu viel für die Verbindung, oft bei 4K über einen Videowand-Controller.`)
+      : tr('Der Bildschirm meldet sich ständig neu an. Meist ist das Signal zu viel für die Verbindung, oft bei 4K mit 60 Hz über einen Videowand-Controller.'),
+    fix: `${tr('Abhilfe: Bildwiederholrate auf 30 Hz stellen, dann „Erneut versuchen“.')} ${tr(where)}`,
+  };
+}
+function renderDisplayAlert() {
+  const box = $('#displayAlert');
+  if (!box) return;
+  const list = [...S.unstableDisplays.values()];
+  if (!list.length) { box.classList.add('hidden'); box.replaceChildren(); return; }
+  const t = displayAlertText(list[0]);
+  const names = list.map((x) => x.label).filter(Boolean).join(', ');
+  box.replaceChildren(el('div', { class: 'status warn' }, el('div', { class: 'head' }, el('div', { class: 'ic-wrap', html: icon('alert', 16) }),
+    el('div', {}, el('b', {}, tr(t.title)), names ? el('span', { class: 'dname' }, names) : null, el('span', {}, t.body), el('span', {}, t.fix)),
+    el('div', { class: 'acts' },
+      el('button', { class: 'btn', id: 'btnDisplayRetry', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); toggleOutputs(true); } }, 'Erneut versuchen'),
+      el('button', { class: 'btn', id: 'btnDisplayAlertClose', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); } }, 'Schließen')))));
+  box.classList.remove('hidden');
+}
+function displayUnstable(info) {
+  S.unstableDisplays.set(info.id, info);
+  renderDisplayAlert();
+  displaysChanged();
 }
 
 /**
@@ -860,7 +903,7 @@ function connectionRow(after = () => {}) {
 }
 
 function outputRows({ solo = true } = {}) {
-  const dispOpts = (list) => [['', 'Kein Bildschirm'], ...list.map((d) => [d.id, `${d.label} · ${d.pixelSize.width} × ${d.pixelSize.height}`])];
+  const dispOpts = (list) => [['', 'Kein Bildschirm'], ...list.map((d) => [d.id, `${d.label} · ${d.pixelSize.width} × ${d.pixelSize.height}${d.hz ? ` · ${d.hz} Hz` : ''}`])];
   const opts = dispOpts(S.displays);
   const hosts = isMaster() ? [['', 'Dieser Rechner'], ...S.cluster.clients.map((c) => [c.id, c.name])] : null;
   return S.project.outputs.filter((o) => solo || !o.solo).map((o) => {
@@ -1859,7 +1902,11 @@ async function toggleOutputs(force) {
     return refresh();
   }
   if (isMaster()) { S.remoteOn = remote.length > 0; api.clusterOutputs(S.remoteOn); broadcast(); }
-  for (const o of assigned) await api.openOutput(o.displayId, o.id);
+  S.unstableDisplays.clear();
+  renderDisplayAlert();
+  let unstable = 0;
+  for (const o of assigned) { const r = await api.openOutput(o.displayId, o.id); if (r?.error === 'unstable') unstable++; }
+  if (unstable) toast('Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf 30 Hz stellen und gleich noch einmal versuchen.');
   await syncOpenOutputs();
   refresh();
   setTimeout(() => { broadcast(); }, 800);
@@ -1896,6 +1943,7 @@ api.onOutputEvent((msg) => {
 });
 api.onOutputClosed(async () => { await syncOpenOutputs(); refresh(); });
 api.onDisplaysChanged(() => displaysChanged());
+api.onDisplaysUnstable?.((info) => displayUnstable(info));
 let clusterRefresh = 0;
 api.onClusterEvent((ev) => {
   if (ev.type === 'clients') {

@@ -11,6 +11,7 @@ import { tr, setLang, getLang, LANGS } from '../shared/i18n.js';
 import { macWarpScript, warpLanded } from './cursor.js';
 import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage } from './measureServer.js';
 import { startMaster, startClient } from './cluster.js';
+import { createDisplayGuard, relevantMetrics, sameRect } from './displayGuard.js';
 import os from 'node:os';
 import crypto from 'node:crypto';
 
@@ -73,13 +74,17 @@ function listDisplays() {
     bounds: d.bounds,
     scaleFactor: d.scaleFactor,
     pixelSize: { width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor) },
+    hz: d.displayFrequency ? Math.round(d.displayFrequency) : null,
     primary: d.id === primary.id,
+    unstable: displayGuard.isUnstable(d.id),
   }));
 }
 
 function openOutput(displayId, outputName) {
   const d = screen.getAllDisplays().find((x) => x.id === displayId);
   if (!d) return { ok: false, error: 'Bildschirm nicht gefunden' };
+  // Bildschirm meldet sich gerade ständig neu an: kein Vollbild öffnen, sonst flackern Dock und Menüleiste
+  if (displayGuard.isUnstable(displayId)) return { ok: false, error: 'unstable' };
   let win = outputWins.get(displayId);
   if (win && !win.isDestroyed()) {
     win.webContents.send('output:config', { outputName });
@@ -105,7 +110,10 @@ function openOutput(displayId, outputName) {
   });
   win.loadFile(path.join(ROOT, 'src', 'output', 'output.html'), { query: { display: String(displayId), name: outputName } });
   win.once('ready-to-show', () => {
-    win.setBounds(d.bounds);
+    if (win.isDestroyed()) return;
+    const now = screen.getAllDisplays().find((x) => x.id === displayId);
+    if (!now) { win.close(); return; }
+    win.setBounds(now.bounds);
     if (isMac) win.setSimpleFullScreen(true);
     else win.setFullScreen(true);
     win.showInactive();
@@ -123,6 +131,68 @@ function closeOutput(displayId) {
   const w = outputWins.get(displayId);
   if (w && !w.isDestroyed()) w.close();
   outputWins.delete(displayId);
+}
+
+// ---------------- Bildschirmänderungen
+// Ein Signal, das bei 60 Hz nicht stabil ist, lässt den Bildschirm im Sekundentakt neu anmelden.
+// Ereignisse werden gebündelt, ein instabiler Bildschirm bekommt kein Vollbild mehr, und die App meldet es einmal.
+const displayGuard = createDisplayGuard();
+let displaysTimer = null;
+let displaysFirst = 0;
+let calmTimer = null;
+const refitTimers = new Map();
+
+function sendDisplaysChanged() {
+  clearTimeout(displaysTimer);
+  displaysTimer = null;
+  displaysFirst = 0;
+  mainWin?.webContents.send('displays:changed');
+  cluster?.displaysChanged?.();
+}
+/** Renderer erst benachrichtigen, wenn 400 ms Ruhe ist (spätestens nach 2 s). */
+function scheduleDisplaysChanged() {
+  const now = Date.now();
+  if (!displaysFirst) displaysFirst = now;
+  clearTimeout(displaysTimer);
+  displaysTimer = setTimeout(sendDisplaysChanged, now - displaysFirst > 2000 ? 0 : 400);
+}
+function displayEvent(id) {
+  const r = displayGuard.note(id);
+  if (r === 'unstable') {
+    const d = screen.getAllDisplays().find((x) => x.id === id);
+    // Vollbild auf diesem Bildschirm beenden, damit die App bedienbar bleibt
+    if (displayGuard.isUnstable('*')) for (const k of [...outputWins.keys()]) closeOutput(k);
+    else closeOutput(id);
+    mainWin?.webContents.send('displays:unstable', {
+      id,
+      label: d?.label || null,
+      hz: d?.displayFrequency ? Math.round(d.displayFrequency) : null,
+      pixelSize: d ? { width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor) } : null,
+    });
+  }
+  if (r !== 'ok') {
+    clearTimeout(refitTimers.get(id));
+    refitTimers.delete(id);
+    // nach der Ruhephase einmal neu einlesen
+    clearTimeout(calmTimer);
+    const at = displayGuard.calmAt();
+    if (at != null) calmTimer = setTimeout(scheduleDisplaysChanged, Math.max(0, at - Date.now()) + 50);
+  }
+  scheduleDisplaysChanged();
+  return r;
+}
+/** Ausgabefenster nach geänderter Auflösung oder Anordnung wieder bildschirmfüllend setzen, nur wenn es nicht mehr passt. */
+function refitOutput(id) {
+  if (!outputWins.has(id)) return;
+  clearTimeout(refitTimers.get(id));
+  refitTimers.set(id, setTimeout(() => {
+    refitTimers.delete(id);
+    const w = outputWins.get(id);
+    const d = screen.getAllDisplays().find((x) => x.id === id);
+    if (!w || w.isDestroyed() || !d || displayGuard.isUnstable(id)) return;
+    if (sameRect(w.getBounds(), d.bounds)) return;
+    if (isMac) { w.setSimpleFullScreen(false); w.setBounds(d.bounds); w.setSimpleFullScreen(true); } else { w.setFullScreen(false); w.setBounds(d.bounds); w.setFullScreen(true); }
+  }, 300));
 }
 
 // ---------------- Mehrrechner-Verbund (Rolle je Rechner in settings.json: solo, master, client)
@@ -414,15 +484,17 @@ app.whenReady().then(async () => {
   createMainWindow();
   // Eine Update-Prüfung beim Start (höchstens alle 24 h), danach keine Abfragen im Hintergrund.
   setTimeout(() => checkForUpdates(mainWin, false), 8000);
-  screen.on('display-added', () => { mainWin?.webContents.send('displays:changed'); cluster?.displaysChanged?.(); });
-  screen.on('display-removed', () => { mainWin?.webContents.send('displays:changed'); cluster?.displaysChanged?.(); });
-  // Auflösung oder Anordnung geändert: Ausgabefenster wieder bildschirmfüllend setzen
-  screen.on('display-metrics-changed', (_e, d) => {
-    const w = outputWins.get(d.id);
-    if (w && !w.isDestroyed()) {
-      if (isMac) { w.setSimpleFullScreen(false); w.setBounds(d.bounds); w.setSimpleFullScreen(true); } else { w.setFullScreen(false); w.setBounds(d.bounds); w.setFullScreen(true); }
-    }
-    mainWin?.webContents.send('displays:changed');
+  screen.on('display-added', (_e, d) => displayEvent(d.id));
+  screen.on('display-removed', (_e, d) => {
+    // Ausgabefenster sofort schließen, sonst schiebt macOS es als schwarzes Vollbild auf den Hauptbildschirm
+    closeOutput(d.id);
+    displayEvent(d.id);
+  });
+  screen.on('display-metrics-changed', (_e, d, changed) => {
+    // workArea allein ändert sich, wenn Dock oder Menüleiste ein- oder ausgeblendet werden (auch durch das eigene Vollbild).
+    // Darauf nicht reagieren, sonst schaukelt sich das zur Schleife auf.
+    if (!relevantMetrics(changed)) return;
+    if (displayEvent(d.id) === 'ok') refitOutput(d.id);
   });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

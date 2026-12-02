@@ -878,6 +878,29 @@ if (!custom.startsWith('custom:')) errors.push('error: eigener Typ ' + custom);
   fs.rmSync(cacheDir, { recursive: true, force: true });
 }
 
+// Bildschirm meldet sich ständig neu an (z. B. 4K mit 60 Hz über den Videowand-Controller):
+// Ausgabe anhalten und Hinweis zeigen statt Vollbild in Schleife neu setzen
+{
+  await win.evaluate(() => window.__app.toggleOutputs(true));
+  await win.waitForTimeout(1000);
+  const opened = await win.evaluate(() => window.__app.S.openOutputs.size);
+  // reine workArea-Änderungen (Dock oder Menüleiste ein-/ausgeblendet) dürfen nichts auslösen
+  await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); for (let i = 0; i < 40; i++) screen.emit('display-metrics-changed', {}, d, ['workArea']); });
+  await win.waitForTimeout(800);
+  if (!(await win.isHidden('#displayAlert'))) errors.push('error: Hinweis schon bei reiner workArea-Änderung');
+  await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); for (let i = 0; i < 30; i++) screen.emit('display-metrics-changed', {}, d, ['bounds']); });
+  await win.waitForSelector('#displayAlert:not(.hidden)', { timeout: 5000 }).catch(() => errors.push('error: kein Hinweis bei instabilem Bildschirm'));
+  await win.waitForTimeout(1000);
+  await win.screenshot({ path: path.join(outDir, '16-bildschirm-instabil.png') });
+  const left = await win.evaluate(() => window.__app.S.openOutputs.size);
+  if (opened && left) errors.push('error: Ausgabe auf instabilem Bildschirm nicht angehalten');
+  // App bleibt bedienbar, Hinweis lässt sich schließen
+  await win.click('#btnDisplayAlertClose');
+  if (!(await win.isHidden('#displayAlert'))) errors.push('error: Hinweis lässt sich nicht schließen');
+  console.log('Instabiler Bildschirm:', JSON.stringify({ opened, left }));
+  await win.evaluate(() => window.__app.toggleOutputs(false));
+}
+
 console.log('Konsolen-Fehler/Warnungen:', errors.length ? errors : 'keine');
 await app.close();
 if (errors.some((e) => e.startsWith('pageerror') || e.startsWith('error'))) process.exit(1);

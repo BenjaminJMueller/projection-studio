@@ -80,7 +80,7 @@ Reasons for this approach:
 
 Under *Set up* the controller mode is chosen per output: *2 × 2*, *2 side by side*, *2 stacked*, *3 side by side*, *4 side by side* or *4 stacked*, or *1 projector* when a projector is connected directly. The quick choice *Direct, one per output* creates up to four HDMI outputs with one projector each, *Via controller* four per output. The projectors of that output are then assigned to the cells in order. If the display resolution does not match the mode, a hint appears next to it. On the controller itself, use the plain mode without bezel correction; overlap and blending are handled by the app.
 
-Displays are assigned from a menu. Outputs open borderless and full screen on the chosen display, on macOS and Windows. The assignment is kept after unplugging or a change of resolution.
+Displays are assigned from a menu. Outputs open borderless and full screen on the chosen display, on macOS and Windows. The assignment is kept after unplugging or a change of resolution. If a display keeps reconnecting (seen on a MacBook Pro M4 Pro at 4K 60 Hz through the LogiLink HD0054), the app pauses the output on it and shows a notice instead of re-applying full screen over and over. Fix: set the display refresh rate to 30 Hz (macOS: System Settings → Displays), then *Try again*.
 
 For calibration there is also an optional test output. It always shows the currently selected projector full frame, handy when connecting one projector at a time for setup. A permanently connected projector gets a normal HDMI output with *1 projector* instead. With *Mouse follows* the pointer jumps to the right cell automatically, see [Calibrate](#2-calibrate).
 
