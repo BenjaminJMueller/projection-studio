@@ -388,7 +388,7 @@ function refresh(light = false) {
 let blendPrev = { key: '', canvas: null };
 function blendPreviewFor(p) {
   if (!S.model || !p?.solution || !p.enabled) return null;
-  const key = `${p.id}|${p.resolution}|${paramKey(S.project.blend)}|${JSON.stringify(p.masks || [])}|${geometryKey(S.project)}`;
+  const key = `${p.id}|${p.resolution}|${paramKey(S.project.blend, S.project.view)}|${JSON.stringify(p.masks || [])}|${geometryKey(S.project)}`;
   if (key !== blendPrev.key) blendPrev = { key, canvas: blendPreview(S.model, S.project, p) };
   return blendPrev.canvas;
 }
@@ -1514,6 +1514,7 @@ function renderOutput() {
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
       r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { sub: 'Überblendung und eigene Masken' }),
+      r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model ? (S.model.wallTriangles ? 'Nur Decke und Gewölbe bekommen Bild' : 'Keine Wände im Modell erkannt') : 'Senkrechte Flächen bleiben dunkel', tip: 'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Mehrere Videos laufen nacheinander, die Reihenfolge lässt sich durch Ziehen ändern. Alle Ausgänge laufen synchron.')),
     playbackGroup(),

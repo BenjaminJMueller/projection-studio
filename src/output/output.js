@@ -1,7 +1,7 @@
 // Vollbild-Ausgabe auf einem Bildschirm (z. B. 4K-HDMI mit 4 Projektor-Quadranten).
 // Zeichnet nur bei Änderungen neu (spart GPU, wenn TD parallel läuft).
 import * as THREE from 'three';
-import { buildModel, applySolutionToCamera, makeUvGridTexture } from '../shared/scene.js';
+import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial } from '../shared/scene.js';
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas } from '../shared/masks.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
@@ -349,7 +349,9 @@ function drawFrame(full = true) {
       const rt = rtFor(p.id, w, h);
       mesh.geometry = mode === 'video' && st.project.playback?.mapping !== 'uv' ? planarGeometry() : st.model.geometry;
       if (mode === 'video') rotateVideo();
-      mesh.material = mode === 'video' ? mats.video : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mats.black;
+      const content = mode === 'video' ? mats.video : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mats.black;
+      // Wände ausblenden: senkrechte Flächen schwarz zeichnen (sie verdecken weiter, was dahinter liegt)
+      mesh.material = wallMaterial(content, mats.black, st.model, st.project.view.hideWalls);
       lines.visible = mode === 'edges';
       lineMat.color.set(active ? '#ffffff' : '#bbbbbb');
       // 1) 3D-Bild in eigenes Bild rendern
@@ -563,7 +565,7 @@ api.onStateUpdate(async (msg) => {
     // Überblendung: Tiefenbilder nur bei neuer Kalibrierung, Regler wirken sofort
     if (st.model && st.project.view.showMask) {
       blendGPU.update(st.model, st.project);
-      st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {})}|${blendGPU.eref}`;
+      st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.eref}`;
     }
     syncVideo();
     draw();

@@ -114,7 +114,7 @@ Masks are created from all calibrated projectors: soft transitions where images 
 
 ### 4. Output
 
-The outputs open as borderless full-screen windows on the assigned displays. Test images (edges, grid, white, number) help with checking. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
+The outputs open as borderless full-screen windows on the assigned displays. Test images (edges, grid, white, number) help with checking. *Hide walls* keeps all vertical surfaces of the model (walls, sides of the arches) black, in every test image and in the video, even without masks, so only the ceiling receives an image. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
 
 <p>
   <img src="docs/screenshots/04-blending.png" width="49%" alt="Blend">

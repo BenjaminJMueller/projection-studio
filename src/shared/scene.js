@@ -24,7 +24,11 @@ export function buildModel(objText, featureAngle = 28) {
     }
   });
   if (!geos.length) throw new Error('Keine Flächen im Modell gefunden.');
-  const geometry = geos.length === 1 ? geos[0] : mergeGeos(geos);
+  let geometry = geos.length === 1 ? geos[0] : mergeGeos(geos);
+  if (geometry.index) geometry = geometry.toNonIndexed();
+  // Wände (senkrechte Flächen) ans Ende sortieren, damit sie sich als eigene Gruppe dunkel zeichnen lassen.
+  // Die Lage der Dreiecke im Raum ändert sich nicht, Kalibrierungen bleiben gültig.
+  const wallStart = sortWallsLast(geometry);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   // Kanten für Linien-Darstellung (Grate, Ränder): ideal zum Wiedererkennen auf der Decke
@@ -44,7 +48,112 @@ export function buildModel(objText, featureAngle = 28) {
     radius: geometry.boundingSphere.radius,
     center: geometry.boundingSphere.center.clone(),
     triangles: geometry.attributes.position.count / 3,
+    // Wände: Vertices ab wallStart (Gruppe 1 der Geometrie)
+    wallStart,
+    wallTriangles: (geometry.attributes.position.count - wallStart) / 3,
   };
+}
+
+// Ab dieser Neigung gegenüber der Waagerechten gilt eine Fläche als Wand. Die Wände im Beispielmodell
+// stehen fast alle steiler als 80°, die Gewölbeflächen sind deutlich flacher.
+export const WALL_TILT = 78;
+
+/**
+ * Dreiecke als Wand einstufen (1) oder nicht (0). pos: Positionen ohne Index (9 Werte je Dreieck).
+ * Zuerst nach der Flächennormale, dann gegen Rauschen geglättet: ein schräges Dreieck (ab 45°), das an
+ * mindestens zwei Kanten an Wand grenzt, wird Wand; ein Wand-Dreieck ganz ohne Wand-Nachbarn nicht.
+ * So bleiben keine hellen Flecken in der Wand und keine dunklen Flecken im Gewölbe. Flache Flächen
+ * (Decke) und schmale Bogenseiten bleiben, wie sie sind.
+ */
+export function classifyWalls(pos, { minTilt = WALL_TILT, up = 1, passes = 3 } = {}) {
+  const nt = Math.floor(pos.length / 9);
+  const wall = new Uint8Array(nt);
+  const steep = new Uint8Array(nt); // steiler als 45°: darf zur Wand werden
+  const sinMax = Math.cos((minTilt * Math.PI) / 180); // |n_up| darunter = steiler als minTilt
+  for (let t = 0; t < nt; t++) {
+    const o = t * 9;
+    const ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2];
+    const vx = pos[o + 6] - pos[o], vy = pos[o + 7] - pos[o + 1], vz = pos[o + 8] - pos[o + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const len = Math.hypot(n[0], n[1], n[2]);
+    if (len > 0) { const c = Math.abs(n[up]) / len; wall[t] = c < sinMax ? 1 : 0; steep[t] = c < Math.SQRT1_2 ? 1 : 0; }
+  }
+  if (!passes || nt < 2) return wall;
+  // Nachbarschaft über gemeinsame Kanten (Ecken auf 1e-5 gerundet verschweißt)
+  const ids = new Map();
+  const vid = new Uint32Array(nt * 3);
+  for (let i = 0; i < nt * 3; i++) {
+    const k = `${Math.round(pos[i * 3] * 1e5)},${Math.round(pos[i * 3 + 1] * 1e5)},${Math.round(pos[i * 3 + 2] * 1e5)}`;
+    let id = ids.get(k);
+    if (id === undefined) { id = ids.size; ids.set(k, id); }
+    vid[i] = id;
+  }
+  const nv = ids.size;
+  const edgeTri = new Map(); // Kante -> erstes Dreieck
+  const nb = new Int32Array(nt * 3).fill(-1);
+  const link = (a, b) => { for (let j = 0; j < 3; j++) if (nb[a * 3 + j] < 0) { nb[a * 3 + j] = b; return; } };
+  for (let t = 0; t < nt; t++) {
+    for (let j = 0; j < 3; j++) {
+      const a = vid[t * 3 + j], b = vid[t * 3 + ((j + 1) % 3)];
+      if (a === b) continue;
+      const k = a < b ? a * nv + b : b * nv + a;
+      const o = edgeTri.get(k);
+      if (o === undefined) edgeTri.set(k, t);
+      else if (o >= 0) { link(t, o); link(o, t); edgeTri.set(k, -1); } // nicht-mannigfaltige Kanten ignorieren
+    }
+  }
+  for (let pass = 0; pass < passes; pass++) {
+    let changed = 0;
+    const next = wall.slice();
+    for (let t = 0; t < nt; t++) {
+      let walls = 0, others = 0;
+      for (let j = 0; j < 3; j++) { const q = nb[t * 3 + j]; if (q < 0) continue; if (wall[q]) walls++; else others++; }
+      if (!wall[t] && steep[t] && walls >= 2) { next[t] = 1; changed++; }
+      else if (wall[t] && !walls && others >= 2) { next[t] = 0; changed++; }
+    }
+    wall.set(next);
+    if (!changed) break;
+  }
+  return wall;
+}
+
+/** Wand-Dreiecke stabil ans Ende sortieren und als Gruppen 0 (Fläche) und 1 (Wand) eintragen. Rückgabe: erster Wand-Vertex. */
+function sortWallsLast(g) {
+  const P = g.attributes.position;
+  const nt = P.count / 3;
+  const wall = classifyWalls(P.array);
+  let walls = 0;
+  for (let t = 0; t < nt; t++) walls += wall[t];
+  const start = (nt - walls) * 3;
+  if (walls && walls < nt) {
+    const order = new Uint32Array(nt);
+    let a = 0, b = nt - walls;
+    for (let t = 0; t < nt; t++) order[wall[t] ? b++ : a++] = t;
+    for (const name of Object.keys(g.attributes)) {
+      const attr = g.attributes[name], k = attr.itemSize * 3, src = attr.array;
+      const dst = new src.constructor(src.length);
+      for (let i = 0; i < nt; i++) dst.set(src.subarray(order[i] * k, order[i] * k + k), i * k);
+      g.setAttribute(name, new THREE.BufferAttribute(dst, attr.itemSize, attr.normalized));
+    }
+  }
+  g.clearGroups();
+  g.addGroup(0, start, 0);
+  g.addGroup(start, P.count - start, 1);
+  return start;
+}
+
+/**
+ * Material für das Modell, wahlweise mit dunklen Wänden: bei hideWalls ein Paar [Fläche, Wand]
+ * für die Gruppen aus buildModel. Das Paar wird je Material nur einmal angelegt.
+ */
+const wallPairs = new WeakMap();
+export function wallMaterial(mat, wallMat, model, hideWalls) {
+  if (!hideWalls || !model?.wallTriangles) return mat;
+  let m = wallPairs.get(mat);
+  if (!m) { m = new WeakMap(); wallPairs.set(mat, m); }
+  let pair = m.get(wallMat);
+  if (!pair) { pair = [mat, wallMat]; m.set(wallMat, pair); }
+  return pair;
 }
 
 function mergeGeos(geos) {
