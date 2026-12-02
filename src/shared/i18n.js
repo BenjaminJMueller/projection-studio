@@ -21,6 +21,14 @@ const EN = {
   'Bearbeitet': 'Edited', 'Automatisch gesichert': 'Saved automatically', 'Gespeichert': 'Saved',
   'Nichts rückgängig zu machen': 'Nothing to undo', '3D-Position aktualisiert': '3D position updated',
   'Sitzt sehr gut': 'Very good fit', 'Sitzt gut': 'Good fit', 'Erste Lösung': 'First solution', 'Noch unsicher': 'Still uncertain',
+  'Sehr genau': 'Very accurate', 'Genau': 'Accurate', 'Vorläufig, weniger als 5 Punkte oder mehrdeutig': 'Preliminary, fewer than 5 points or ambiguous', 'Ungenau, Punkte prüfen': 'Inaccurate, check the points',
+  'Reprojektionsfehler {0} px (RMS)': 'Reprojection error {0} px (RMS)', 'Projektorposition ± {0} cm': 'Projector position ± {0} cm', 'Kalibriert, Reprojektionsfehler {0} px': 'Calibrated, reprojection error {0} px',
+  'Projektorbild: Kanten des 3D-Modells aus Sicht des Projektors': 'Projector image: edges of the 3D model as seen by the projector', 'Projektorbild: noch ohne Lösung (ab 4 Punkten)': 'Projector image: no solution yet (from 4 points)', 'Projektorbild: Gitter der Feinkorrektur': 'Projector image: fine correction grid', 'Projektorbild: berechnete Überblendmaske': 'Projector image: computed blend mask', 'Projektorbild: eigene Masken': 'Projector image: custom masks',
+  'Das Bild dieses Projektors (Signal in voller Größe): weiße Linien sind die Kanten des 3D-Modells, so wie der Projektor sie mit der aktuellen Lösung zeigen würde. Kreuze sind die Kalibrierpunkte, der blaue Kreis schlägt die Stelle für den nächsten Punkt vor. Abgedunkelt: Teil des Signals, den der Projektor im Bildmodus abschneidet.': 'The image of this projector (full signal): white lines are the edges of the 3D model as the projector would show them with the current solution. Crosses are the calibration points, the blue circle suggests where to place the next point. Darkened: part of the signal the projector crops in its image mode.',
+  'Das Bild dieses Projektors (Signal in voller Größe). Ab 4 Punkten erscheinen hier die Kanten des 3D-Modells aus Sicht des Projektors. Der blaue Kreis schlägt die Stelle für den nächsten Punkt vor.': 'The image of this projector (full signal). From 4 points on, the edges of the 3D model appear here as seen from the projector. The blue circle suggests where to place the next point.',
+  'Verzerrungsgitter und freie Punkte der Feinkorrektur im Bild dieses Projektors.': 'Warp grid and free points of the fine correction in the image of this projector.',
+  'Berechnete Helligkeitsmaske dieses Projektors: dunkel, wo andere Projektoren die Fläche mit abdecken.': 'Computed brightness mask of this projector: dark where other projectors also cover the surface.',
+  'Eigene weiche Masken dieses Projektors.': 'Custom soft masks of this projector.',
   'Kein Ausgang': 'No output', 'Info': 'Info', 'Unsicher': 'Uncertain', 'Projektor': 'Projector',
   // ---- Einrichten
   'Kein Bildschirm': 'No display', 'zeigt den gewählten Projektor allein': 'shows the selected projector on its own', 'nicht belegt': 'not assigned',
@@ -179,7 +187,7 @@ const EN = {
   'Die Maus springt auf den Projektor. Dort das Fadenkreuz auf dieselbe Ecke im Raum ziehen, fein mit den Pfeiltasten.': 'The mouse jumps to the projector. Drag the crosshair onto the same corner in the room there, fine-tune with the arrow keys.',
   'Prüfen': 'Check', 'Ab vier Punkten erscheinen die Kanten. Wo es nicht passt, nachsetzen.': 'From four points the edges appear. Where it does not fit, add more.',
   'Zurück': 'Back', 'Weiter': 'Next', 'Klick': 'Click', 'Punkt im Modell setzen': 'Place point in the model', 'Fadenkreuz verschieben': 'Move crosshair',
-  'mit Pfeil: 10 Pixel': 'with arrow: 10 pixels', 'Nächster Punkt': 'Next point', 'Entf': 'Del', 'Punkt löschen': 'Delete point', 'Projektor wählen': 'Select projector',
+  'mit Pfeil: 10 Pixel': 'with arrow: 10 pixels', 'Nächster Punkt': 'Next point', 'nächster Punkt etwa hier': 'next point about here', 'Entf': 'Del', 'Punkt löschen': 'Delete point', 'Projektor wählen': 'Select projector',
   'Esc': 'Esc', 'Auswahl aufheben': 'Deselect', 'Strg': 'Ctrl', 'Einführung anzeigen': 'Show introduction', '3D-Modell laden …': 'Load 3D model …', 'Tastenkürzel': 'Keyboard shortcuts',
   'Sprache': 'Language',
   // ---- Hauptmenü
