@@ -4,7 +4,7 @@
 // kalibrierten Projektoren.
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
 import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, whiteChange, SHARP_LIMIT } from '../shared/graycode.js';
-import { Camera, listCameras } from './camera.js';
+import { Camera, listCameras, findCamera } from './camera.js';
 import { projectPoint } from '../core/solver.js';
 import { suggestImageMode, IMAGE_MODES } from '../core/lenses.js';
 import { Coverage3D } from './coverage3d.js';
@@ -21,7 +21,7 @@ export function createCamcal(h) {
   const run = (msg) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
 
   const W = {
-    step: 'setup', targetId: null, cameras: [], cameraId: '', cam: null, source: null,
+    step: 'setup', targetId: null, cameras: [], cameraId: '', cameraLabel: '', cameraIndex: 0, cam: null, source: null, lost: false,
     busy: false, message: '', progress: null, level: 255, settle: 250, live: false, best: 0, focusNow: 0,
     sessions: [], result: null, blur: null, controls: {}, locked: null, abort: false,
   };
@@ -89,6 +89,11 @@ export function createCamcal(h) {
       W.source = W.cam;
       W.cameraId = W.cam.deviceId || id;
       W.cameras = await listCameras(); // Namen sind erst nach der Freigabe sichtbar
+      W.cameraLabel = W.cam.label || '';
+      W.cameraIndex = Math.max(0, W.cameras.filter((c) => c.label === W.cameraLabel).findIndex((c) => c.deviceId === W.cameraId));
+      W.lost = false;
+      const cam = W.cam;
+      cam.onended = () => { if (W.cam === cam) cameraLost(); };
       W.controls = W.cam.controls();
       W.locked = null;
       await W.cam.auto();
@@ -99,6 +104,46 @@ export function createCamcal(h) {
     }
     render();
   }
+  // ------------------------------------------------------------ Kamera ab- und wieder angesteckt
+  // Die gewählte Kamera wird beim Wiederanstecken automatisch neu verbunden (auch wenn sie dabei eine neue
+  // Geräte-ID bekommt), ohne dass man erst eine andere wählen muss. Gemerkt werden ID und Name.
+  const sheetOpen = () => !root()?.classList.contains('hidden');
+  const camAlive = () => W.cam?.track?.readyState === 'live';
+  let retryTimer = 0, reconnecting = false;
+  function cameraLost() {
+    if (W.simulated || !sheetOpen()) return;
+    W.lost = true;
+    if (!W.busy) { W.message = tr('Kamera getrennt. Sobald sie wieder angesteckt ist, wird sie automatisch verbunden.'); render(); }
+    // devicechange kommt nicht auf jedem System zuverlässig: zusätzlich alle 1,5 s nachsehen
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(reconnect, 1500);
+  }
+  async function reconnect() {
+    clearTimeout(retryTimer);
+    if (W.simulated || !sheetOpen() || reconnecting) return;
+    const list = await listCameras();
+    if (!sheetOpen()) return;
+    if (camAlive() && !W.lost) { if (list.length !== W.cameras.length || list.some((c, i) => c.deviceId !== W.cameras[i]?.deviceId)) { W.cameras = list; render(); } return; }
+    if (W.busy) { retryTimer = setTimeout(reconnect, 1500); return; } // laufende Messung bricht selbst ab, danach weiter
+    const hit = findCamera(list, { id: W.cameraId, label: W.cameraLabel, index: W.cameraIndex });
+    if (!hit) { W.cameras = list; W.lost = true; render(); retryTimer = setTimeout(reconnect, 1500); return; }
+    reconnecting = true;
+    try { await openCamera(hit.deviceId); } finally { reconnecting = false; }
+    if (!sheetOpen()) return;
+    if (camAlive()) { toast?.(tr('Kamera wieder verbunden.')); showAim(); } else cameraLost(); // gefunden, aber noch nicht bereit
+  }
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => { reconnect(); });
+  /** Kameraliste fürs Auswahlfeld; eine gerade getrennte Kamera bleibt als „(getrennt)“ darin stehen. */
+  function cameraOptions() {
+    const list = W.cameras.length ? [...W.cameras] : [{ deviceId: '', label: 'Standardkamera' }];
+    if (W.lost && W.cameraId && !W.cameras.some((c) => c.deviceId === W.cameraId)) list.unshift({ deviceId: W.cameraId, label: `${W.cameraLabel || tr('Kamera')} (${tr('getrennt')})` });
+    return list.map((c) => el('option', { value: c.deviceId, selected: c.deviceId === W.cameraId }, c.label || 'Kamera'));
+  }
+  function chooseCamera(id) {
+    W.cameraId = id; W.cameraLabel = W.cameras.find((c) => c.deviceId === id)?.label || ''; W.cameraIndex = 0;
+    openCamera(id).then(showAim);
+  }
+
   /** Für Tests: simulierte Kamera statt echter. */
   function useSource(src) { W.simulated = true; W.source = src; W.controls = src.controls?.() || {}; render(); }
 
@@ -109,7 +154,8 @@ export function createCamcal(h) {
     while (W.live && W.source && !root().classList.contains('hidden')) {
       let f;
       try { f = await W.source.frame(true); } catch (e) {
-        if (!W.busy) { W.message = tr(e.message); render(); }
+        if (!W.simulated && W.source === W.cam && !camAlive()) cameraLost();
+        else if (!W.busy) { W.message = tr(e.message); render(); }
         break;
       }
       const v = focusMeasure(f.data, f.w, f.h);
@@ -148,7 +194,9 @@ export function createCamcal(h) {
     h.setPlay?.('pause');
     if (!W.simulated) {
       W.cameras = await listCameras();
-      if (!W.cameraId) W.cameraId = W.cameras.find((c) => /streamcam|logitech|usb/i.test(c.label))?.deviceId || '';
+      // zuletzt gewählte Kamera wiederfinden, auch wenn sie nach dem Neuanstecken eine neue ID hat
+      const again = findCamera(W.cameras, { id: W.cameraId, label: W.cameraLabel, index: W.cameraIndex });
+      W.cameraId = again?.deviceId || W.cameras.find((c) => /streamcam|logitech|usb/i.test(c.label))?.deviceId || '';
       await openCamera();
     } else render();
     showAim();
@@ -164,7 +212,8 @@ export function createCamcal(h) {
     stopLive();
     cancel();
     clearPattern();
-    if (!W.simulated) { W.cam?.close(); W.cam = null; W.source = null; }
+    clearTimeout(retryTimer);
+    if (!W.simulated) { W.cam?.close(); W.cam = null; W.source = null; W.lost = false; }
     root().classList.add('hidden');
   }
 
@@ -467,8 +516,7 @@ export function createCamcal(h) {
   function globalSetupStep() {
     const outputsOk = S.openOutputs?.size > 0, n = calibrated().length;
     const camRow = W.simulated ? null : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera')),
-      el('div', { class: 'ctl' }, el('select', { onchange: (e) => { W.cameraId = e.target.value; openCamera(e.target.value).then(showAim); } },
-        ...(W.cameras.length ? W.cameras : [{ deviceId: '', label: 'Standardkamera' }]).map((c) => el('option', { value: c.deviceId, selected: c.deviceId === W.cameraId }, c.label || 'Kamera')))));
+      el('div', { class: 'ctl' }, el('select', { onchange: (e) => chooseCamera(e.target.value) }, ...cameraOptions())));
     const notes = [];
     if (!n) notes.push('Erst Projektoren kalibrieren, von Hand oder mit Kamera. Grobe Lösungen reichen.');
     if (!outputsOk) notes.push('Die Ausgänge sind geschlossen. Zum Messen müssen die Projektoren Bild bekommen.');
@@ -526,8 +574,7 @@ export function createCamcal(h) {
     const p = target();
     const outputsOk = S.openOutputs?.size > 0;
     const camRow = W.simulated ? null : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera')),
-      el('div', { class: 'ctl' }, el('select', { onchange: (e) => { W.cameraId = e.target.value; openCamera(e.target.value).then(showAim); } },
-        ...(W.cameras.length ? W.cameras : [{ deviceId: '', label: 'Standardkamera' }]).map((c) => el('option', { value: c.deviceId, selected: c.deviceId === W.cameraId }, c.label || 'Kamera')))));
+      el('div', { class: 'ctl' }, el('select', { onchange: (e) => chooseCamera(e.target.value) }, ...cameraOptions())));
     const ctl = W.controls;
     const notes = [];
     if (!hasStart()) notes.push('Erst 4 grobe Punkte von Hand setzen. Sie müssen nicht genau sein, die Kamera übernimmt die Feinarbeit.');
@@ -678,7 +725,7 @@ export function createCamcal(h) {
       : W.step === 'setup'
         ? [el('button', { class: 'btn', onclick: close }, 'Abbrechen'),
           W.sessions.length ? el('button', { class: 'btn', onclick: () => { W.step = 'result'; render(); } }, 'Zurück zum Ergebnis') : null,
-          el('button', { class: 'btn primary', id: 'btnCamMeasure', disabled: !canMeasure || W.busy, onclick: measure }, 'Messen')]
+          el('button', { class: 'btn primary', id: 'btnCamMeasure', disabled: !canMeasure || W.busy || W.lost, onclick: measure }, 'Messen')]
         : W.step === 'measure'
           ? [el('button', { class: 'btn', id: 'btnCamCancel', onclick: cancel }, 'Abbrechen')]
           : [el('button', { class: 'btn', onclick: another, id: 'btnCamAnother' }, 'Weiterer Standort'),
