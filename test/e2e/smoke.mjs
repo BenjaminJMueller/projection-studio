@@ -200,6 +200,35 @@ await win.evaluate(() => { window.__app.S.project.view.outputMode = 'grid'; wind
 await outWin.waitForTimeout(1500);
 await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
 
+// Wände ausblenden: im Weißbild werden die senkrechten Flächen dunkel, es bleibt aber Bild auf dem Gewölbe
+{
+  const lit = async (file) => {
+    const png = await outWin.screenshot({ path: path.join(outDir, file) });
+    return outWin.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) n++;
+      return n;
+    }, png.toString('base64'));
+  };
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.outputMode = 'white'; S.project.view.showMask = false; refresh(); });
+  await outWin.waitForTimeout(1200);
+  const on0 = await lit('07g-ausgang-A-weiss.png');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.hideWalls = true; refresh(); });
+  await outWin.waitForTimeout(1200);
+  const on1 = await lit('07h-ausgang-A-weiss-ohne-waende.png');
+  await win.screenshot({ path: path.join(outDir, '07i-einrichten-ohne-waende.png') });
+  console.log('Wände ausblenden (helle Pixel vorher/nachher):', on0, on1);
+  if (!(on1 < on0 * 0.97 && on1 > on0 * 0.2)) errors.push(`error: Wände ausblenden wirkt nicht wie erwartet (${on0} -> ${on1})`);
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.hideWalls = false; S.project.view.showMask = true; S.project.view.outputMode = 'grid'; refresh(); });
+  await outWin.waitForTimeout(800);
+}
+
 // Kalibrierpunkte am Ausgang: auch wenn als Testbild noch „Video“ gewählt ist (Fehler aus dem Praxistest),
 // alle Punkte sichtbar, der bearbeitete blau wie im 3D-Modell.
 {

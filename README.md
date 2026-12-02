@@ -112,7 +112,7 @@ Aus allen kalibrierten Projektoren entstehen Masken: weiche Übergänge, wo sich
 
 ### 4. Ausgabe
 
-Die Ausgänge öffnen sich als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Testbilder (Kanten, Raster, Weiß, Nummer) helfen beim Prüfen. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
+Die Ausgänge öffnen sich als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Testbilder (Kanten, Raster, Weiß, Nummer) helfen beim Prüfen. *Wände ausblenden* lässt alle senkrechten Flächen des Modells (Wände, Seiten der Bögen) schwarz, in jedem Testbild und im Video, auch ohne Masken. So bekommt nur die Decke Bild. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
 
 <p>
   <img src="docs/screenshots/04-blending.png" width="49%" alt="Überblenden">
