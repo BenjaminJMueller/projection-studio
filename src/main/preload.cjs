@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('api', {
   paths: () => ipcRenderer.invoke('app:paths'),
   showItem: (p) => ipcRenderer.invoke('shell:showItem', p),
   oscSend: (host, port, address, args) => ipcRenderer.invoke('osc:send', { host, port, address, args }),
+  dmxSend: (frame) => ipcRenderer.invoke('dmx:send', frame),
+  dmxActive: (on) => ipcRenderer.invoke('dmx:active', on),
   onStateUpdate: on('state:update'),
   onOutputEvent: on('output:event'),
   onOutputConfig: on('output:config'),

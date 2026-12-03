@@ -13,6 +13,7 @@ import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
 import { fileUrl, targetTime, playState, totalDuration, locate, startOf, seekState } from '../shared/playback.js';
 import { createTuning } from './tuning.js';
+import { createLights } from './lights.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
 import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, SAMPLE_RATES, BUFFER_SIZES, speakerAt } from './audio.js';
@@ -1597,6 +1598,7 @@ function renderOutput() {
     playbackGroup(),
     gtitle('Ton', infoBtn('Gibt den Ton der Videos über ein Audiogerät aus, mit bis zu 32 Kanälen. Zuordnung und Einzelpegel stehen unter „Kanäle und Pegel“.')),
     audioGroup(),
+    ...lights.pane(),
     gtitle('TouchDesigner', infoBtn('Live senden schickt jede Änderung per OSC an TouchDesigner. Dort einen OSC In DAT mit osc_callbacks.py aus dem Export-Ordner anlegen.')),
     group(
       r('Live senden', switchCtl(td.live, (on) => { td.live = on; markDirty(); if (on) sendAllLive(); refresh(); }), { sub: td.live ? S.liveStatus || 'Bereit' : 'Aus' }),
@@ -1880,6 +1882,8 @@ function audioGroup() {
   ];
 }
 
+// Licht per DMX passend zum Bild (lights.js)
+const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, infoBtn, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
@@ -2119,6 +2123,7 @@ window.addEventListener('resize', () => { if (S.previewBig) layoutPreviewBig(); 
 
 window.addEventListener('keydown', (e) => {
   if (!$('#tuneSheet').classList.contains('hidden')) { if (e.key === 'Escape') tuning.close(); return; }
+  if (!$('#lightsSheet').classList.contains('hidden')) { if (e.key === 'Escape' && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) lights.close(); return; }
   if (!$('#camSheet').classList.contains('hidden')) { if (e.key === 'Escape') camcal.close(); return; }
   if (!$('#onboarding').classList.contains('hidden')) {
     if (e.key === 'Escape') closeOnboarding(false);
@@ -2640,5 +2645,5 @@ api.onUpdateStatus((text) => toast(text));
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

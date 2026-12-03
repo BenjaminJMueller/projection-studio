@@ -139,6 +139,19 @@ Unter Ausgabe → Wiedergabe, standardmäßig aus. Jeder Ausgang misst bei jedem
 
 Grenzen: Ohne Hardware-Genlock liegen die Rechner bis zu etwa ein Bild auseinander, an Überblendkanten mit schneller Bewegung kann man das sehen. Ton kommt nur vom Hauptrechner. Kabel-LAN wird empfohlen. Die App nutzt TCP 47810, UDP 47811 und TCP 47812 und nimmt nur Verbindungen aus dem lokalen Netz an, ohne Passwort. Beim ersten Start fragt macOS auf jedem Rechner, ob die App Geräte im lokalen Netzwerk finden darf: *Erlauben* wählen (später unter Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk). Ist die macOS-Firewall an, zeigt der Hauptrechner einen Knopf *Freigeben …*. Unter Windows fragt die Firewall beim ersten Start. Nach einem Update der App kann macOS erneut fragen, weil die App nicht von Apple beglaubigt ist. Getestet unter Linux und auf einem macOS-26-Rechner bei GitHub (zwei App-Instanzen über die LAN-Adresse, Firewall an), noch nicht mit zwei getrennten Rechnern.
 
+## Licht per DMX
+
+Unter *Ausgabe → Licht* steuert die App Leuchten passend zum Video. Jede Leuchte nimmt ihre Farbe aus einem Bereich des Bilds (so wie es auf dem Modell liegt, also mit Drehung und Draufsicht). Pixel-Leuchten wie die Ape Labs Tube PIX lesen eine Linie, entlang der ihre Pixel verteilt sind. Gesendet wird per Art-Net oder sACN.
+
+Aufbau, z. B.: Rechner → Netzwerkkabel → ENTTEC ODE Mk3 → DMX-Kabel (5-polig auf 3-polig) → Ape Labs Connect → Funk → Leuchten. Ein grandMA3 und der dmxKey werden nicht gebraucht (der dmxKey gibt nur zusammen mit grandMA3 onPC DMX aus).
+
+1. Im ODE (Weboberfläche) den Port auf Ausgang stellen, Protokoll Art-Net oder sACN und das Universum wählen. In der App unter *Interface und Farbe* dasselbe einstellen und als Ziel die IP-Adresse des ODE eintragen (leer = an alle Geräte im Netz).
+2. Im Connect Gruppe, DMX-Modus und Startadresse so einstellen wie in der App. Die Typen in der App entsprechen den Modi von Ape Labs: *7 Kanäle* (Rot, Grün, Blau, Warmweiß, Dimmer, Strobe, Musik), *4 Kanäle*, *8 Kanäle (16 bit)* sowie Tube PIX mit 8, 16 oder 32 Pixeln (je Pixel Rot, Grün, Blau, Warmweiß). 6 Tube PIX mit 16 Pixeln und 12 Leuchten mit 7 Kanälen belegen 468 von 512 Kanälen, passen also in ein Universum.
+3. *Einrichten …* öffnet das Videobild. Unten Typ, Anzahl, Anordnung (rund um die Mitte, am Rand entlang) und Gruppe wählen, *Hinzufügen*. Adressen werden fortlaufend vergeben. Dann Leuchte wählen und im Bild ziehen: Rechteck für einfache Leuchten, Linie für Tubes (der Punkt markiert Pixel 1).
+4. *Licht senden* einschalten. Mit den Testfarben (Weiß, Rot, Grün, Blau) lassen sich die Adressen prüfen. Gesamthelligkeit, je Gruppe und je Leuchte dimmbar.
+
+Sättigung hebt die Farben an (Mittelwerte großer Bereiche wirken sonst grau), Trägheit glättet schnelle Wechsel, *Helligkeit aus dem Bild* aus nimmt nur den Farbton aus dem Video. Bei Typen mit Weißkanal geht der gemeinsame Anteil von Rot, Grün und Blau auf Weiß. Kosten: solange gesendet wird, spielt das Hauptfenster das Video zusätzlich unsichtbar ab und misst 30 × pro Sekunde ein 160 Pixel breites Bild. Gesendet wird nur bei Änderung, sonst einmal pro Sekunde. Bisher nur mit simuliertem Interface getestet, noch nicht mit ODE und Connect.
+
 ## Funktionsumfang und Grenzen
 
 | | |
