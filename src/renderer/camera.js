@@ -17,6 +17,18 @@ export async function listCameras() {
   try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch { return []; }
 }
 
+/**
+ * Gewählte Kamera in einer neuen Geräteliste wiederfinden (z. B. nach Ab- und Anstecken): erst über die
+ * Geräte-ID, dann über den Namen (die ID kann sich an einem anderen USB-Anschluss ändern), sonst nichts.
+ * Gleichnamige Kameras: die mit derselben Nummer in der Reihenfolge der Liste.
+ */
+export function findCamera(list, { id = '', label = '', index = 0 } = {}) {
+  const cams = (list || []).filter((d) => !d.kind || d.kind === 'videoinput');
+  if (id) { const hit = cams.find((d) => d.deviceId === id); if (hit) return hit; }
+  if (label) { const same = cams.filter((d) => d.label === label); if (same.length) return same[Math.min(index, same.length - 1)]; }
+  return null;
+}
+
 export class Camera {
   constructor() { this.stream = null; this.track = null; this.video = null; this.host = null; this.width = 0; this.height = 0; this.caps = {}; this.stallMs = STALL_MS; this.constraintMs = CONSTRAINT_MS; }
 
@@ -27,6 +39,8 @@ export class Camera {
     this.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
     this.track = this.stream.getVideoTracks()[0];
     this.label = this.track.label;
+    // Abgesteckt: der Assistent verbindet sie wieder, sobald sie zurück ist
+    this.track.addEventListener?.('ended', () => this.onended?.());
     this.deviceId = this.track.getSettings?.().deviceId || deviceId;
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: this.stream });
     // Das Aufnahme-Video bleibt immer im Dokument: ein Video, das aus dem Dokument genommen wird, hält der

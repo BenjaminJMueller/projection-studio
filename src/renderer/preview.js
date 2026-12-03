@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { applySolutionToCamera } from '../shared/scene.js';
 import { drawMaskShapes } from '../shared/masks.js';
 import { drawWarpOverlay } from '../shared/warpdraw.js';
+import { tr } from '../shared/i18n.js';
 
 export class Preview {
   constructor(canvas3d, canvas2d, handlers) {
@@ -85,6 +86,11 @@ export class Preview {
       for (let x = 0; x <= this.W; x += 120) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, this.H); g.stroke(); }
       for (let y = 0; y <= this.H; y += 120) { g.beginPath(); g.moveTo(0, y); g.lineTo(this.W, y); g.stroke(); }
     }
+    // berechnete Blend-Maske (Tab „Blending“), vor der Abdunkelung, damit der Beschnitt sichtbar bleibt
+    const bi = this.extras.blendImg;
+    if (this.mode === 'blend' && bi && (bi.complete ?? true)) {
+      g.drawImage(this.extras.blendImg, 0, 0, this.W, this.H);
+    }
     // Bildmodus mit Beschnitt: was der Projektor nicht zeigt, abdunkeln
     const vis = this.extras.visible;
     if (vis && (vis[0] < 1 || vis[1] < 1)) {
@@ -95,11 +101,6 @@ export class Preview {
       g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = px; g.setLineDash([6 * px, 5 * px]);
       g.strokeRect(x0, y0, this.W - 2 * x0, this.H - 2 * y0); g.setLineDash([]);
     }
-    // berechnete Blend-Maske (Tab „Blending“)
-    const bi = this.extras.blendImg;
-    if (this.mode === 'blend' && bi && (bi.complete ?? true)) {
-      g.drawImage(this.extras.blendImg, 0, 0, this.W, this.H);
-    }
     // Masken
     if (p.masks?.length) {
       g.save();
@@ -109,8 +110,7 @@ export class Preview {
     // Feinkorrektur-Gitter
     if (this.mode === 'warp' && p.warp) {
       drawWarpOverlay(g, p.warp, this.W, this.H, px, { handle: this.extras.activeHandle, pin: this.extras.activePin });
-      g.strokeStyle = p.color; g.lineWidth = 2 * px;
-      g.strokeRect(0, 0, this.W, this.H);
+      this._frame(g, p.color, px);
       return;
     }
     // Vorschlag für nächsten Punkt
@@ -121,6 +121,15 @@ export class Preview {
       g.lineWidth = 2 * px;
       g.beginPath(); g.arc(s.u, s.v, 26 * px, 0, Math.PI * 2); g.stroke();
       g.setLineDash([]);
+      // beschriften, sonst bleibt unklar, was der Kreis bedeutet
+      const label = tr('nächster Punkt etwa hier');
+      g.font = `600 ${11 * px}px -apple-system, "Segoe UI", sans-serif`;
+      g.fillStyle = 'rgba(10,132,255,.95)';
+      const tw = g.measureText(label).width;
+      const below = s.v + 26 * px + 15 * px < this.H;
+      g.textAlign = 'center';
+      g.fillText(label, Math.max(tw / 2 + 4 * px, Math.min(this.W - tw / 2 - 4 * px, s.u)), below ? s.v + 26 * px + 14 * px : s.v - 26 * px - 6 * px);
+      g.textAlign = 'left';
     }
     // Punkte
     const errs = new Map((p.solution?.errors || []).map((e) => [e.id, e]));
@@ -162,8 +171,16 @@ export class Preview {
       g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     }
     // Projektorrand
-    g.strokeStyle = p.color; g.lineWidth = 2 * px;
-    g.strokeRect(0, 0, this.W, this.H);
+    this._frame(g, p.color, px);
+  }
+
+  /** Rahmen in der Projektorfarbe, mit denselben runden Ecken wie die Vorschau (CSS 10 px). */
+  _frame(g, color, px) {
+    const lw = 2 * px, r = 10 * px;
+    g.strokeStyle = color; g.lineWidth = lw;
+    g.beginPath();
+    g.roundRect(lw / 2, lw / 2, this.W - lw, this.H - lw, Math.max(0, r - lw / 2));
+    g.stroke();
   }
 
   _bind() {

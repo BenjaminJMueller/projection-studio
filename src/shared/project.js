@@ -145,9 +145,9 @@ export function newProject() {
       incFilter: true, // Streiflicht ausblenden
       maxIncidence: 80,
     },
-    view: { outputMode: 'edges', showPoints: true, showMask: false, mouseFollow: true, showVertices: true },
+    view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false },
     td: { live: false, host: '127.0.0.1', port: 7000 },
-    playback: { items: [], mapping: 'top', rotate: 0, loop: true, fps: 0 },
+    playback: { items: [], mapping: 'uv', rotate: 0, loop: true, fps: 0 },
     audio: { enabled: false, deviceId: '', sampleRate: 0, buffer: 1024, speakers: 2, master: 0, channels: [] },
     lights: DEFAULT_LIGHTS(), // DMX-Leuchten passend zum Bild (siehe core/dmx.js)
   };
@@ -234,6 +234,8 @@ export function migrateProject(p) {
   out.view = { ...base.view, ...(p.view || {}) };
   out.td = { ...base.td, ...(p.td || {}) };
   out.playback = { ...base.playback, ...(p.playback || {}) };
+  // Standard ist Modell-UV. Ältere Projekte ohne gespeicherte Abbildung liefen mit Draufsicht und bleiben so.
+  if (!p.playback?.mapping) out.playback.mapping = 'top';
   // ältere Projekte: ein einzelnes Video unter playback.src
   if (!Array.isArray(p.playback?.items)) out.playback.items = p.playback?.src ? [{ src: p.playback.src, name: p.playback.name || p.playback.src.split(/[\\/]/).pop() }] : [];
   delete out.playback.src; delete out.playback.name;

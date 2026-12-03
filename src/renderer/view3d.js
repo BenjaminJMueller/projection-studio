@@ -1,8 +1,9 @@
 // 3D-Arbeitsansicht: Modell, Projektionen aller Projektoren auf dem Modell, Frustums, Punkte.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { makeCoverageMaterial, frustumLines, viewProjMatrix, applySolutionToCamera } from '../shared/scene.js';
+import { makeCoverageMaterial, frustumLines, viewProjMatrix, applySolutionToCamera, wallMaterial } from '../shared/scene.js';
 import { lensFor } from '../core/lenses.js';
+import { planSolution, shownPose } from '../core/plan.js';
 import { BlendGPU } from '../shared/blendgpu.js';
 import { nearestPoint } from '../shared/pointmarks.js';
 
@@ -25,6 +26,7 @@ export class View3D {
     this.showCoverage = true;
     this.showFrustums = true;
     this.material = makeCoverageMaterial(8);
+    this.wallMat = new THREE.MeshBasicMaterial({ color: 0x24272d, side: THREE.DoubleSide }); // ausgeblendete Wände
     this.groups = {
       frustums: new THREE.Group(),
       points: new THREE.Group(),
@@ -125,12 +127,19 @@ export class View3D {
     if (this.vertices) this.vertices.visible = this.showVertices && this.calibrating !== false;
     const u = this.material.uniforms;
     let k = 0, activeIdx = -1;
+    // Kalibrierte Projektoren, sonst die Planung (nur Anzeige, ändert keine Kalibrierung)
+    this.poses = new Map();
     for (const p of project.projectors) {
-      if (!p.solution || !p.enabled) continue;
+      const s = shownPose(p, project);
+      if (s) this.poses.set(p.id, s);
+    }
+    for (const p of project.projectors) {
+      const s = this.poses.get(p.id);
+      if (!s || !p.enabled) continue;
       if (k >= 8) break;
-      u.uViewProj.value[k].copy(viewProjMatrix(p.solution));
+      u.uViewProj.value[k].copy(viewProjMatrix(s));
       u.uColor.value[k].set(p.color);
-      u.uRes.value[k].set(p.solution.width, p.solution.height);
+      u.uRes.value[k].set(s.width, s.height);
       const vis = lensFor(p, project).visible || [1, 1];
       u.uVis.value[k].set(vis[0], vis[1]);
       if (p.id === activeId) activeIdx = k;
@@ -145,6 +154,7 @@ export class View3D {
       this.blendGPU.update(this.model, project, { eref: false });
       mat = this.blendGPU.vizMaterial() || this.material;
     }
+    if (!Array.isArray(mat)) mat = wallMaterial(mat, this.wallMat, this.model, project.view?.hideWalls);
     if (this.mesh && this.mesh.material !== mat) this.mesh.material = mat;
     this._buildFrustums();
     this._buildPoints();
@@ -164,19 +174,34 @@ export class View3D {
     }
     if (!this.showFrustums) return;
     this.project.projectors.forEach((p, idx) => {
-      const s = p.solution;
+      const s = this.poses?.get(p.id);
       if (!s) return;
-      const dist = Math.hypot(...s.center.map((c, i) => c - this.model.center.getComponent(i)));
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.BufferAttribute(frustumLines(s, dist * 1.05, lensFor(p, this.project).visible), 3));
       const active = p.id === this.activeId;
-      const line = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ color: p.color, transparent: true, opacity: active ? 1 : 0.45 }));
-      g.add(line);
-      const body = new THREE.Mesh(new THREE.SphereGeometry(this.model.radius * (active ? 0.025 : 0.018), 16, 12), new THREE.MeshBasicMaterial({ color: p.color }));
+      // geplant (noch nicht kalibriert): gestrichelt, hohler Körper
+      g.add(this._frustum(p, s, active ? 1 : 0.45, s.planned));
+      const body = new THREE.Mesh(new THREE.SphereGeometry(this.model.radius * (active ? 0.025 : 0.018), 16, 12), new THREE.MeshBasicMaterial({ color: p.color, wireframe: !!s.planned }));
       body.position.set(...s.center);
       g.add(body);
       g.add(this._badge(String(idx + 1), p.color, s.center, active ? 1.15 : 0.85));
+      // kalibriert und zusätzlich geplant: Planung zum Vergleich blass gestrichelt (nur gewählter Projektor)
+      if (active && !s.planned && p.plan) {
+        const ps = planSolution(p, this.project);
+        if (ps) g.add(this._frustum(p, ps, 0.35, true));
+      }
     });
+  }
+
+  _frustum(p, s, opacity, dashed) {
+    const dist = Math.hypot(...s.center.map((c, i) => c - this.model.center.getComponent(i)));
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(frustumLines(s, dist * 1.05, lensFor(p, this.project).visible), 3));
+    const r = this.model.radius;
+    const mat = dashed
+      ? new THREE.LineDashedMaterial({ color: p.color, transparent: true, opacity, dashSize: r * 0.03, gapSize: r * 0.02 })
+      : new THREE.LineBasicMaterial({ color: p.color, transparent: true, opacity });
+    const line = new THREE.LineSegments(geom, mat);
+    if (dashed) line.computeLineDistances();
+    return line;
   }
 
   /** Runde Plakette mit Projektornummer, gleiche Form wie in der Seitenleiste. */
@@ -296,9 +321,9 @@ export class View3D {
 
   _activeCamera() {
     if (this.viewMode === 'projector') {
-      const p = this.project?.projectors.find((x) => x.id === this.activeId);
-      if (p?.solution) {
-        applySolutionToCamera(this.projCam, p.solution, this.model.radius / 200, this.model.radius * 20);
+      const s = this.poses?.get(this.activeId);
+      if (s) {
+        applySolutionToCamera(this.projCam, s, this.model.radius / 200, this.model.radius * 20);
         return this.projCam;
       }
     }
@@ -310,8 +335,8 @@ export class View3D {
     if (cam === this.projCam) {
       // Seitenverhältnis des Projektors beibehalten (Letterbox)
       const r = this.canvas.parentElement.getBoundingClientRect();
-      const p = this.project.projectors.find((x) => x.id === this.activeId);
-      const ar = p.solution.width / p.solution.height;
+      const s = this.poses.get(this.activeId);
+      const ar = s.width / s.height;
       let w = r.width, h = r.width / ar;
       if (h > r.height) { h = r.height; w = h * ar; }
       this.renderer.setScissorTest(false);

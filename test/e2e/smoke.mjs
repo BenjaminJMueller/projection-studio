@@ -152,9 +152,13 @@ await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '03b-einrichten.png') });
 
 // Überblenden: ohne Knopf, Vorschau und 3D-Ansicht folgen den Reglern sofort
+await win.evaluate(() => { window.__app.S.project.view.showMask = false; });
 await win.click('#modes button[data-mode=blend]');
 await win.waitForTimeout(600);
 {
+  // Praxistest: Überblendung war nur in der Vorschau zu sehen, am Ausgang erst nach „Masken anwenden“
+  if (!(await win.evaluate(() => window.__app.S.project.view.showMask))) errors.push('error: Überblenden schaltet die Masken am Ausgang nicht ein');
+  if (!(await win.isChecked('#chkBlendShowMask').catch(() => false))) errors.push('error: Schalter „Auf den Projektoren“ fehlt oder ist aus');
   // 3D-Ansicht zeigt die Überblendzonen (eigenes Material statt der Abdeckung)
   const viz = await win.evaluate(() => window.__app.view.mesh.material === window.__app.view.blendGPU?.mat);
   if (!viz) errors.push('error: 3D-Ansicht zeigt beim Überblenden keine Überblendzonen');
@@ -182,13 +186,31 @@ await win.waitForTimeout(250);
 await win.screenshot({ path: path.join(outDir, '04c-hilfe.png') });
 await win.click('#btnHelp');
 const blendUrl = await win.evaluate(() => window.__app.computeBlend().P1.canvas.toDataURL('image/png'));
+// Bildmodus Nativ: außerhalb des sichtbaren Teils (1280 × 800 in der Mitte) ist die Maske schwarz,
+// innen wirkt sie wie gewohnt, ohne helle Strichel an Graten (eigener Projektor ohne Tiefenvergleich).
+{
+  const r = await win.evaluate(() => {
+    const { S, computeBlend } = window.__app;
+    const p = S.project.projectors[0], prev = { mode: p.imageMode, lens: p.lens };
+    p.imageMode = 'native'; p.lens = 'db:epson-eb-535w';
+    const c = computeBlend().P1.canvas;
+    p.imageMode = prev.mode; p.lens = prev.lens;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let outside = 0, inside = 0, n = 0;
+    for (let y = 0; y < c.height; y += 4) for (let x = 0; x < c.width; x += 4) {
+      const v = d[(y * c.width + x) * 4], inX = Math.abs(x - c.width / 2) < 620, inY = Math.abs(y - c.height / 2) < 380;
+      if (inX && inY) { inside += v; n++; } else if (Math.abs(x - c.width / 2) > 660 || Math.abs(y - c.height / 2) > 420) outside = Math.max(outside, v);
+    }
+    return { outside, inside: inside / n };
+  });
+  if (r.outside > 2 || r.inside < 40) errors.push(`error: Maske im Bildmodus Nativ falsch (außen max ${r.outside}, innen Ø ${r.inside.toFixed(0)})`);
+}
 fs.writeFileSync(path.join(outDir, '05-maske-P1.png'), Buffer.from(blendUrl.split(',')[1], 'base64'));
 
 // Ausgabefenster (HDMI A) auf dem einzigen Bildschirm öffnen
 await win.evaluate(async () => {
   const { S, toggleOutputs } = window.__app;
   S.project.outputs[0].displayId = S.displays[0].id;
-  S.project.view.showMask = true;
   await toggleOutputs(true);
 });
 const outWin = await app.waitForEvent('window', { timeout: 20000 });
@@ -199,6 +221,55 @@ await outWin.screenshot({ path: path.join(outDir, '06-ausgang-A.png') });
 await win.evaluate(() => { window.__app.S.project.view.outputMode = 'grid'; window.__app.refresh(); });
 await outWin.waitForTimeout(1500);
 await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
+
+// Ausgänge live: kleine Vorschau im Hauptfenster zeigt das Bild von HDMI A, abschaltbar
+{
+  const thumb = () => win.evaluate(() => {
+    const box = document.getElementById('outMonitor'), img = box.querySelector('figure[data-out="A"] img');
+    return { shown: !box.hidden, w: img?.naturalWidth || 0, src: img?.src?.slice(0, 22) || '' };
+  });
+  await win.waitForTimeout(1200);
+  let t = await thumb();
+  if (!t.shown || t.w < 100 || !t.src.startsWith('data:image/jpeg')) errors.push(`error: Ausgänge-live-Vorschau fehlt (${JSON.stringify(t)})`);
+  await win.screenshot({ path: path.join(outDir, '07a-ausgaenge-live.png') });
+  await win.click('#tglMonitor');
+  await win.waitForTimeout(300);
+  t = await thumb();
+  if (t.shown) errors.push('error: Ausgänge-live-Vorschau lässt sich nicht ausschalten');
+  if (await outWin.evaluate(() => window.__out.st.thumbs)) errors.push('error: Ausgang schickt weiter Vorschaubilder, obwohl aus');
+  await win.click('#tglMonitor');
+  await win.waitForTimeout(1200);
+  if (!(await thumb()).shown) errors.push('error: Ausgänge-live-Vorschau kommt nicht zurück');
+}
+
+// Wände ausblenden: im Weißbild werden die senkrechten Flächen dunkel, es bleibt aber Bild auf dem Gewölbe
+{
+  const lit = async (file) => {
+    const png = await outWin.screenshot({ path: path.join(outDir, file) });
+    return outWin.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 300) n++;
+      return n;
+    }, png.toString('base64'));
+  };
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.outputMode = 'white'; S.project.view.showMask = false; refresh(); });
+  await outWin.waitForTimeout(1200);
+  const on0 = await lit('07g-ausgang-A-weiss.png');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.hideWalls = true; refresh(); });
+  await outWin.waitForTimeout(1200);
+  const on1 = await lit('07h-ausgang-A-weiss-ohne-waende.png');
+  await win.screenshot({ path: path.join(outDir, '07i-einrichten-ohne-waende.png') });
+  console.log('Wände ausblenden (helle Pixel vorher/nachher):', on0, on1);
+  if (!(on1 < on0 * 0.97 && on1 > on0 * 0.2)) errors.push(`error: Wände ausblenden wirkt nicht wie erwartet (${on0} -> ${on1})`);
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.view.hideWalls = false; S.project.view.showMask = true; S.project.view.outputMode = 'grid'; refresh(); });
+  await outWin.waitForTimeout(800);
+}
 
 // Kalibrierpunkte am Ausgang: auch wenn als Testbild noch „Video“ gewählt ist (Fehler aus dem Praxistest),
 // alle Punkte sichtbar, der bearbeitete blau wie im 3D-Modell.
@@ -342,6 +413,47 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await win.screenshot({ path: path.join(outDir, '02f-standort.png') });
   await win.click('#swPrior');
 }
+// Planung: P5 (nicht kalibriert) von P1 übernehmen, um 90° drehen. Kalibrierungen bleiben unverändert.
+{
+  await win.click('#modes button[data-mode=setup]');
+  const before = await win.evaluate(() => JSON.stringify(window.__app.S.project.projectors.map((p) => p.solution)));
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P5'; refresh(); });
+  await win.waitForTimeout(300);
+  await win.click('#swPlan');
+  await win.waitForTimeout(300);
+  await win.selectOption('#selPlanFrom', 'P1');
+  await win.waitForTimeout(300);
+  await win.click('#btnPlanRotR');
+  await win.waitForTimeout(300);
+  await win.click('#paneSetup .stepfield:has(input[aria-label^="Neigung"]) .stepper .up', { modifiers: ['Shift'] });
+  await win.waitForTimeout(600);
+  const r = await win.evaluate(() => {
+    const { S } = window.__app;
+    const [p1, p5] = [S.project.projectors[0], S.project.projectors[4]];
+    return { after: JSON.stringify(S.project.projectors.map((p) => p.solution)), plan: p5.plan, sol5: p5.solution, prior5: p5.positionPrior || null, c1: p1.solution.center, legend: document.querySelector('#legend3d')?.textContent || '' };
+  });
+  if (r.after !== before) errors.push('error: Planung hat eine Kalibrierung verändert');
+  if (!r.plan || r.sol5) errors.push('error: Planung P5 ' + JSON.stringify(r.plan));
+  else if (Math.abs(Math.hypot(r.plan.center[0] - r.c1[0], r.plan.center[2] - r.c1[2])) < 0.3) errors.push('error: Planung nicht gedreht ' + JSON.stringify(r.plan));
+  if (!/Gestrichelt|Dashed/.test(r.legend)) errors.push('error: Legende für Planung fehlt: ' + r.legend);
+  await win.screenshot({ path: path.join(outDir, '03c-planung.png') });
+  // Kalibrierter Projektor mit Planung: Kalibrierung gilt, Planung nur zum Vergleich
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P1'; refresh(); });
+  await win.waitForTimeout(300);
+  await win.click('#swPlan');
+  await win.waitForTimeout(300);
+  await win.click('#paneSetup .stepfield:has(input[aria-label^="Richtung"]) .stepper .up', { modifiers: ['Shift'] });
+  await win.waitForTimeout(600);
+  const r2 = await win.evaluate(() => JSON.stringify(window.__app.S.project.projectors.map((p) => p.solution)));
+  if (r2 !== before) errors.push('error: Planung bei kalibriertem Projektor hat die Kalibrierung verändert');
+  await win.screenshot({ path: path.join(outDir, '03d-planung-kalibriert.png') });
+  await win.click('#swPlan');
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.activeId = 'P5'; refresh(); });
+  await win.waitForTimeout(200);
+  await win.click('#swPlan');
+  await win.waitForTimeout(200);
+  if (await win.evaluate(() => window.__app.S.project.projectors.some((p) => p.plan))) errors.push('error: Planung lässt sich nicht ausschalten');
+}
 // Schnelle Zuordnung: P1 in HDMI B unten rechts, P8 tauscht, danach ist P2 gewählt
 {
   await win.click('#modes button[data-mode=setup]');
@@ -358,6 +470,53 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   const back = await win.evaluate(() => window.__app.S.project.projectors[0].output + window.__app.S.project.projectors[0].quadrant);
   if (back !== 'A0') errors.push('error: Zuordnung nicht rückgängig ' + back);
 }
+
+// Kamera ab- und wieder angesteckt (neue Geräte-ID wie an einem anderen USB-Anschluss): wird ohne
+// Umweg über eine andere Kamera automatisch neu verbunden. Kamera und Geräteliste sind nachgebildet.
+await win.click('#modes button[data-mode=calibrate]');
+await win.evaluate(() => {
+  const md = navigator.mediaDevices;
+  const devs = [{ deviceId: 'facetime', label: 'FaceTime HD-Kamera', kind: 'videoinput' }, { deviceId: 'cam-1', label: 'Logitech StreamCam', kind: 'videoinput' }];
+  window.__plug = { devs, opened: [], orig: { gum: md.getUserMedia, enumerate: md.enumerateDevices } };
+  md.enumerateDevices = async () => devs.map((d) => ({ ...d }));
+  md.getUserMedia = async ({ video }) => {
+    const id = video.deviceId?.exact || devs[0].deviceId, dev = devs.find((d) => d.deviceId === id);
+    if (!dev) throw Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' });
+    const cv = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+    const g = cv.getContext('2d'), stream = cv.captureStream(30), real = stream.getVideoTracks()[0];
+    const tick = setInterval(() => { g.fillStyle = `hsl(${Date.now() % 360} 50% 50%)`; g.fillRect(0, 0, 64, 36); }, 33);
+    const t = Object.assign(new EventTarget(), { label: dev.label, readyState: 'live', getSettings: () => ({ deviceId: id }), applyConstraints: async () => {}, stop() { clearInterval(tick); real.stop(); t.readyState = 'ended'; } });
+    stream.getVideoTracks = () => [t];
+    stream.getTracks = () => [t];
+    window.__plug.opened.push(id); window.__plug.track = t;
+    return stream;
+  };
+});
+await win.evaluate(() => window.__app.camcal.open('P2'));
+await win.waitForFunction(() => window.__app.camcal.state.cameraId === 'cam-1' && window.__plug.track?.readyState === 'live', null, { timeout: 10000 });
+// abstecken
+await win.evaluate(() => {
+  const p = window.__plug;
+  p.devs.splice(p.devs.findIndex((d) => d.deviceId === 'cam-1'), 1);
+  p.track.readyState = 'ended'; p.track.dispatchEvent(new Event('ended'));
+  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+});
+await win.waitForTimeout(600);
+const unplugged = await win.evaluate(() => ({ lost: window.__app.camcal.state.lost, msg: window.__app.camcal.state.message, opt: document.querySelector('#camSheet select')?.selectedOptions[0]?.textContent, measureOff: document.getElementById('btnCamMeasure')?.disabled, opened: window.__plug.opened.join() }));
+await win.screenshot({ path: path.join(outDir, '14-kamera-getrennt.png') });
+// wieder anstecken, mit neuer ID
+await win.evaluate(() => {
+  window.__plug.devs.push({ deviceId: 'cam-2', label: 'Logitech StreamCam', kind: 'videoinput' });
+  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+});
+const replugged = await win.waitForFunction(() => window.__app.camcal.state.cameraId === 'cam-2' && !window.__app.camcal.state.lost, null, { timeout: 5000 }).then(() => true, () => false);
+const replugState = await win.evaluate(() => ({ msg: window.__app.camcal.state.message, opened: window.__plug.opened.join(), live: window.__plug.track.readyState }));
+if (!unplugged.lost || !unplugged.measureOff || !/getrennt|disconnected/i.test(unplugged.msg) || !/getrennt|disconnected/i.test(unplugged.opt || '') || unplugged.opened !== 'cam-1'
+  || !replugged || replugState.msg || replugState.opened !== 'cam-1,cam-2' || replugState.live !== 'live') errors.push('error: Kamera neu angesteckt ' + JSON.stringify({ unplugged, replugged, replugState }));
+await win.evaluate(() => {
+  window.__app.camcal.close();
+  Object.assign(navigator.mediaDevices, { getUserMedia: window.__plug.orig.gum, enumerateDevices: window.__plug.orig.enumerate });
+});
 
 // Kamera-Kalibrierung mit simulierter Kamera
 await win.click('#modes button[data-mode=calibrate]');

@@ -27,11 +27,14 @@ const track = (opts = {}) => ({
   getCapabilities: () => ({ exposureMode: ['continuous', 'manual'], exposureTime: { min: 10, max: 100 } }),
   applyConstraints: opts.hang ? () => new Promise(() => {}) : async () => {},
   stop() {},
+  listeners: {},
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+  fire(type) { (this.listeners[type] || []).forEach((fn) => fn()); },
 });
 let nextTrack = track();
 Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [nextTrack], getTracks: () => [nextTrack] }) } }, configurable: true });
 
-const { Camera } = await import('../src/renderer/camera.js');
+const { Camera, findCamera } = await import('../src/renderer/camera.js');
 
 test('Kamera antwortet nicht auf Belichtung: lock gibt nach Frist auf, statt zu hängen', async () => {
   nextTrack = track({ hang: true });
@@ -114,4 +117,38 @@ test('Kamera meldet ihre Bildgröße erst später: keine Zeichenfläche mit Höh
     assert.ok(f.h > 0);
     cam.close();
   } finally { FakeVideo.sizeLate = 0; }
+});
+
+test('Kamera abgesteckt: open meldet es über onended', async () => {
+  nextTrack = track();
+  const cam = await new Camera().open();
+  let ended = 0;
+  cam.onended = () => ended++;
+  nextTrack.readyState = 'ended';
+  nextTrack.fire('ended');
+  assert.equal(ended, 1);
+  cam.close();
+});
+
+test('Kamera nach dem Neuanstecken wiederfinden: ID, sonst Name, sonst keine', () => {
+  const cam = (deviceId, label, kind = 'videoinput') => ({ deviceId, label, kind });
+  const list = [cam('mic', 'Logitech StreamCam', 'audioinput'), cam('a', 'FaceTime HD-Kamera'), cam('b', 'Logitech StreamCam')];
+  assert.equal(findCamera(list, { id: 'b', label: 'Logitech StreamCam' }).deviceId, 'b');
+  // neue ID (anderer USB-Anschluss): über den Namen, nicht das Mikrofon gleichen Namens
+  assert.equal(findCamera(list, { id: 'alt', label: 'Logitech StreamCam' }).deviceId, 'b');
+  // noch nicht wieder angesteckt: keine andere Kamera nehmen
+  assert.equal(findCamera(list.slice(0, 2), { id: 'b', label: 'Logitech StreamCam' }), null);
+  // zwei gleiche Kameras: dieselbe Nummer wie vorher
+  const two = [cam('x', 'Logitech StreamCam'), cam('y', 'Logitech StreamCam')];
+  assert.equal(findCamera(two, { id: 'gone', label: 'Logitech StreamCam', index: 1 }).deviceId, 'y');
+  assert.equal(findCamera([], { id: 'b' }), null);
+  assert.equal(findCamera(list, {}), null);
+});
+
+test('Neue Texte: Kamera getrennt', async () => {
+  const { tr, setLang } = await import('../src/shared/i18n.js');
+  setLang('en');
+  assert.match(tr('Kamera getrennt. Sobald sie wieder angesteckt ist, wird sie automatisch verbunden.'), /reconnect automatically/);
+  assert.equal(tr('Kamera wieder verbunden.'), 'Camera reconnected.');
+  setLang('de');
 });

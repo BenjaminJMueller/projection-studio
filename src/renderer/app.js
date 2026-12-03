@@ -4,6 +4,7 @@ import { newProject, migrateProject, groupLabel, groupsOf, addProjector, addOutp
 import { LENS_PRESETS, PROJECTOR_DB, OFFSET_FORMATS, offsetToBelow, lensFor, nativeOf, IMAGE_MODES } from '../core/lenses.js';
 import { projectPoint, suggestNextImageRegion, manualWeight, visibleImageRect, clampToVisible } from '../core/solver.js';
 import { exportProjector } from '../core/export.js';
+import { planSolution, planFromSolution, rotatePlan, shownPose } from '../core/plan.js';
 import { View3D } from './view3d.js';
 import { Preview } from './preview.js';
 import { computeBlendMasks, blendPreview } from './blend.js';
@@ -56,6 +57,7 @@ const S = {
   videoInfo: null,
   calTab: 'points', // 'points' | 'warp'
   outStats: {},
+  thumbs: {}, // outputId -> { url, w, h, at }  kleine Vorschau der Ausgänge
   activeHandle: null,
   activePin: null,
   cluster: { role: 'solo', id: '', name: '', clients: [], status: null, masters: [] },
@@ -341,6 +343,23 @@ function showSuggest() {
   const p = active();
   return S.mode === 'calibrate' && (enabledPoints(p) < 6 || !isGood(S.results[p.id]?.quality));
 }
+/** Beschriftung oben links in der Vorschau: was man dort sieht. */
+const PREVIEW_LABELS = {
+  points: ['Projektorbild: Kanten des 3D-Modells aus Sicht des Projektors', 'Das Bild dieses Projektors (Signal in voller Größe): weiße Linien sind die Kanten des 3D-Modells, so wie der Projektor sie mit der aktuellen Lösung zeigen würde. Kreuze sind die Kalibrierpunkte, der blaue Kreis schlägt die Stelle für den nächsten Punkt vor. Abgedunkelt: Teil des Signals, den der Projektor im Bildmodus abschneidet.'],
+  none: ['Projektorbild: noch ohne Lösung (ab 4 Punkten)', 'Das Bild dieses Projektors (Signal in voller Größe). Ab 4 Punkten erscheinen hier die Kanten des 3D-Modells aus Sicht des Projektors. Der blaue Kreis schlägt die Stelle für den nächsten Punkt vor.'],
+  warp: ['Projektorbild: Gitter der Feinkorrektur', 'Verzerrungsgitter und freie Punkte der Feinkorrektur im Bild dieses Projektors.'],
+  blend: ['Projektorbild: berechnete Überblendmaske', 'Berechnete Helligkeitsmaske dieses Projektors: dunkel, wo andere Projektoren die Fläche mit abdecken.'],
+  masks: ['Projektorbild: eigene Masken', 'Eigene weiche Masken dieses Projektors.'],
+};
+function previewLabel(p, mode) {
+  const [text, tip] = PREVIEW_LABELS[mode === 'points' && !p.solution ? 'none' : mode] || PREVIEW_LABELS.points;
+  const l = $('#previewLabel');
+  if (l.dataset.k === text) return;
+  l.dataset.k = text;
+  l.textContent = tr(text);
+  l.dataset.tip = tr(tip);
+}
+
 function previewMode() {
   if (warpEditing()) return 'warp';
   if (S.mode === 'blend') return S.activeMaskId ? 'masks' : 'blend';
@@ -368,6 +387,7 @@ function refresh(light = false) {
     renderCalibrate();
     renderGuide();
     renderLegend();
+    renderMonitor();
     renderDocState();
     renderTransport();
     if (A().enabled) syncAudio();
@@ -378,6 +398,7 @@ function refresh(light = false) {
     view.update(S.project, S.activeId, S.activePointId, S.pendingRepick, showSuggest() ? S.results[S.activeId]?.candidates : null);
     preview.mode = previewMode();
     preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, blendImg: preview.mode === 'blend' ? blendPreviewFor(active()) : null });
+    previewLabel(active(), preview.mode);
     $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', {}, `${active().resolution[0]} × ${active().resolution[1]}`));
     $('#btnUndo').disabled = !undoStack.length;
     $('#btnRedo').disabled = !redoStack.length;
@@ -389,7 +410,7 @@ function refresh(light = false) {
 let blendPrev = { key: '', canvas: null };
 function blendPreviewFor(p) {
   if (!S.model || !p?.solution || !p.enabled) return null;
-  const key = `${p.id}|${p.resolution}|${paramKey(S.project.blend)}|${JSON.stringify(p.masks || [])}|${geometryKey(S.project)}`;
+  const key = `${p.id}|${p.resolution}|${paramKey(S.project.blend, S.project.view)}|${JSON.stringify(p.masks || [])}|${geometryKey(S.project)}`;
   if (key !== blendPrev.key) blendPrev = { key, canvas: blendPreview(S.model, S.project, p) };
   return blendPrev.canvas;
 }
@@ -399,7 +420,8 @@ const QUAD_SHORT = ['oben links', 'oben rechts', 'unten links', 'unten rechts'];
 const indexOf = (p) => S.project.projectors.indexOf(p);
 const displayName = (p) => (/^P\d+$/.test(p.name) ? tr(`Projektor ${p.name.slice(1)}`) : p.name);
 const enabledPoints = (p) => p.points.filter((x) => x.enabled && x.world && x.image).length + (p.autoPoints?.length || 0);
-const QUALITY_TEXT = { 'sehr gut': 'Sitzt sehr gut', gut: 'Sitzt gut', 'vorläufig': 'Erste Lösung', unsicher: 'Noch unsicher' };
+// Einordnung des Reprojektionsfehlers (siehe qualityGrade im Solver)
+const QUALITY_TEXT = { 'sehr gut': 'Sehr genau', gut: 'Genau', 'vorläufig': 'Vorläufig, weniger als 5 Punkte oder mehrdeutig', unsicher: 'Ungenau, Punkte prüfen' };
 const isGood = (q) => q === 'sehr gut' || q === 'gut';
 
 function outputLabel(p) {
@@ -522,7 +544,7 @@ function statusOf(p) {
   const n = enabledPoints(p);
   const q = S.results[p.id]?.quality;
   if (!p.enabled) return { cls: '', node: 'aus' };
-  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: `Kalibriert, ${nf(p.solution.rms)} px Abweichung` };
+  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: `Kalibriert, Reprojektionsfehler ${nf(p.solution.rms)} px` };
   if (p.solution) return { cls: 'warn', node: ic('alert', 16), tip: QUALITY_TEXT[q] || 'Unsicher' };
   return { cls: '', node: n ? `${n} / 4` : '' };
 }
@@ -1016,6 +1038,8 @@ function renderSetup() {
       r('Montage', select([['auto', 'Automatisch'], ['normal', 'Achse unter dem Bild'], ['flipped', 'Achse über dem Bild']], p.mountMode, (v) => set(() => { p.mountMode = v; }, true)),
         { tip: 'Kurzdistanz-Beamer projizieren komplett auf eine Seite der Objektivachse. Je nach Menü-Einstellung (Decke/Tisch) liegt sie über oder unter dem Bild. Automatisch prüft beides.' }),
     ),
+    gtitle('Planung', infoBtn('Position und Winkel von Hand vorgeben, um den Aufbau vorab im 3D-Modell zu sehen: Bildfläche und Überschneidungen mit den anderen Projektoren. Gilt nur, solange der Projektor nicht kalibriert ist. Danach zeigt das Modell die Kalibrierung, die Planung bleibt als gestrichelter Umriss zum Vergleich. Kalibrierung, Überblendung, Ausgänge und Export verändert die Planung nicht. Bei einem Spiegel zählt das Spiegelbild des Objektivs, also die Stelle hinter dem Spiegel.')),
+    group(...planRows(p)),
     S.project.projectors.length > 1 ? el('div', { class: 'act' }, el('span', { class: 'hint' }, S.confirmRemove === p.id ? 'Punkte, Warp und Masken gehen verloren.' : ''),
       el('button', { class: `btn ${S.confirmRemove === p.id ? 'danger' : ''}`, id: 'btnRemoveProj', onclick: () => removeProjector(p) }, S.confirmRemove === p.id ? 'Wirklich entfernen' : 'Projektor entfernen …')) : null,
     more('setupAdv', 'TouchDesigner-Namen',
@@ -1024,6 +1048,51 @@ function renderSetup() {
         r('Render', input(p.tdRender, (v) => { p.tdRender = v; markDirty(); }), { tip: 'Name des Render TOP, hinter den die Maske gehängt wird' }),
       )),
   );
+}
+
+/**
+ * Planung: Position und Winkel von Hand (p.plan, siehe core/plan.js). Ändert nie p.solution
+ * und startet keine Kalibrierung, nur die 3D-Ansicht zeigt sie.
+ */
+function planRows(p) {
+  const pl = p.plan;
+  const setPlan = (v) => { pushUndo(); p.plan = v; markDirty(); refresh(); };
+  const defaultPlan = () => {
+    if (p.solution) return planFromSolution(p.solution);
+    const c = S.model?.center, y = S.model?.box.min.y;
+    return { center: [c?.x || 0, (y ?? 0) - 1, c?.z || 0].map((v) => Math.round(v * 100) / 100), yaw: 0, pitch: 60, roll: 0 };
+  };
+  const rows = [r('Position planen', switchCtl(!!pl, (v) => setPlan(v ? defaultPlan() : null), { id: 'swPlan' }),
+    { sub: pl ? (p.solution ? 'Kalibriert: im Modell gilt die Kalibrierung, die Planung ist gestrichelt.' : null) : 'Aus: nur die Kalibrierung zählt' })];
+  if (!pl) return rows;
+  const num = (v) => Number(String(v).replace(',', '.'));
+  const m = (v) => { const t = Math.round(v * 1000) / 1000; return t.toFixed(Math.abs(t * 100 - Math.round(t * 100)) > 1e-6 ? 3 : 2); };
+  const axis = (k, name) => input(m(pl.center[k]), (v) => { const x = num(v); if (Number.isFinite(x)) setPlan({ ...pl, center: pl.center.map((c, i) => (i === k ? x : c)) }); }, 'text', { inputmode: 'decimal', 'aria-label': `Geplant ${name} in Metern`, stepper: 0.01 });
+  const angle = (k, label, tip, min = -180, max = 180) => r(label, input(String(Math.round((pl[k] || 0) * 10) / 10), (v) => { const x = num(v); if (Number.isFinite(x)) setPlan({ ...pl, [k]: Math.max(min, Math.min(max, x)) }); }, 'text', { inputmode: 'decimal', 'aria-label': `${label} in Grad`, stepper: 1, min, max, style: 'width:72px' }), { tip });
+  const lens = lensFor(p, S.project);
+  const others = S.project.projectors.filter((x) => x !== p && shownPose(x, S.project));
+  const pivot = [S.model?.center.x || 0, 0, S.model?.center.z || 0];
+  rows.push(
+    el('div', { class: 'r stack' }, el('div', { class: 'lbl' }, el('span', {}, 'Position (m)'), infoBtn('Lage des Objektivs im Modell. Pfeile rechts oder ↑/↓ im Feld: 1 cm je Schritt, mit ⇧ 10 cm, mit ⌥ (Alt) 1 mm.')),
+      el('div', { class: 'ctl' }, el('div', { class: 'pair' }, el('span', {}, 'X'), axis(0, 'X'), el('span', {}, 'Y'), axis(1, 'Y'), el('span', {}, 'Z'), axis(2, 'Z')))),
+    angle('yaw', 'Richtung (°)', 'Wohin die Objektivachse waagerecht zeigt. 0° = entlang +Z, 90° = entlang +X.'),
+    angle('pitch', 'Neigung (°)', '0° = waagerecht, 90° = senkrecht nach oben, negativ = nach unten.', -90, 90),
+    angle('roll', 'Drehung (°)', 'Drehung des Bildes um die Objektivachse.'),
+    r('Wurfverhältnis', input(String(pl.throw || lens.throwNominal), (v) => { const x = num(v); if (x > 0) setPlan({ ...pl, throw: x }); }, 'text', { inputmode: 'decimal', 'aria-label': 'Geplantes Wurfverhältnis', stepper: 0.01, min: 0.1, max: 10, style: 'width:72px' }),
+      { tip: `Abstand geteilt durch Bildbreite. ${lens.throwMin.toFixed(2).replace('.', ',')} bis ${lens.throwMax.toFixed(2).replace('.', ',')} bei diesem Projektor-Typ. Die Lage der Objektivachse kommt aus Projektor-Typ und Montage.` }),
+    others.length || p.solution ? r('Übernehmen von', select([['', 'Wählen …'], ...(p.solution ? [[p.id, 'Eigene Kalibrierung']] : []), ...others.map((x) => [x.id, `${displayName(x)} (${x.solution ? 'kalibriert' : 'geplant'})`])], '', (id) => {
+      const src = S.project.projectors.find((x) => x.id === id);
+      const s = src && shownPose(src, S.project);
+      if (s) setPlan(planFromSolution(s));
+    }, { id: 'selPlanFrom', 'aria-label': 'Übernehmen von' }), { tip: 'Position und Winkel eines anderen Projektors als Startwert nehmen, z. B. vom kalibrierten Nachbarn. Danach um die Modellmitte drehen.' }) : null,
+    r('Um Modellmitte drehen', el('div', { style: 'display:flex;gap:6px' },
+      el('button', { class: 'btn', id: 'btnPlanRotL', onclick: () => setPlan(rotatePlan(pl, -90, pivot)) }, '−90°'),
+      el('button', { class: 'btn', id: 'btnPlanRotR', onclick: () => setPlan(rotatePlan(pl, 90, pivot)) }, '+90°')),
+      { tip: 'Dreht Position und Richtung um die senkrechte Achse durch die Mitte des Modells. Praktisch bei Projektoren, die rings um eine Säule stehen.' }),
+    !p.solution ? r('Für die Kalibrierung', el('button', { class: 'btn', id: 'btnPlanPrior', onclick: () => { pushUndo(); p.positionPrior = { center: [...pl.center], sigma: 0.5 }; scheduleSolve(p); markDirty(); refresh(); toast('Geplante Position als Standort vorgegeben (± 50 cm)'); } }, 'Als Standort vorgeben'),
+      { tip: 'Übernimmt die geplante Position als ungefähren Standort unter „Kalibrieren“. Die Kalibrierung verwirft dann Lösungen, die weit davon entfernt liegen.' }) : null,
+  );
+  return rows;
 }
 
 /** Bildmodus am Projektor, nur wenn Signal und Panel nicht gleich sind (z. B. 1080p auf 1280 × 800). */
@@ -1146,8 +1215,8 @@ function statusCard(p) {
     const good = isGood(res.quality);
     cls = good ? 'ok' : 'warn';
     mark = ic(good ? 'check' : 'alert', 16);
-    head = QUALITY_TEXT[res.quality] || 'Berechnet';
-    sub = `Abweichung ${nf(s.rms)} px · Position ± ${nf(s.sigmaCenter * 100, 0)} cm`;
+    head = `Reprojektionsfehler ${nf(s.rms)} px (RMS)`;
+    sub = `${tr(QUALITY_TEXT[res.quality] || 'Berechnet')} · ${tr(`Projektorposition ± ${nf(s.sigmaCenter * 100, 0)} cm`)}`;
   } else if (n >= 4) {
     mark = String(n); head = 'Rechnet …'; sub = res.message || '';
   } else {
@@ -1426,6 +1495,12 @@ function renderLegend() {
       f ? el('span', {}, el('i', { class: 'sw off' }), 'Ausgeblendet (Bogenseiten)') : null,
     );
   }
+  if (S.model && S.mode === 'setup' && view.showFrustums) {
+    const planned = S.project.projectors.some((x) => x.enabled && !x.solution && x.plan);
+    const cmp = !!(p.solution && p.plan);
+    if (!planned && !cmp) return g.replaceChildren();
+    return g.replaceChildren(el('span', {}, el('i', { class: 'sw dash' }), planned ? 'Gestrichelt: geplant, noch nicht kalibriert' : 'Gestrichelt: Planung zum Vergleich'));
+  }
   if (!S.model || S.mode !== 'calibrate' || warpEditing()) return g.replaceChildren();
   const errs = (p.solution?.errors || []).filter((e) => typeof e.id === 'number' && p.points.find((x) => x.id === e.id)?.enabled);
   const bad = errs.some((e) => e.error >= 8), warn = errs.some((e) => e.error >= 3 && e.error < 8);
@@ -1450,9 +1525,11 @@ function renderBlend() {
     el('span', { class: 'pid' }, ic('blend', 13)),
     el('span', { class: 'nm' }, x.name, el('span', { class: 'sub' }, `${x.mode === 'hide' ? 'Blendet aus' : 'Zeigt nur diesen Bereich'} · ${x.closed ? `${x.points.length} Ecken` : 'wird gezeichnet'}`)),
     el('span', {}), el('span', {})));
+  const v = S.project.view;
   put('#paneBlend', 
     gtitle('Überblendung'),
     group(
+      r('Auf den Projektoren', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkBlendShowMask' }), { sub: 'Überblendung und eigene Masken anwenden' }),
       r('Weich überblenden', switchCtl(b.auto, (v) => set('auto', v)), { tip: 'Wo sich Projektoren überlappen, wird weich übergeblendet. Gewichtet nach Abstand zum eigenen Bildrand.' }),
       r('Breite', rangeCtl(b.width, 0.05, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('width'), (v) => set('width', v), 5), { cls: b.auto ? '' : 'dim' }),
       r('Gamma', input(b.gamma, (v) => set('gamma', Math.min(3, Math.max(1, v))), 'number', { step: 0.1, min: 1, max: 3, style: 'width:72px', 'aria-label': 'Gamma' }), { tip: 'Gamma der Beamer, meist 2,2. Verhindert dunkle oder helle Streifen in der Überblendung.' }),
@@ -1515,6 +1592,7 @@ function renderOutput() {
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
       r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { sub: 'Überblendung und eigene Masken' }),
+      r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model ? (S.model.wallTriangles ? 'Nur Decke und Gewölbe bekommen Bild' : 'Keine Wände im Modell erkannt') : 'Senkrechte Flächen bleiben dunkel', tip: 'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Mehrere Videos laufen nacheinander, die Reihenfolge lässt sich durch Ziehen ändern. Alle Ausgänge laufen synchron.')),
     playbackGroup(),
@@ -1706,7 +1784,7 @@ function playbackGroup() {
           list.length > 1 ? iconBtn('next', 'Nächstes Video', () => step(1)) : null,
           iconBtn('restart', 'Von vorn', () => setPlay('restart'))),
         el('div', { class: 'ctl' }, el('span', { class: 'muted', id: 'playPos' }, posText()))),
-      r('Abbildung', select([['top', 'Draufsicht'], ['uv', 'Modell-UV']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
+      r('Abbildung', select([['uv', 'Modell-UV'], ['top', 'Draufsicht']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
         { tip: 'Draufsicht legt das Video wie von oben gesehen über den Grundriss, Norden oben. Modell-UV nutzt die Texturkoordinaten aus dem 3D-Modell.' }),
       r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
         { tip: 'Dreht das Video auf allen Ausgängen, z. B. wenn es nach dem Umstecken oder durch die Lage des Modells auf dem Kopf steht. Die Kalibrierung bleibt unverändert.' }),
@@ -1886,6 +1964,7 @@ function broadcast() {
       activeHandle: S.activeHandle,
       activePin: S.activePin,
       lang: getLang(),
+      thumbs: monitorWanted(),
       modelPath: S.project.model.path,
     });
   });
@@ -1928,6 +2007,7 @@ api.onOutputEvent((msg) => {
   if (msg.type === 'patternShown') return camcal.onShown(msg);
   if (msg.type === 'key') return handleKey(msg);
   if (msg.type === 'stats') { S.outStats[msg.outputId] = { ...msg, at: Date.now() }; return showOutStats(); }
+  if (msg.type === 'thumb') { S.thumbs[msg.outputId] = { url: msg.url, w: msg.w, h: msg.h, at: Date.now() }; return renderMonitor(); }
   if (msg.type === 'pointer') {
     // Klick/Ziehen auf einem Projektor-Ausgang
     if (msg.projectorId !== S.activeId) {
@@ -2023,7 +2103,7 @@ function handleKey(e) {
 function layoutPreviewBig() {
   const pb = $('.preview-block');
   if (!S.previewBig) { pb.style.cssText = ''; return; }
-  const r = $('.stage').getBoundingClientRect(), pad = 16, cap = 34;
+  const r = $('.stage').getBoundingClientRect(), pad = 16, cap = 52;
   const w = Math.min(r.width - 2 * pad, ((r.height - 2 * pad - cap) * 16) / 9);
   Object.assign(pb.style, { left: `${r.left + (r.width - w) / 2}px`, top: `${r.top + pad}px`, width: `${w}px` });
 }
@@ -2394,7 +2474,12 @@ $('#btnAddProj').onclick = () => {
 };
 $('#btnPlayTb').onclick = () => togglePlay();
 $('#btnFocus').onclick = () => view.focus();
-document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
+document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => {
+  // Beim Überblenden will man die Masken auf den Projektoren sehen, nicht nur in der Vorschau.
+  // Bisher musste dafür erst unter „Ausgabe“ „Masken anwenden“ eingeschaltet werden (Praxistest).
+  if (b.dataset.mode === 'blend' && S.mode !== 'blend' && !S.project.view.showMask) { S.project.view.showMask = true; markDirty(); }
+  setMode(b.dataset.mode);
+}; });
 document.querySelectorAll('#viewMode button').forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll('#viewMode button').forEach((x) => x.classList.toggle('on', x === b));
@@ -2414,6 +2499,54 @@ toolToggle('#tglMouse', () => !!S.project.view.mouseFollow, (v) => {
   markDirty();
   toast(v ? (S.openOutputs.size ? 'Maus springt zum gewählten Punkt am Projektor' : 'Maus springt zum gewählten Punkt, sobald die Ausgänge geöffnet sind') : 'Maus bleibt, wo sie ist');
 });
+
+// ------------------------------------------------------------------ Ausgänge live (kleine Vorschau)
+// Die Ausgabefenster schicken nur dann kleine Bilder, wenn diese Vorschau an ist und Ausgänge laufen.
+// Die Einstellung gehört zum Rechner, nicht zum Projekt.
+let monitorOn = true, monitorBig = false;
+try { monitorOn = localStorage.getItem('kalib.monitor') !== '0'; monitorBig = localStorage.getItem('kalib.monitorBig') === '1'; } catch { /* egal */ }
+function monitorWanted() { return monitorOn && outputsOn(); }
+/** Ausgänge, die gerade Bild liefern: eigene Fenster und, als Hauptrechner, die der Ausgaberechner. */
+function liveOutputs() {
+  return S.project.outputs.filter((o) => (isRemote(o) ? S.remoteOn && o.hostDisplay != null : o.displayId != null && S.openOutputs.has(o.displayId)));
+}
+function renderMonitor() {
+  const box = $('#outMonitor');
+  const list = monitorWanted() ? liveOutputs() : [];
+  if (!list.length) { if (!box.hidden) { box.hidden = true; box.replaceChildren(); } S.thumbs = {}; return; }
+  box.hidden = false;
+  box.classList.toggle('big', monitorBig);
+  const key = list.map((o) => `${o.id}:${o.name}`).join('|') + getLang();
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.replaceChildren(...list.map((o) => el('figure', { 'data-out': o.id, 'data-tip': tr(monitorBig ? 'Klicken: wieder klein' : 'Klicken: größer'), onclick: () => {
+      monitorBig = !monitorBig;
+      try { localStorage.setItem('kalib.monitorBig', monitorBig ? '1' : '0'); } catch { /* egal */ }
+      box.dataset.key = '';
+      renderMonitor();
+    } },
+    el('div', { class: 'frame' }, el('span', { class: 'wait' }, tr('wartet …'))),
+    el('figcaption', {}, el('span', {}, o.name || o.id), el('span', {})))));
+  }
+  for (const o of list) {
+    const f = box.querySelector(`figure[data-out="${CSS.escape(o.id)}"]`), t = S.thumbs[o.id];
+    if (!f || !t) continue;
+    let img = f.querySelector('img');
+    if (!img) { img = el('img', { alt: '' }); f.querySelector('.frame').replaceChildren(img); }
+    if (img.getAttribute('src') !== t.url) img.src = t.url;
+    f.querySelector('.frame').style.aspectRatio = `${t.w} / ${t.h}`;
+    f.querySelector('figcaption span:last-child').textContent = `${t.w} × ${t.h}`;
+  }
+}
+toolToggle('#tglMonitor', () => monitorOn, (v) => {
+  monitorOn = v;
+  try { localStorage.setItem('kalib.monitor', v ? '1' : '0'); } catch { /* egal */ }
+  if (!v) S.thumbs = {};
+  broadcast();
+  if (v && !outputsOn()) toast('Die Vorschau erscheint, sobald die Projektoren eingeschaltet sind.');
+});
+{ const b = $('#tglMonitor'); b.classList.toggle('on', monitorOn); b.setAttribute('aria-pressed', String(monitorOn)); }
+
 /** Schalter, deren Zustand im Projekt steht (ändert sich auch durch Laden und Rückgängig). */
 function syncToolToggles() {
   for (const [id, on] of [['#tglVertices', S.project.view.showVertices !== false], ['#tglMouse', !!S.project.view.mouseFollow]]) {

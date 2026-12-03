@@ -6,7 +6,7 @@ Projection Studio ist ein Werkzeug für 3D-Projection-Mapping auf macOS und Wind
 
 ![Kalibrieren](docs/screenshots/02-kalibriert.png)
 
-> Beta: Projection Studio ist an einem konkreten Aufbau entstanden und dort erprobt, auf anderen Systemen aber noch wenig. Fehler und Lücken sind wahrscheinlich, siehe [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen). Wenn es trotzdem jemandem bei einem eigenen Projekt weiterhilft, freue ich mich.
+> Beta: Projection Studio ist [mit KI entwickelt](#mit-ki-entwickelt), an einem konkreten Aufbau entstanden und dort erprobt, auf anderen Systemen aber noch wenig. Fehler und Lücken sind wahrscheinlich, siehe [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen). Wenn es trotzdem jemandem bei einem eigenen Projekt weiterhilft, freue ich mich.
 
 Herunterladen: [macOS (.dmg, auf der Seite der neuesten Version)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, Installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, ohne Installation (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [Hinweise zur Installation](#installation)
 
@@ -94,6 +94,8 @@ Unter *Bildschirme* bekommt jeder HDMI-Ausgang einen Bildschirm und eine Aufteil
 
 Bekommt ein Projektor ein Signal, das nicht zu seinem Panel passt (z. B. 1920 × 1080 an einem Panel mit 1280 × 800), erscheint die Einstellung *Bildmodus*. Sie muss dem Menü des Projektors (Seitenverhältnis) entsprechen: *Normal / 16:9* zeigt das ganze Signal mit Rand, *Zoom* füllt das Panel und schneidet seitlich ab, *Nativ* zeigt die Pixel 1:1 und schneidet rundum ab. Kalibrierung, 3D-Ansicht, Vorschau und Überblendung rechnen mit dem tatsächlich sichtbaren Ausschnitt. Ein gestrecktes Bild (*Voll*) wird nicht unterstützt, weil die Pixel dann nicht mehr quadratisch sind.
 
+Unter *Planung* lassen sich Position (X, Y, Z in Metern), Richtung, Neigung, Drehung und Wurfverhältnis eines Projektors von Hand vorgeben, bevor er aufgebaut oder kalibriert ist. Das 3D-Modell zeigt dann seine Bildfläche und die Überschneidungen mit den anderen Projektoren, der Umriss ist gestrichelt. *Übernehmen von* nimmt die Werte eines anderen Projektors als Start, *Um Modellmitte drehen* dreht sie um 90°, praktisch bei Projektoren rings um eine Säule. Die Planung steht getrennt von der Kalibrierung: Sobald ein Projektor kalibriert ist, gilt im Modell die Kalibrierung, die Planung bleibt nur als blasser Umriss zum Vergleich. Kalibrierung, Überblendung, Ausgänge und Export ändert sie nicht. *Als Standort vorgeben* übernimmt die geplante Position als ungefähren Standort für die Kalibrierung. Bei einem Spiegel zählt wie beim Standort das Spiegelbild des Objektivs.
+
 ### 2. Kalibrieren
 
 Für jeden Projektor werden Punkte gesetzt, die im Modell und im Raum dieselbe Stelle zeigen. Die möglichen Punkte, also Ecken und Grate des Modells, an denen ein Klick einrastet, sind in der 3D-Ansicht als kleine weiße Punkte zu sehen. Mit gedrückter Alt-Taste lässt sich auch eine freie Stelle wählen.
@@ -112,7 +114,7 @@ Aus allen kalibrierten Projektoren entstehen Masken: weiche Übergänge, wo sich
 
 ### 4. Ausgabe
 
-Die Ausgänge öffnen sich als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Testbilder (Kanten, Raster, Weiß, Nummer) helfen beim Prüfen. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
+Die Ausgänge öffnen sich als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Testbilder (Kanten, Raster, Weiß, Nummer) helfen beim Prüfen. *Wände ausblenden* lässt alle senkrechten Flächen des Modells (Wände, Seiten der Bögen) schwarz, in jedem Testbild und im Video, auch ohne Masken. So bekommt nur die Decke Bild. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
 
 <p>
   <img src="docs/screenshots/04-blending.png" width="49%" alt="Überblenden">
@@ -242,6 +244,12 @@ Projektion_Px → Blend_Px (× Maske_Px) → Fein_Px (GLSL TOP) → …
 Läuft das Skript ein zweites Mal, aktualisiert es nur, was schon da ist.
 
 Für die Live-Verbindung braucht es in TouchDesigner einen OSC In DAT auf Port 7000 mit `osc_callbacks.py` als Callbacks DAT. Wie genau, steht oben in der Datei. In der App dann unter *Ausgabe* „Live senden“ einschalten. Ab da landet jede Änderung sofort auf den Kameras.
+
+## Mit KI entwickelt
+
+Projection Studio ist mit künstlicher Intelligenz entstanden. Programmcode, Tests und Dokumentation hat [Claude Code](https://claude.com/claude-code) geschrieben, ein KI-Programmierwerkzeug von Anthropic. Von mir kommen die Idee, die Anforderungen aus der Lehre, die Vorgaben zur technischen Umsetzung und die Gestaltung der Bedienung. Ich habe beschrieben, was das Werkzeug können soll und wie es umgesetzt werden soll, Zwischenstände ausprobiert, Projektoren am realen Aufbau damit kalibriert und Änderungen angefordert.
+
+Jede Änderung läuft durch dieselben automatischen Tests (siehe [Entwickeln](#entwickeln)), auf macOS, Windows und Linux, und neue Stände werden am echten Aufbau unter einer gewölbten Decke ausprobiert. Änderungen der KI sind in der Versionsgeschichte als Co-Autor gekennzeichnet. Wer einen Fehler findet, schreibt am besten ein [Issue](https://github.com/BenjaminJMueller/projection-studio/issues).
 
 ## Entwickeln
 

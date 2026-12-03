@@ -335,6 +335,10 @@ body:not(.preview-big) #preview2d { cursor: zoom-in; }
 /* immer sichtbar, mit Beschriftung: die kleine Ansicht ist nur zum Ansehen, bearbeitet wird groß */
 .preview-big-btn { position: absolute; top: 8px; right: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 5px; width: auto; height: 26px; padding: 0 10px 0 8px; border-radius: 13px; background: rgba(0,0,0,.62); color: #fff; font-size: 12px; font-weight: 600; opacity: .95; transition: background .15s, opacity .15s; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 0 0 0.5px rgba(255,255,255,.28); }
 .preview-big-btn svg { flex: none; }
+/* was die Vorschau zeigt, unter dem Namen; Erklärung beim Überfahren */
+.preview-label { margin: -2px 2px 2px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help; }
+.preview-label:empty { display: none; }
+body.preview-big .preview-label { color: rgba(255,255,255,.75); text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .preview-wrap:hover .preview-big-btn { background: var(--accent); opacity: 1; }
 .preview-wrap .preview-big-btn:hover { opacity: 1; background: var(--accent); }
 .preview-big-btn:active { background: rgba(0,0,0,.8); }
@@ -621,10 +625,23 @@ input.switch:checked:hover { filter: brightness(1.1); }
 .legend3d { position: absolute; left: 14px; bottom: 16px; display: flex; flex-direction: column; gap: 5px; padding: 8px 12px; border-radius: 10px; font-size: 11px; color: #f2f2f4;
   background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.12); pointer-events: none; max-width: 220px; }
 .legend3d:empty { display: none; }
+/* Ausgänge live: kleine Vorschau der HDMI-Ausgänge, oben rechts unter der Werkzeugleiste */
+.out-monitor { position: absolute; right: 12px; top: 50px; display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 10px;
+  background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.12); max-height: calc(100% - 66px); overflow-y: auto; }
+.out-monitor[hidden] { display: none; }
+.out-monitor figure { margin: 0; cursor: zoom-in; }
+.out-monitor.big figure { cursor: zoom-out; }
+.out-monitor .frame { width: 192px; aspect-ratio: 16 / 9; border-radius: 4px; background: #000; overflow: hidden; display: grid; place-items: center; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.18); }
+.out-monitor.big .frame { width: 384px; }
+.out-monitor img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.out-monitor .wait { font-size: 11px; color: rgba(235,235,245,0.5); }
+.out-monitor figcaption { font-size: 11px; color: #f2f2f4; margin-top: 4px; display: flex; justify-content: space-between; gap: 8px; }
+.out-monitor figcaption span:last-child { color: rgba(235,235,245,0.55); font-variant-numeric: tabular-nums; }
 .legend3d > span { display: flex; align-items: center; gap: 8px; }
 .legend3d .sw { width: 12px; height: 12px; border-radius: 3px; opacity: 0.8; flex: none; }
 .legend3d .sw.zone { background: repeating-linear-gradient(-45deg, rgba(255,255,255,.75) 0 2px, rgba(120,120,128,.9) 2px 4px); opacity: 1; }
 .legend3d .sw.seam { height: 2px; border-radius: 1px; background: #fff; opacity: 1; }
+.legend3d .sw.dash { height: 0; border-radius: 0; background: none; border-top: 2px dashed rgba(255,255,255,.85); opacity: 1; }
 .legend3d .sw.off { background: #3a3a3e; opacity: 1; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,.25); }
 .legend3d .ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; flex: none; }
 .legend3d .ring.bad { border-color: #ff5a52; }

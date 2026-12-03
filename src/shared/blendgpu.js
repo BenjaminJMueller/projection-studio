@@ -7,7 +7,7 @@
 // Teuer ist nur, was sich selten ändert (Tiefenbilder, Referenzhelligkeit): das hängt nur an der
 // Kalibrierung und wird zwischengespeichert. Die Regler wirken direkt auf Uniforms, also in Echtzeit.
 import * as THREE from 'three';
-import { applySolutionToCamera, viewProjMatrix } from './scene.js';
+import { applySolutionToCamera, viewProjMatrix, wallMaterial } from './scene.js';
 import { lensFor } from '../core/lenses.js';
 
 // Ein Tiefenbild je Projektor belegt eine Textureinheit; 16 haben alle üblichen GPUs.
@@ -24,9 +24,16 @@ export function geometryKey(project) {
   return JSON.stringify(blendProjectors(project).map((p) => [p.id, solKey(p.solution), lensFor(p, project).visible || [1, 1]]));
 }
 /** Schlüssel für die Regler (ändert sich beim Ziehen). */
-export function paramKey(b) {
-  return JSON.stringify([b.auto, b.width, b.gamma, b.brightness, b.brightnessStrength, b.tiltFilter, b.maxTilt, b.incFilter, b.maxIncidence]);
+export function paramKey(b, view = {}) {
+  return JSON.stringify([b.auto, b.width, b.gamma, b.brightness, b.brightnessStrength, b.tiltFilter, b.maxTilt, b.incFilter, b.maxIncidence, !!view?.hideWalls]);
 }
+
+// Wände ausblenden: in der Maske schwarz, für die Referenzhelligkeit nur verdeckend, in der 3D-Ansicht dunkel
+const WALL = {
+  mask: new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }),
+  depth: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }),
+  viz: new THREE.MeshBasicMaterial({ color: 0x24272d, side: THREE.DoubleSide }),
+};
 
 function buildShader(n) {
   let decl = '';
@@ -43,7 +50,12 @@ function buildShader(n) {
         if (r.x < 1.0 && r.y < 1.0) {
           float d = texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r;
           float zf = linZ(ndc.z * 0.5 + 0.5), zd = linZ(d);
-          if (zf <= zd * 1.01 + uBias) {
+          // Beim Zeichnen aus Sicht des eigenen Projektors ist jedes Fragment per Tiefentest schon das
+          // vorderste. Der Vergleich mit dem (halb aufgelösten) Tiefenbild würde an Graten und Kanten
+          // fälschlich „verdeckt“ melden: helle oder dunkle Strichel in der Maske.
+          bool own = uMode != 2 && ${i} == uSelf;
+          if (own) selfIn = 1.0;
+          if (own || zf <= zd * 1.01 + uBias) {
             // Abstand zum Bildrand als Anteil der halben sichtbaren Breite bzw. Höhe
             float e = 1.0 - max(r.x, r.y);
             vec3 toP = uC${i} - vWorld; float dist = length(toP); vec3 dir = toP / dist;
@@ -90,6 +102,7 @@ function buildShader(n) {
         // Flächenfilter: steile Flächen (z. B. Seiten der Bögen) für alle Projektoren ausblenden
         float faceOk = uTiltOn > 0.5 ? smoothstep(uTiltCos - 0.05, uTiltCos + 0.05, abs(n.y)) : 1.0;
         float wSelf = 0.0, eSelf = 0.0, wSum = 0.0;
+        float selfIn = 0.0; // 1 = im sichtbaren Teil des eigenen Bildes (Bildmodus Zoom/Nativ schneidet ab)
         float W[${n}]; float E[${n}];
         ${body}
         if (uMode == 2) {
@@ -121,6 +134,9 @@ function buildShader(n) {
         if (eSelf > 0.0 && wSelf <= 1e-5) a = 0.0; // vom Filter ausgeschlossen
         float g = 1.0;
         if (uBright > 0.5 && eSelf > 0.0) g = mix(1.0, min(1.0, uEref / eSelf), uStrength);
+        // Außerhalb des sichtbaren Teils zeigt der Projektor nichts: schwarz statt unverändert,
+        // damit Vorschau und Export dort nichts vortäuschen.
+        if (selfIn < 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
         float o = pow(clamp(a * g, 0.0, 1.0), 1.0 / uGamma);
         o += uDither * (hash(gl_FragCoord.xy) - 0.5) / 255.0;
         gl_FragColor = vec4(vec3(o), 1.0);
@@ -145,7 +161,10 @@ export class BlendGPU {
     this.scene = new THREE.Scene();
     this.cam = new THREE.PerspectiveCamera();
     this.eref = null; // Referenzhelligkeit, null = noch nicht bestimmt
+    this.hideWalls = false;
   }
+
+  _wall(kind) { if (this.mesh) this.mesh.material = wallMaterial(this.mat, WALL[kind], this.model, this.hideWalls); }
 
   /** Gibt die Liste der beteiligten Projektoren zurück. */
   update(model, project, { eref = true } = {}) {
@@ -156,6 +175,8 @@ export class BlendGPU {
       this.gKey = gk;
       this._rebuild(project);
     }
+    const hide = !!project.view?.hideWalls;
+    if (hide !== this.hideWalls) { this.hideWalls = hide; this.eref = null; }
     if (this.mat) {
       const u = this.mat.uniforms;
       u.uWidth.value = Math.max(0.01, b.width ?? 0.3);
@@ -248,6 +269,7 @@ export class BlendGPU {
     const prevRT = r.getRenderTarget();
     const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
     u.uMode.value = 1;
+    this._wall('depth');
     const vals = [];
     this.projs.forEach((p, i) => {
       u.uSelf.value = i;
@@ -279,6 +301,7 @@ export class BlendGPU {
     if (i < 0 || !this.mat) return false;
     const r = this.r, u = this.mat.uniforms;
     u.uMode.value = 0;
+    this._wall('mask');
     u.uSelf.value = i;
     u.uDither.value = dither ? 1 : 0;
     applySolutionToCamera(this.cam, this.projs[i].solution, this.near, this.far);
@@ -298,7 +321,7 @@ export class BlendGPU {
   vizMaterial() {
     if (!this.mat) return null;
     this.mat.uniforms.uMode.value = 2;
-    return this.mat;
+    return wallMaterial(this.mat, WALL.viz, this.model, this.hideWalls);
   }
 
   dispose() { this._dispose(); }

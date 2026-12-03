@@ -6,7 +6,7 @@ Projection Studio is a tool for 3D projection mapping on macOS and Windows. It d
 
 ![Calibrate](docs/screenshots/02-kalibriert.png)
 
-> Beta: Projection Studio grew out of one specific installation and has been tried there, but hardly anywhere else. Bugs and gaps are likely, see [Features and limits](#features-and-limits). If it still helps someone with their own project, I'm glad.
+> Beta: Projection Studio was [developed with AI](#developed-with-ai), grew out of one specific installation and has been tried there, but hardly anywhere else. Bugs and gaps are likely, see [Features and limits](#features-and-limits). If it still helps someone with their own project, I'm glad.
 
 Download: [macOS (.dmg, on the latest release page)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, portable (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [installation notes](#installation)
 
@@ -96,6 +96,8 @@ Under *Displays*, each HDMI output gets a display and a layout, such as *2 × 2*
 
 If a projector receives a signal that does not match its panel (e.g. 1920 × 1080 on a 1280 × 800 panel), the *Image mode* setting appears. It has to match the projector's menu (aspect ratio): *Normal / 16:9* shows the whole signal with borders, *Zoom* fills the panel and crops the sides, *Native* shows the pixels 1:1 and crops all round. Calibration, 3D view, preview and blending use the part that is actually visible. A stretched image (*Full*) is not supported because the pixels are then no longer square.
 
+Under *Planning* you can set a projector's position (X, Y, Z in meters), direction, tilt, rotation and throw ratio by hand before it is set up or calibrated. The 3D model then shows its image area and the overlaps with the other projectors, with a dashed outline. *Copy from* takes another projector's values as a start, *Rotate around model center* turns them by 90°, handy for projectors around a column. The plan is stored separately from the calibration: once a projector is calibrated, the model shows the calibration and the plan stays only as a faint outline for comparison. It does not change calibration, blending, outputs or export. *Use as location* takes the planned position as the approximate location for calibration. With a mirror, as for the location, the mirror image of the lens counts.
+
 ### 2. Calibrate
 
 For each projector you set points that mark the same spot in the model and in the room. The possible points, i.e. corners and ridges of the model where a click snaps, are shown in the 3D view as small white dots. Hold Alt to pick a free spot instead.
@@ -114,7 +116,7 @@ Masks are created from all calibrated projectors: soft transitions where images 
 
 ### 4. Output
 
-The outputs open as borderless full-screen windows on the assigned displays. Test images (edges, grid, white, number) help with checking. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
+The outputs open as borderless full-screen windows on the assigned displays. Test images (edges, grid, white, number) help with checking. *Hide walls* keeps all vertical surfaces of the model (walls, sides of the arches) black, in every test image and in the video, even without masks, so only the ceiling receives an image. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
 
 <p>
   <img src="docs/screenshots/04-blending.png" width="49%" alt="Blend">
@@ -244,6 +246,12 @@ Projektion_Px → Blend_Px (× Maske_Px) → Fein_Px (GLSL TOP) → …
 Running the script a second time only updates what is already there.
 
 For the live link, TouchDesigner needs an OSC In DAT on port 7000 with `osc_callbacks.py` as its Callbacks DAT; details are at the top of that file. Then switch on *Live send* under *Output* in the app. From then on every change goes straight to the cameras.
+
+## Developed with AI
+
+Projection Studio was made with artificial intelligence. The code, tests and documentation were written by [Claude Code](https://claude.com/claude-code), an AI coding tool by Anthropic. The idea, the requirements from teaching, the directions for the technical implementation and the design of the interface come from me. I described what the tool should do and how it should be built, tried out intermediate versions, calibrated projectors with it on the real installation and asked for changes.
+
+Every change runs through the same automated tests (see [Development](#development)) on macOS, Windows and Linux, and new versions are tried out on the real installation under a vaulted ceiling. Changes made by the AI are marked as co-authored in the version history. If you find a bug, please open an [issue](https://github.com/BenjaminJMueller/projection-studio/issues).
 
 ## Development
 

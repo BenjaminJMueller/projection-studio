@@ -46,3 +46,23 @@ test('Playlist: Position auf Einträge abbilden, alte Projekte lesen', async () 
   assert.deepEqual(locate(items, 15), { index: 2, local: 5, start: 10 });
   assert.equal(startOf(items, 2), 10);
 });
+
+import { newProject, migrateProject } from '../src/shared/project.js';
+test('Abbildung: neue Projekte Modell-UV, bestehende behalten ihre Wahl und Kalibrierung', () => {
+  assert.equal(newProject().playback.mapping, 'uv');
+  assert.equal(migrateProject(JSON.parse(JSON.stringify(newProject()))).playback.mapping, 'uv');
+  // gespeichertes Projekt mit Draufsicht bleibt bei Draufsicht
+  const saved = newProject();
+  saved.playback.mapping = 'top';
+  saved.projectors[0].solution = { pos: [1, 2, 3], rot: [0, 0, 0], fov: 50 };
+  saved.projectors[0].points = [{ id: 1, world: [0, 1, 2], image: [10, 20] }];
+  const m = migrateProject(JSON.parse(JSON.stringify(saved)));
+  assert.equal(m.playback.mapping, 'top');
+  assert.deepEqual(m.projectors[0].solution, saved.projectors[0].solution);
+  assert.deepEqual(m.projectors[0].points, saved.projectors[0].points);
+  // ganz alte Projekte ohne Abbildung liefen mit Draufsicht
+  const old = newProject();
+  delete old.playback.mapping;
+  assert.equal(migrateProject(old).playback.mapping, 'top');
+  assert.equal(migrateProject({ ...newProject(), playback: undefined }).playback.mapping, 'top');
+});
