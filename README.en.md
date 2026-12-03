@@ -6,7 +6,7 @@ Projection Studio is a tool for 3D projection mapping on macOS and Windows. It d
 
 ![Calibrate](docs/screenshots/02-kalibriert.png)
 
-> Beta: Projection Studio grew out of one specific installation and has been tried there, but hardly anywhere else. Bugs and gaps are likely, see [Features and limits](#features-and-limits). If it still helps someone with their own project, I'm glad.
+> Beta: Projection Studio was [developed with AI](#developed-with-ai), grew out of one specific installation and has been tried there, but hardly anywhere else. Bugs and gaps are likely, see [Features and limits](#features-and-limits). If it still helps someone with their own project, I'm glad.
 
 Download: [macOS (.dmg, on the latest release page)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, portable (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe) · [installation notes](#installation)
 
@@ -233,6 +233,12 @@ Projektion_Px → Blend_Px (× Maske_Px) → Fein_Px (GLSL TOP) → …
 Running the script a second time only updates what is already there.
 
 For the live link, TouchDesigner needs an OSC In DAT on port 7000 with `osc_callbacks.py` as its Callbacks DAT; details are at the top of that file. Then switch on *Live send* under *Output* in the app. From then on every change goes straight to the cameras.
+
+## Developed with AI
+
+Projection Studio was made with artificial intelligence. The code, tests and documentation were written by [Claude Code](https://claude.com/claude-code), an AI coding tool by Anthropic. The idea, the requirements from teaching, the directions for the technical implementation and the design of the interface come from me. I described what the tool should do and how it should be built, tried out intermediate versions, calibrated projectors with it on the real installation and asked for changes.
+
+Every change runs through the same automated tests (see [Development](#development)) on macOS, Windows and Linux, and new versions are tried out on the real installation under a vaulted ceiling. Changes made by the AI are marked as co-authored in the version history. If you find a bug, please open an [issue](https://github.com/BenjaminJMueller/projection-studio/issues).
 
 ## Development
 
