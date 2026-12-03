@@ -152,9 +152,13 @@ await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '03b-einrichten.png') });
 
 // Überblenden: ohne Knopf, Vorschau und 3D-Ansicht folgen den Reglern sofort
+await win.evaluate(() => { window.__app.S.project.view.showMask = false; });
 await win.click('#modes button[data-mode=blend]');
 await win.waitForTimeout(600);
 {
+  // Praxistest: Überblendung war nur in der Vorschau zu sehen, am Ausgang erst nach „Masken anwenden“
+  if (!(await win.evaluate(() => window.__app.S.project.view.showMask))) errors.push('error: Überblenden schaltet die Masken am Ausgang nicht ein');
+  if (!(await win.isChecked('#chkBlendShowMask').catch(() => false))) errors.push('error: Schalter „Auf den Projektoren“ fehlt oder ist aus');
   // 3D-Ansicht zeigt die Überblendzonen (eigenes Material statt der Abdeckung)
   const viz = await win.evaluate(() => window.__app.view.mesh.material === window.__app.view.blendGPU?.mat);
   if (!viz) errors.push('error: 3D-Ansicht zeigt beim Überblenden keine Überblendzonen');
@@ -182,13 +186,31 @@ await win.waitForTimeout(250);
 await win.screenshot({ path: path.join(outDir, '04c-hilfe.png') });
 await win.click('#btnHelp');
 const blendUrl = await win.evaluate(() => window.__app.computeBlend().P1.canvas.toDataURL('image/png'));
+// Bildmodus Nativ: außerhalb des sichtbaren Teils (1280 × 800 in der Mitte) ist die Maske schwarz,
+// innen wirkt sie wie gewohnt, ohne helle Strichel an Graten (eigener Projektor ohne Tiefenvergleich).
+{
+  const r = await win.evaluate(() => {
+    const { S, computeBlend } = window.__app;
+    const p = S.project.projectors[0], prev = { mode: p.imageMode, lens: p.lens };
+    p.imageMode = 'native'; p.lens = 'db:epson-eb-535w';
+    const c = computeBlend().P1.canvas;
+    p.imageMode = prev.mode; p.lens = prev.lens;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let outside = 0, inside = 0, n = 0;
+    for (let y = 0; y < c.height; y += 4) for (let x = 0; x < c.width; x += 4) {
+      const v = d[(y * c.width + x) * 4], inX = Math.abs(x - c.width / 2) < 620, inY = Math.abs(y - c.height / 2) < 380;
+      if (inX && inY) { inside += v; n++; } else if (Math.abs(x - c.width / 2) > 660 || Math.abs(y - c.height / 2) > 420) outside = Math.max(outside, v);
+    }
+    return { outside, inside: inside / n };
+  });
+  if (r.outside > 2 || r.inside < 40) errors.push(`error: Maske im Bildmodus Nativ falsch (außen max ${r.outside}, innen Ø ${r.inside.toFixed(0)})`);
+}
 fs.writeFileSync(path.join(outDir, '05-maske-P1.png'), Buffer.from(blendUrl.split(',')[1], 'base64'));
 
 // Ausgabefenster (HDMI A) auf dem einzigen Bildschirm öffnen
 await win.evaluate(async () => {
   const { S, toggleOutputs } = window.__app;
   S.project.outputs[0].displayId = S.displays[0].id;
-  S.project.view.showMask = true;
   await toggleOutputs(true);
 });
 const outWin = await app.waitForEvent('window', { timeout: 20000 });

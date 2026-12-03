@@ -149,7 +149,7 @@ const EN = {
   'Video': 'Video', 'Gewähltes Video auf dem Modell': 'Selected video on the model', 'Kanten': 'Edges', 'Kanten des Modells': 'Model edges', 'Raster': 'Grid',
   'Gleichmäßiges Raster über das Modell': 'Even grid across the model', 'Weiß': 'White', 'Weiße Fläche, zeigt Überblendung und Helligkeit': 'White surface, shows blending and brightness',
   'Nummer': 'Number', 'Projektornummer groß': 'Large projector number', 'Bild ausgeben': 'Output image', 'Vollbild auf den zugeordneten Bildschirmen': 'Full screen on the assigned displays',
-  'Masken anwenden': 'Apply masks', 'Überblendung und eigene Masken': 'Blending and custom masks', 'Wiedergabe': 'Playback',
+  'Masken anwenden': 'Apply masks', 'Auf den Projektoren': 'On the projectors', 'Überblendung und eigene Masken anwenden': 'Apply blending and custom masks', 'Überblendung und eigene Masken': 'Blending and custom masks', 'Wiedergabe': 'Playback',
   'Wände ausblenden': 'Hide walls', 'Nur Decke und Gewölbe bekommen Bild': 'Only ceiling and vault receive an image',
   'Keine Wände im Modell erkannt': 'No walls found in the model', 'Senkrechte Flächen bleiben dunkel': 'Vertical surfaces stay dark',
   'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.': 'Vertical surfaces of the model (walls, sides of the arches) stay black in all test images and in the video. Works without masks too and in the TouchDesigner export. The calibration is not changed.',
