@@ -760,10 +760,23 @@ function renderDisplayAlert() {
     el('div', {}, el('b', {}, tr(t.title)), names ? el('span', { class: 'dname' }, names) : null, el('span', {}, t.body), el('span', {}, t.fix)),
     el('div', { class: 'acts' },
       el('button', { class: 'btn', id: 'btnDisplayRetry', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); toggleOutputs(true); } }, 'Erneut versuchen'),
+      el('button', { class: 'btn', id: 'btnDisplayGuardOff', 'data-tip': 'Ausgänge bleiben offen, auch wenn sich der Bildschirm oft neu anmeldet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.', onclick: () => setDisplayGuard(false, true) }, 'Nicht mehr warnen'),
       el('button', { class: 'btn', id: 'btnDisplayAlertClose', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); } }, 'Schließen')))));
   box.classList.remove('hidden');
 }
+/** Überwachung an/aus (gilt für diesen Rechner, nicht für das Projekt). Beim Ausschalten angehaltene Ausgänge wieder öffnen. */
+async function setDisplayGuard(on, reopen = false) {
+  S.displayGuard = await api.setDisplayGuard(on);
+  if (!S.displayGuard) {
+    const had = S.unstableDisplays.size > 0;
+    S.unstableDisplays.clear();
+    renderDisplayAlert();
+    if (had && reopen && S.outputsWanted) { await toggleOutputs(true); toast('Warnung „Signal instabil“ ausgeschaltet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.'); return; }
+  }
+  refresh();
+}
 function displayUnstable(info) {
+  if (S.displayGuard === false) return;
   S.unstableDisplays.set(info.id, info);
   renderDisplayAlert();
   displaysChanged();
@@ -1592,6 +1605,7 @@ function renderOutput() {
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
       r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { sub: 'Überblendung und eigene Masken' }),
+      r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { sub: S.displayGuard !== false ? 'Ausgabe anhalten, wenn sich ein Bildschirm ständig neu anmeldet' : 'Aus: keine Warnung „Signal instabil“', tip: 'Meldet sich ein Bildschirm ständig neu an (meist 60 Hz über den Videowand-Controller), hält die App die Ausgabe dort an und zeigt eine Warnung, damit Dock und Menüleiste nicht flackern. Ausschalten, wenn die Warnung kommt, obwohl das Bild in Ordnung ist. Gilt für diesen Rechner.' }),
       r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model ? (S.model.wallTriangles ? 'Nur Decke und Gewölbe bekommen Bild' : 'Keine Wände im Modell erkannt') : 'Senkrechte Flächen bleiben dunkel', tip: 'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Mehrere Videos laufen nacheinander, die Reihenfolge lässt sich durch Ziehen ändern. Alle Ausgänge laufen synchron.')),
@@ -2620,6 +2634,7 @@ api.onUpdateStatus((text) => toast(text));
   try { mode = localStorage.getItem('kalib.mode') || mode; } catch { /* egal */ }
   setMode(mode);
   S.displays = await api.listDisplays();
+  S.displayGuard = (await api.getDisplayGuard?.()) !== false;
   // Bildschirme vorbelegen: die beiden größten Nicht-Hauptbildschirme für HDMI A/B
   const ext = S.displays.filter((d) => !d.primary).sort((a, b) => b.pixelSize.width - a.pixelSize.width);
   const { userData } = await api.paths();
@@ -2645,5 +2660,5 @@ api.onUpdateStatus((text) => toast(text));
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

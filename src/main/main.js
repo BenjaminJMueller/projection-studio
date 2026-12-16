@@ -77,7 +77,7 @@ function listDisplays() {
     pixelSize: { width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor) },
     hz: d.displayFrequency ? Math.round(d.displayFrequency) : null,
     primary: d.id === primary.id,
-    unstable: displayGuard.isUnstable(d.id),
+    unstable: guardBlocks(d.id),
   }));
 }
 
@@ -85,7 +85,7 @@ function openOutput(displayId, outputName) {
   const d = screen.getAllDisplays().find((x) => x.id === displayId);
   if (!d) return { ok: false, error: 'Bildschirm nicht gefunden' };
   // Bildschirm meldet sich gerade ständig neu an: kein Vollbild öffnen, sonst flackern Dock und Menüleiste
-  if (displayGuard.isUnstable(displayId)) return { ok: false, error: 'unstable' };
+  if (guardBlocks(displayId)) return { ok: false, error: 'unstable' };
   let win = outputWins.get(displayId);
   if (win && !win.isDestroyed()) {
     win.webContents.send('output:config', { outputName });
@@ -138,6 +138,17 @@ function closeOutput(displayId) {
 // Ein Signal, das bei 60 Hz nicht stabil ist, lässt den Bildschirm im Sekundentakt neu anmelden.
 // Ereignisse werden gebündelt, ein instabiler Bildschirm bekommt kein Vollbild mehr, und die App meldet es einmal.
 const displayGuard = createDisplayGuard();
+// Überwachung abschaltbar (userData/settings.json, Standard an): manche Controller melden sich auch bei 30 Hz oft neu an,
+// ohne dass das Bild stört. Dann bleiben die Ausgänge offen und es gibt keinen Hinweis.
+let displayGuardOn = true;
+const guardBlocks = (id) => displayGuardOn && displayGuard.isUnstable(id);
+async function setDisplayGuardOn(on) {
+  displayGuardOn = !!on;
+  const s = await loadSettings();
+  s.displayGuard = displayGuardOn;
+  await fs.writeFile(settingsFile(), JSON.stringify(s)).catch(() => {});
+  return displayGuardOn;
+}
 let displaysTimer = null;
 let displaysFirst = 0;
 let calmTimer = null;
@@ -159,6 +170,7 @@ function scheduleDisplaysChanged() {
 }
 function displayEvent(id) {
   const r = displayGuard.note(id);
+  if (!displayGuardOn) { scheduleDisplaysChanged(); return 'ok'; }
   if (r === 'unstable') {
     const d = screen.getAllDisplays().find((x) => x.id === id);
     // Vollbild auf diesem Bildschirm beenden, damit die App bedienbar bleibt
@@ -190,7 +202,7 @@ function refitOutput(id) {
     refitTimers.delete(id);
     const w = outputWins.get(id);
     const d = screen.getAllDisplays().find((x) => x.id === id);
-    if (!w || w.isDestroyed() || !d || displayGuard.isUnstable(id)) return;
+    if (!w || w.isDestroyed() || !d || guardBlocks(id)) return;
     if (sameRect(w.getBounds(), d.bounds)) return;
     if (isMac) { w.setSimpleFullScreen(false); w.setBounds(d.bounds); w.setSimpleFullScreen(true); } else { w.setFullScreen(false); w.setBounds(d.bounds); w.setFullScreen(true); }
   }, 300));
@@ -276,6 +288,8 @@ ipcMain.handle('cluster:outputs', (_e, on) => { if (clusterCfg.role === 'master'
 ipcMain.handle('cluster:clearCache', async () => (clusterCfg.role === 'client' ? cluster?.clearCache() : 0));
 
 ipcMain.handle('displays:list', () => listDisplays());
+ipcMain.handle('displayGuard:get', () => displayGuardOn);
+ipcMain.handle('displayGuard:set', (_e, on) => setDisplayGuardOn(on));
 ipcMain.handle('lang:get', () => getLang());
 // Raumeinmessung mit dem Handy als Mikrofon
 const measureNotify = (ev) => mainWin?.webContents.send('measure:event', ev);
@@ -483,6 +497,7 @@ function buildMenu() {
 app.whenReady().then(async () => {
   const settings = await loadSettings();
   setLang(settings.lang || 'de');
+  displayGuardOn = settings.displayGuard !== false;
   clusterCfg = { role: 'solo', master: null, ...(settings.cluster || {}) };
   if (!clusterCfg.id) { clusterCfg.id = crypto.randomUUID().slice(0, 8); await saveClusterCfg(); }
   startCluster();

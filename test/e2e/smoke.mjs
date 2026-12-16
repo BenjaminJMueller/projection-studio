@@ -1009,6 +1009,20 @@ if (!custom.startsWith('custom:')) errors.push('error: eigener Typ ' + custom);
   if (!(await win.isHidden('#displayAlert'))) errors.push('error: Hinweis lässt sich nicht schließen');
   console.log('Instabiler Bildschirm:', JSON.stringify({ opened, left }));
   await win.evaluate(() => window.__app.toggleOutputs(false));
+  // Überwachung abschaltbar: dann keine Warnung, Ausgänge bleiben offen
+  await win.waitForTimeout(6500); // Ruhephase, damit der Bildschirm wieder als stabil gilt
+  await win.evaluate(() => window.__app.setDisplayGuard(false));
+  await win.evaluate(() => window.__app.toggleOutputs(true));
+  await win.waitForTimeout(1000);
+  const opened2 = await win.evaluate(() => window.__app.S.openOutputs.size);
+  await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); for (let i = 0; i < 30; i++) screen.emit('display-metrics-changed', {}, d, ['bounds']); });
+  await win.waitForTimeout(1500);
+  if (!(await win.isHidden('#displayAlert'))) errors.push('error: Warnung trotz abgeschalteter Überwachung');
+  const left2 = await win.evaluate(() => window.__app.S.openOutputs.size);
+  if (opened2 !== left2) errors.push('error: Ausgabe trotz abgeschalteter Überwachung angehalten');
+  console.log('Überwachung aus:', JSON.stringify({ opened2, left2 }));
+  await win.evaluate(() => window.__app.toggleOutputs(false));
+  await win.evaluate(() => window.__app.setDisplayGuard(true));
 }
 
 console.log('Konsolen-Fehler/Warnungen:', errors.length ? errors : 'keine');

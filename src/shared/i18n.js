@@ -632,6 +632,15 @@ const EN = {
   'Start sind die Punkte von Hand dieses Projektors. 4 reichen, auch wenn sie ungenau sind. Projektor und Kamera werden dann gemeinsam gelöst, jeder weitere Kamera-Standort macht das Ergebnis genauer.':
     'The start is the points set by hand for this projector. 4 are enough, even if they are inaccurate. Projector and camera are then solved together, and every additional camera position makes the result more accurate.',
   '{0} Punkte von Hand': '{0} points by hand',
+  // ---- Überwachung des Bildschirmsignals abschaltbar
+  'Signal überwachen': 'Monitor signal',
+  'Ausgabe anhalten, wenn sich ein Bildschirm ständig neu anmeldet': 'Pause output when a display keeps reconnecting',
+  'Aus: keine Warnung „Signal instabil“': 'Off: no “signal unstable” warning',
+  'Meldet sich ein Bildschirm ständig neu an (meist 60 Hz über den Videowand-Controller), hält die App die Ausgabe dort an und zeigt eine Warnung, damit Dock und Menüleiste nicht flackern. Ausschalten, wenn die Warnung kommt, obwohl das Bild in Ordnung ist. Gilt für diesen Rechner.':
+    'If a display keeps reconnecting (usually 60 Hz through the video wall controller), the app pauses output there and shows a warning so the Dock and menu bar do not flicker. Turn this off if the warning appears although the image is fine. Applies to this computer.',
+  'Nicht mehr warnen': 'Don’t warn again',
+  'Ausgänge bleiben offen, auch wenn sich der Bildschirm oft neu anmeldet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.': 'Outputs stay open even if the display reconnects often. Turn it back on under “Output” → “Monitor signal”.',
+  'Warnung „Signal instabil“ ausgeschaltet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.': '“Signal unstable” warning turned off. Turn it back on under “Output” → “Monitor signal”.',
   // ---- Instabiles Bildschirmsignal (z. B. 4K mit 60 Hz über Videowand-Controller)
   'Bildschirmsignal instabil, Ausgabe angehalten': 'Display signal unstable, output paused',
   'Der Bildschirm meldet sich ständig neu an. Bei {0} Hz ist das Signal zu viel für die Verbindung, oft bei {1}K über einen Videowand-Controller.': 'The display keeps reconnecting. At {0} Hz the signal is too much for the connection, often with {1}K through a video wall controller.',

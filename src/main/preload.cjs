@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('api', {
   measureRecord: (seconds) => ipcRenderer.invoke('measure:record', seconds),
   onMeasureEvent: on('measure:event'),
   listDisplays: () => ipcRenderer.invoke('displays:list'),
+  getDisplayGuard: () => ipcRenderer.invoke('displayGuard:get'),
+  setDisplayGuard: (on) => ipcRenderer.invoke('displayGuard:set', on),
   moveCursor: (x, y) => ipcRenderer.invoke('cursor:move', { x, y }),
   openOutput: (displayId, outputName) => ipcRenderer.invoke('output:open', { displayId, outputName }),
   closeOutput: (displayId) => ipcRenderer.invoke('output:close', { displayId }),

@@ -46,6 +46,8 @@ export function makeBrowserStub() {
     onDisplaysChanged: noop,
     onUpdateStatus: noop,
     onDisplaysUnstable: noop,
+    getDisplayGuard: async () => true,
+    setDisplayGuard: async (on) => !!on,
     clusterGet: async () => ({ role: 'solo', id: 'browser', name: 'Browser', clients: [], status: null, masters: [] }),
     clusterSetRole: async (role) => ({ role, id: 'browser', name: 'Browser', clients: [], status: null, masters: [] }),
     clusterConnect: async () => ({}),
