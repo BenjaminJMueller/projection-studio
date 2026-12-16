@@ -56,7 +56,7 @@ Each projector is modelled as a pinhole camera with 9 parameters (rotation, posi
 
 ### Blending
 
-For each projector the GPU determines which other projectors hit the same surface. Each projector's share follows the irradiance E ∝ cos(angle of incidence) / (distance² · cos³(off-axis angle)), softened towards the image edges and with adjustable gamma. Surfaces beyond a limit angle can be excluded. Custom masks with soft edges are multiplied in.
+For each projector the GPU determines which other projectors hit the same surface. Each projector's share follows the irradiance E ∝ cos(angle of incidence) / (distance² · cos³(off-axis angle)), softened towards the image edges and with adjustable gamma. By default the nearer projector takes precedence in an overlap: the weight of the others falls off exponentially with their extra distance, mixing only where both are about equally far away. Surfaces beyond a limit angle can be excluded. Custom masks enter the same computation as weights (all projectors in one shared texture), so other projectors take over hidden spots.
 
 ### Fine correction
 
@@ -112,7 +112,7 @@ After that a webcam can measure the projector precisely with test patterns, star
 
 ### 3. Blend
 
-Masks are created from all calibrated projectors: soft transitions where images overlap, even brightness across the whole surface, and hidden surfaces that are too steep or only hit at a grazing angle. Transition width, gamma, limit angles and the strength of the brightness compensation are adjustable and take effect immediately, in the preview and on the projectors: each output window builds the masks directly on the GPU, no separate compute step is needed. Meanwhile the 3D view shows how the projectors share the surface: mixed colours by share, blend zones hatched, the centre of each blend as a bright line. The width refers to the visible image, so it behaves the same with *Zoom* and *Native* as with *Normal*. Custom masks are drawn in the preview as polygons with a soft edge and hide an area or show only that area.
+Masks are created from all calibrated projectors: soft transitions where images overlap, even brightness across the whole surface, and hidden surfaces that are too steep or only hit at a grazing angle. Transition width, gamma, limit angles and the strength of the brightness compensation are adjustable and take effect immediately, in the preview and on the projectors: each output window builds the masks directly on the GPU, no separate compute step is needed. Meanwhile the 3D view shows how the projectors share the surface: mixed colours by share, blend zones hatched, the centre of each blend as a bright line. The width refers to the visible image, so it behaves the same with *Zoom* and *Native* as with *Normal*. *Overlap* decides who plays a surface hit twice: *Nearer projector* (default, sharper and brighter, no double edges) or *Mix* (both share the whole overlap). Masks are painted in the large projector image: *Hide* is the brush, *Restore* the eraser (Alt swaps), plus brush size, strength and soft edge. Whatever a projector should not show is taken over at full brightness by another one that reaches the spot. Polygon masks remain available for straight edges.
 
 ### 4. Output
 
@@ -166,7 +166,7 @@ Saturation boosts colours (averages of large areas otherwise look grey), smoothi
 | Projector types | database of verified datasheet values (Epson EB-535W, BenQ MW632ST, Optoma GT1080HDR, Epson EB-L1050U, Panasonic PT-VMZ60), custom types from a datasheet (native resolution, throw ratio, zoom, fixed offset or lens shift), plus generic presets. Lens distortion is not modelled; fine correction compensates the rest. |
 | Calibration | by hand from 4 point pairs (6 well-spread points are ideal), then optionally more precisely with a camera and test patterns, see below. Possible points (corners and ridges of the model) are shown in the 3D model. Optionally set the projector's location with a tolerance and the projector's image mode (Normal/16:9, Zoom, Native). |
 | Fine correction | grid of 2 to 33 control points per direction, optional Bézier handles, up to 200 free points per projector |
-| Masks | automatic blending, custom polygon masks with soft edges |
+| Masks | automatic blending with precedence for the nearer projector, painted or polygon masks, neighbour takes over hidden spots |
 | Video | playlist, play/pause with the space bar, adjustable frame rate (free, 24, 25, 30, 50, 60), display of the current frame rate. Formats Chromium can play: H.264 and AAC in MP4/MOV, VP8, VP9 and AV1 in WebM/MKV. H.265/HEVC only where the system decodes it in hardware. ProRes, HAP, DXV and image sequences are not supported. A frame may hold briefly between two playlist videos. The achievable resolution depends on decoder and graphics card. |
 | Audio | the video's soundtrack on up to 32 speakers, channel routing, master and per-channel levels with meters, selectable audio device, sample rate and buffer size. No ASIO: WASAPI on Windows, Core Audio on macOS. |
 | Room tuning | sweep over all speakers at several measuring spots, aligns delay, level and tone (up to 8 filters per speaker) for the whole lying area, can be switched on and off. Microphone: smartphone via QR code on the same Wi-Fi, or a measurement microphone on an audio interface. |

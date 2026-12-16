@@ -135,6 +135,7 @@ export function newProject() {
     projectorTypes: [], // eigene Projektor-Typen aus Datenblättern (siehe core/lenses.js)
     blend: {
       auto: true,
+      priority: 'near', // Überlappung: 'near' = näherer Projektor zeigt das Bild, 'mix' = beide gleich gewichtet
       width: 0.3, // Breite der weichen Überblendzone (Anteil der Überlappung)
       gamma: 2.2,
       brightness: true,

@@ -747,10 +747,26 @@ const EN = {
   'Dimmer + RGB ({0} Kanäle)': 'Dimmer + RGB ({0} channels)',
   'Dimmer + RGBW ({0} Kanäle)': 'Dimmer + RGBW ({0} channels)',
   'Nur Dimmer ({0} Kanal)': 'Dimmer only ({0} channel)',
+  // Masken malen, näherer Projektor
+  'Überlappung': 'Overlap', 'Näherer Projektor': 'Nearer projector', 'Mischen': 'Mix',
+  'Wo sich zwei Bilder überlappen, zeigt nur der nähere Projektor das Bild: schärfer, heller, keine Doppelkanten. Weich übergeblendet wird nur, wo beide etwa gleich weit entfernt sind und am Bildrand.': 'Where two images overlap, only the nearer projector shows the image: sharper, brighter, no double edges. Soft blending only where both are about equally far away and at the image edge.',
+  'Beide Projektoren teilen sich die ganze Überlappung, gewichtet nach Abstand zum eigenen Bildrand.': 'Both projectors share the whole overlap, weighted by distance to their own image edge.',
+  'Im Projektorbild malen, wo dieser Projektor kein Bild zeigen soll. Ein anderer Projektor, der die Stelle erreicht, übernimmt sie automatisch in voller Helligkeit. Rot markiert: ausgeblendet. Mit dem Radierer wieder zurückholen.': 'Paint in the projector image where this projector should show nothing. Another projector that reaches the spot takes it over automatically at full brightness. Marked red: hidden. Bring it back with the eraser.',
+  'Werkzeug': 'Tool', 'Ansehen': 'View', 'Ausblenden': 'Hide', 'Zurückholen': 'Restore', 'Nichts ändern': 'Change nothing',
+  'Pinsel: Stellen ausblenden (Alt: Radierer)': 'Brush: hide areas (Alt: eraser)', 'Radierer: ausgeblendete Stellen wieder zeigen (Alt: Pinsel)': 'Eraser: show hidden areas again (Alt: brush)',
+  'Wie stark die gemalten Stellen abgedunkelt werden. 100 %: dieser Projektor ist dort aus und ein Nachbar übernimmt ganz. Weniger: beide teilen sich die Stelle, dieser nur noch mit dem Rest.': 'How strongly the painted areas are darkened. 100 %: this projector is off there and a neighbour takes over completely. Less: both share the spot, this one only with the remainder.',
+  'Wie stark die Fläche abgedunkelt wird. 100 %: schwarz, ein Nachbarprojektor übernimmt ganz.': 'How strongly the area is darkened. 100 %: black, a neighbouring projector takes over completely.',
+  'Pinselgröße': 'Brush size', 'Gemalte Maske löschen': 'Delete painted mask', 'Gemalt': 'Painted',
+  'Wie weich der Rand der gemalten Fläche ausläuft, in Projektorpixeln. Weich wirkt der Übergang zum Nachbarprojektor unauffälliger.': 'How softly the edge of the painted area fades out, in projector pixels. A soft edge makes the transition to the neighbouring projector less visible.',
+  'Gemalte Maske gelöscht. Mit Strg/Cmd+Z rückgängig.': 'Painted mask deleted. Undo with Ctrl/Cmd+Z.',
+  'Vieleck-Masken': 'Polygon masks', 'Mit + Ecken einer Fläche setzen. Für gerade Kanten genauer als Malen.': 'Use + to set the corners of an area. More precise than painting for straight edges.',
+  'Projektorbild: Maske malen': 'Projector image: paint mask',
+  'Mit gedrückter Maustaste malen. Rot markierte Stellen zeigt dieser Projektor nicht; wo ein anderer Projektor hinkommt, übernimmt er sie in voller Helligkeit. Im Hintergrund die Helligkeit dieses Projektors mit Überblendung. Alt kehrt Pinsel und Radierer um.': 'Paint with the mouse button held down. This projector does not show areas marked red; where another projector reaches, it takes them over at full brightness. In the background: this projector’s brightness with blending. Alt swaps brush and eraser.',
 };
 
 // Muster mit Namen statt Zahlen
 const PATTERNS = [
+  [/^Vieleck-Masken \((\d+)\)$/, (m) => `Polygon masks (${m[1]})`],
   [/^Maus springt mit: Zeiger ließ sich nicht setzen \((.*)\)$/, (m) => `Mouse follows: could not move the pointer (${m[1]})`],
   [/^Verzögerung (.+) in ms$/, (m) => `Delay ${m[1]} in ms`],
   [/^Verzögerung (.+)$/, (m) => `Delay ${m[1]}`],
