@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { applySolutionToCamera, viewProjMatrix, wallMaterial } from './scene.js';
 import { lensFor } from '../core/lenses.js';
+import { renderMaskCanvas, maskActive } from './masks.js';
 
 // Ein Tiefenbild je Projektor belegt eine Textureinheit; 16 haben alle üblichen GPUs.
 export const MAX_BLEND = 16;
@@ -25,8 +26,16 @@ export function geometryKey(project) {
 }
 /** Schlüssel für die Regler (ändert sich beim Ziehen). */
 export function paramKey(b, view = {}) {
-  return JSON.stringify([b.auto, b.width, b.gamma, b.brightness, b.brightnessStrength, b.tiltFilter, b.maxTilt, b.incFilter, b.maxIncidence, !!view?.hideWalls]);
+  return JSON.stringify([b.auto, b.priority, b.width, b.gamma, b.brightness, b.brightnessStrength, b.tiltFilter, b.maxTilt, b.incFilter, b.maxIncidence, !!view?.hideWalls]);
 }
+
+/** Schlüssel für die eigenen Masken aller beteiligten Projektoren (gemalt oder Vieleck). */
+export function masksKey(project) {
+  return JSON.stringify(blendProjectors(project).map((p) => [p.id, p.resolution, (p.masks || []).filter(maskActive)]));
+}
+
+// Eigene Masken aller Projektoren liegen untereinander in einer Textur (eine Textureinheit für alle).
+const TILE_W = 512, TILE_H = 288;
 
 // Wände ausblenden: in der Maske schwarz, für die Referenzhelligkeit nur verdeckend, in der 3D-Ansicht dunkel
 const WALL = {
@@ -35,15 +44,15 @@ const WALL = {
   viz: new THREE.MeshBasicMaterial({ color: 0x24272d, side: THREE.DoubleSide }),
 };
 
-function buildShader(n) {
-  let decl = '';
+function buildShader(n, atlas) {
+  let decl = atlas ? 'uniform sampler2D uMaskAtlas; uniform float uMaskOn;\n' : '';
   let body = '';
   for (let i = 0; i < n; i++) {
     decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec3 uCol${i};\n`;
     body += `
     {
       vec4 c = uVP${i} * vec4(vWorld, 1.0);
-      float wq = 0.0; float eq = 0.0;
+      float wq = 0.0; float eq = 0.0; float dq = 0.0; float cm = 1.0;
       if (c.w > 0.0) {
         vec3 ndc = c.xyz / c.w;
         vec2 r = abs(ndc.xy) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
@@ -63,22 +72,25 @@ function buildShader(n) {
             // Streiflicht: zu flach getroffene Flächen nicht bespielen
             float inc = uIncOn > 0.5 ? smoothstep(uIncCos - 0.06, uIncCos + 0.06, cosRaw) : 1.0;
             wq = (smoothstep(0.0, uWidth, e) + 1e-6) * inc * faceOk;
+            ${atlas ? `if (uMaskOn > 0.5) cm = texture2D(uMaskAtlas, vec2(ndc.x * 0.5 + 0.5, (${n - 1 - i}.0 + clamp(ndc.y * 0.5 + 0.5, 0.002, 0.998)) / ${n}.0)).r;` : ''}
+            dq = dist;
             float cosT = max(cosRaw, 0.05);
             float cosA = max(dot(uAx${i}, -dir), 0.05);
             eq = cosT / (dist * dist * cosA * cosA * cosA);
           }
         }
       }
-      W[${i}] = wq; E[${i}] = eq;
-      if (${i} == uSelf) { wSelf = wq; eSelf = eq; }
-      wSum += wq;
+      // Eigene Masken: wo ein Projektor ausgeblendet ist, übernehmen die anderen (Gewicht × Maske)
+      if (wq > 0.0) { cMax = max(cMax, cm); wRaw += wq; if (dMin < 0.0 || dq < dMin) dMin = dq; }
+      if (${i} == uSelf) { wSelfRaw = wq; cSelf = cm; eSelf = eq; }
+      W[${i}] = wq * cm; D[${i}] = dq; E[${i}] = eq;
     }`;
   }
   // Darstellung in der 3D-Ansicht: Projektorfarben nach Anteil gemischt, Überblendzonen schraffiert
   let viz = '';
   for (let i = 0; i < n; i++) {
     viz += `
-      { float a = wSum > 1e-5 ? W[${i}] / wSum : 0.0; if (uAuto < 0.5) a = W[${i}] > 1e-5 ? 1.0 : 0.0;
+      { float a = wSum > 0.0 ? W[${i}] / wSum : 0.0; if (uAuto < 0.5) a = W[${i}] > 1e-5 ? 1.0 : 0.0;
         mixc += uCol${i} * a; asum += a; if (a > 0.02 && a < 0.98) zone += 1.0; if (W[${i}] > 1e-5) cnt += 1.0;
         seam = max(seam, 1.0 - smoothstep(0.0, 1.5 * fwidth(a), abs(a - 0.5))); }`;
   }
@@ -94,6 +106,7 @@ function buildShader(n) {
       uniform int uMode; // 0 = Maske, 1 = log(E) kodiert, 2 = Darstellung in der 3D-Ansicht
       uniform float uDither; uniform vec3 uLightDir;
       uniform float uTiltOn; uniform float uTiltCos; uniform float uIncOn; uniform float uIncCos;
+      uniform float uNearOn; uniform float uNearTau;
       ${decl}
       float linZ(float z){ float zn = z * 2.0 - 1.0; return 2.0 * uNear * uFar / (uFar + uNear - zn * (uFar - uNear)); }
       float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -103,8 +116,13 @@ function buildShader(n) {
         float faceOk = uTiltOn > 0.5 ? smoothstep(uTiltCos - 0.05, uTiltCos + 0.05, abs(n.y)) : 1.0;
         float wSelf = 0.0, eSelf = 0.0, wSum = 0.0;
         float selfIn = 0.0; // 1 = im sichtbaren Teil des eigenen Bildes (Bildmodus Zoom/Nativ schneidet ab)
-        float W[${n}]; float E[${n}];
+        float W[${n}]; float E[${n}]; float D[${n}];
+        float wSelfRaw = 0.0, wRaw = 0.0, cMax = 0.0, cSelf = 1.0, dMin = -1.0;
         ${body}
+        // Näherer Projektor zuerst: Gewicht fällt mit dem Mehrabstand gegenüber dem nächsten Projektor.
+        // Gleich weit: weich gemischt; ein paar Prozent weiter: praktisch aus.
+        ${Array.from({ length: n }, (_, i) => `if (uNearOn > 0.5 && W[${i}] > 0.0 && dMin > 0.0) W[${i}] *= exp(-min((D[${i}] / dMin - 1.0) / uNearTau, 40.0));
+        wSum += W[${i}]; if (${i} == uSelf) wSelf = W[${i}];`).join('\n        ')}
         if (uMode == 2) {
           float shade = 0.35 + 0.5 * abs(dot(n, uLightDir));
           vec3 col = vec3(0.62) * shade;
@@ -128,10 +146,11 @@ function buildShader(n) {
           gl_FragColor = vec4(hi, lo, 0.0, 1.0); return;
         }
         float a = 1.0;
-        if (uAuto > 0.5) a = wSum > 1e-5 ? wSelf / wSum : 1.0;
-        if (wSelf <= 0.0 && eSelf <= 0.0) a = 1.0; // verdeckter oder abgeschnittener Teil: bleibt unverändert
-        if (uAuto < 0.5) a *= wSelf > 0.0 ? 1.0 : (eSelf > 0.0 ? 0.0 : 1.0);
-        if (eSelf > 0.0 && wSelf <= 1e-5) a = 0.0; // vom Filter ausgeschlossen
+        // cMax: wo alle Projektoren eine weiche Maskenkante haben, wird es entsprechend dunkler
+        if (uAuto > 0.5) a = wSum > 0.0 ? wSelf / wSum * cMax : (wRaw > 1e-5 ? 0.0 : cSelf);
+        if (wSelfRaw <= 0.0 && eSelf <= 0.0) a = cSelf; // verdeckter oder abgeschnittener Teil: nur eigene Maske
+        if (uAuto < 0.5) a = (wSelfRaw > 0.0 ? 1.0 : (eSelf > 0.0 ? 0.0 : 1.0)) * cSelf;
+        if (eSelf > 0.0 && wSelfRaw <= 1e-5) a = 0.0; // vom Filter ausgeschlossen
         float g = 1.0;
         if (uBright > 0.5 && eSelf > 0.0) g = mix(1.0, min(1.0, uEref / eSelf), uStrength);
         // Außerhalb des sichtbaren Teils zeigt der Projektor nichts: schwarz statt unverändert,
@@ -162,6 +181,11 @@ export class BlendGPU {
     this.cam = new THREE.PerspectiveCamera();
     this.eref = null; // Referenzhelligkeit, null = noch nicht bestimmt
     this.hideWalls = false;
+    this.atlas = null; // { canvas, tex } eigene Masken aller Projektoren
+    this.mKey = '';
+    // true: eigene Masken stecken schon in renderMask() (andere Projektoren übernehmen ausgeblendete Stellen).
+    // Dann darf der Aufrufer sie nicht noch einmal aufmultiplizieren.
+    this.masksInside = false;
   }
 
   _wall(kind) { if (this.mesh) this.mesh.material = wallMaterial(this.mat, WALL[kind], this.model, this.hideWalls); }
@@ -188,6 +212,10 @@ export class BlendGPU {
       u.uTiltCos.value = Math.cos(((b.maxTilt ?? 65) * Math.PI) / 180);
       u.uIncOn.value = b.incFilter ? 1 : 0;
       u.uIncCos.value = Math.cos(((b.maxIncidence ?? 80) * Math.PI) / 180);
+      u.uNearOn.value = (b.priority ?? 'near') === 'near' ? 1 : 0;
+      // Übergang zwischen gleich weit entfernten Projektoren, folgt der Breite der Überblendung
+      u.uNearTau.value = 0.015 + 0.1 * Math.max(0.01, b.width ?? 0.3);
+      this._updateMasks(project);
       this.projs.forEach((p, i) => {
         const q = project.projectors.find((x) => x.id === p.id);
         if (q) u[`uCol${i}`].value.set(q.color);
@@ -198,7 +226,46 @@ export class BlendGPU {
     return this.projs;
   }
 
+  /** Eigene Masken in die gemeinsame Textur zeichnen, nur wenn sie sich geändert haben. */
+  _updateMasks(project) {
+    if (!this.mat?.uniforms.uMaskAtlas) { this.masksInside = false; return; }
+    const key = masksKey(project);
+    this.masksInside = true;
+    if (key === this.mKey) return;
+    this.mKey = key;
+    const u = this.mat.uniforms;
+    const ps = this.projs.map((x) => project.projectors.find((q) => q.id === x.id));
+    if (!ps.some((p) => p?.masks?.some(maskActive))) { u.uMaskOn.value = 0; return; }
+    if (typeof document === 'undefined') { u.uMaskOn.value = 0; this.masksInside = false; this.mKey = ''; return; }
+    if (!this.atlas) {
+      const canvas = document.createElement('canvas');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      this.atlas = { canvas, tex };
+    }
+    const { canvas, tex } = this.atlas;
+    if (canvas.width !== TILE_W || canvas.height !== TILE_H * this.n) {
+      canvas.width = TILE_W; canvas.height = TILE_H * this.n;
+      // neue Größe: Textur neu anlegen lassen
+      tex.dispose();
+    }
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    ps.forEach((p, i) => {
+      if (!p?.masks?.some(maskActive)) return;
+      const [W, H] = p.resolution;
+      g.drawImage(renderMaskCanvas(p.masks, W, H, TILE_W / W), 0, i * TILE_H, TILE_W, TILE_H);
+    });
+    tex.needsUpdate = true;
+    u.uMaskAtlas.value = tex;
+    u.uMaskOn.value = 1;
+  }
+
   _dispose() {
+    this.mKey = '';
     this.depth.forEach((rt) => { rt.depthTexture.dispose(); rt.dispose(); });
     this.depth = [];
     this.mat?.dispose();
@@ -245,7 +312,11 @@ export class BlendGPU {
       uEref: { value: 1 }, uGamma: { value: 2.2 }, uMode: { value: 0 }, uDither: { value: 0 },
       uLightDir: { value: new THREE.Vector3(0.3, -1, 0.2).normalize() },
       uTiltOn: { value: 0 }, uTiltCos: { value: 0 }, uIncOn: { value: 0 }, uIncCos: { value: 0 },
+      uNearOn: { value: 1 }, uNearTau: { value: 0.05 },
     };
+    // Eigene Masken als zusätzliche Textur, falls neben den Tiefenbildern noch eine Einheit frei ist
+    const atlas = this.n + 1 <= (r.capabilities?.maxTextures ?? 16);
+    if (atlas) Object.assign(uniforms, { uMaskAtlas: { value: null }, uMaskOn: { value: 0 } });
     projs.forEach((p, i) => {
       const s = p.solution;
       uniforms[`uVP${i}`] = { value: viewProjMatrix(s, near, far) };
@@ -258,7 +329,7 @@ export class BlendGPU {
       uniforms[`uAx${i}`] = { value: new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize() };
       uniforms[`uCol${i}`] = { value: new THREE.Color(p.color || '#ffffff') };
     });
-    this.mat = new THREE.ShaderMaterial({ ...buildShader(this.n), uniforms, side: THREE.DoubleSide });
+    this.mat = new THREE.ShaderMaterial({ ...buildShader(this.n, atlas), uniforms, side: THREE.DoubleSide });
     this.mesh = new THREE.Mesh(model.geometry, this.mat);
     this.scene.add(this.mesh);
   }
@@ -324,7 +395,7 @@ export class BlendGPU {
     return wallMaterial(this.mat, WALL.viz, this.model, this.hideWalls);
   }
 
-  dispose() { this._dispose(); }
+  dispose() { this._dispose(); this.atlas?.tex.dispose(); this.atlas = null; }
 }
 
 /** Maske als Graustufen-Canvas auslesen (für Vorschau und Export). */

@@ -31,3 +31,39 @@ test('Überblendung: nur kalibrierte, eingeschaltete Projektoren, höchstens 16'
   assert.deepEqual(blendProjectors(p).map((x) => x.id), [p.projectors[0].id]);
   assert.equal(MAX_BLEND, 16);
 });
+
+import { masksKey } from '../src/shared/blendgpu.js';
+import { maskActive, paintMask } from '../src/shared/masks.js';
+import { migrateProject } from '../src/shared/project.js';
+
+test('Überlappung: näherer Projektor ist Standard, auch für ältere Projekte; Umschalten ändert den Regler-Schlüssel', () => {
+  const p = newProject();
+  assert.equal(p.blend.priority, 'near');
+  const old = JSON.parse(JSON.stringify(p));
+  delete old.blend.priority;
+  assert.equal(migrateProject(old).blend.priority, 'near');
+  const k = paramKey(p.blend);
+  p.blend.priority = 'mix';
+  assert.notEqual(paramKey(p.blend), k);
+});
+
+test('Gemalte Maske: erst mit Pinselstrich aktiv, Radierer allein zählt nicht, Schlüssel folgt allen Projektoren', () => {
+  const p = newProject();
+  p.projectors[0].solution = sol(1);
+  p.projectors[1].solution = sol(2);
+  const k0 = masksKey(p);
+  const m = paintMask(p.projectors[1], true);
+  assert.equal(paintMask(p.projectors[1], true), m, 'nur eine gemalte Maske je Projektor');
+  assert.equal(maskActive(m), false);
+  assert.equal(masksKey(p), k0, 'leere Maske ändert nichts');
+  m.strokes.push({ r: 30, erase: true, pts: [[100, 100]] });
+  assert.equal(maskActive(m), false);
+  m.strokes.push({ r: 30, erase: false, pts: [[100, 100], [200, 120]] });
+  assert.equal(maskActive(m), true);
+  assert.notEqual(masksKey(p), k0);
+  m.enabled = false;
+  assert.equal(masksKey(p), k0);
+  // Vieleck wie bisher: erst geschlossen mit 3 Ecken
+  assert.equal(maskActive({ points: [[0, 0], [1, 0], [1, 1]], closed: false }), false);
+  assert.equal(maskActive({ points: [[0, 0], [1, 0], [1, 1]], closed: true }), true);
+});

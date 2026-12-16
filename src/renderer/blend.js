@@ -16,7 +16,7 @@ function getGPU() {
 
 /** Eigene Masken eines Projektors auf eine Maske multiplizieren. */
 function applyCustom(c, p) {
-  if (!p.masks?.length) return c;
+  if (!p.masks?.length || gpu?.masksInside) return c;
   const g = c.getContext('2d');
   g.globalCompositeOperation = 'multiply';
   g.drawImage(renderMaskCanvas(p.masks, p.resolution[0], p.resolution[1], c.width / p.resolution[0]), 0, 0, c.width, c.height);

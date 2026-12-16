@@ -59,11 +59,11 @@ export class Preview {
     return [((e.clientX - r.left) / r.width) * this.W, ((e.clientY - r.top) / r.height) * this.H];
   }
 
-  draw() {
+  draw(only2d = false) {
     if (!this.p) return;
     const p = this.p;
-    // 3D-Teil
-    if (p.solution && this.model) {
+    // 3D-Teil (beim Bewegen des Pinselkreises nicht nötig)
+    if (only2d) { /* bleibt stehen */ } else if (p.solution && this.model) {
       applySolutionToCamera(this.cam, p.solution, this.model.radius / 200, this.model.radius * 20);
       this.lineMat.color.set(p.color);
       this.renderer.setClearColor(0x000000);
@@ -88,7 +88,7 @@ export class Preview {
     }
     // berechnete Blend-Maske (Tab „Blending“), vor der Abdunkelung, damit der Beschnitt sichtbar bleibt
     const bi = this.extras.blendImg;
-    if (this.mode === 'blend' && bi && (bi.complete ?? true)) {
+    if ((this.mode === 'blend' || this.mode === 'paint') && bi && (bi.complete ?? true)) {
       g.drawImage(this.extras.blendImg, 0, 0, this.W, this.H);
     }
     // Bildmodus mit Beschnitt: was der Projektor nicht zeigt, abdunkeln
@@ -106,6 +106,23 @@ export class Preview {
       g.save();
       drawMaskShapes(g, p.masks, { outline: true, activeMask: this.extras.activeMaskId, px, editing: this.mode === 'masks' });
       g.restore();
+    }
+    // Pinsel: Kreis in Pinselgröße unter der Maus
+    if (this.mode === 'paint') {
+      const b = this.extras.brush;
+      if (b && this.hover) {
+        const [u, v] = this.hover;
+        const erase = b.erase !== !!this.hoverAlt;
+        g.lineWidth = 1.5 * px;
+        g.strokeStyle = 'rgba(0,0,0,.6)';
+        g.beginPath(); g.arc(u, v, b.r + px, 0, Math.PI * 2); g.stroke();
+        g.strokeStyle = erase ? '#fff' : '#ff453a';
+        g.setLineDash(erase ? [5 * px, 4 * px] : []);
+        g.beginPath(); g.arc(u, v, b.r, 0, Math.PI * 2); g.stroke();
+        g.setLineDash([]);
+      }
+      this._frame(g, p.color, px);
+      return;
     }
     // Feinkorrektur-Gitter
     if (this.mode === 'warp' && p.warp) {
@@ -207,6 +224,11 @@ export class Preview {
         this.h.onWarpPointer?.(uv, 'down');
         return;
       }
+      if (this.mode === 'paint') {
+        drag = { kind: 'paint' };
+        this.h.onPaintPointer?.(uv, 'down', e);
+        return;
+      }
       if (this.mode === 'masks') {
         drag = { kind: 'mask' };
         this.h.onMaskPointer?.(uv, 'down', e);
@@ -224,8 +246,14 @@ export class Preview {
       }
     });
     this.c2.addEventListener('pointermove', (e) => {
+      if (this.mode === 'paint') {
+        this.hover = this.toPx(e);
+        this.hoverAlt = e.altKey;
+        if (!drag) { this.draw(true); return; }
+      } else this.hover = null;
       if (!drag) return;
       const uv = this.toPx(e);
+      if (drag.kind === 'paint') return this.h.onPaintPointer?.(uv, 'move', e);
       if (drag.kind === 'mask') return this.h.onMaskPointer?.(uv, 'move', e);
       if (drag.kind === 'warp') return this.h.onWarpPointer?.(uv, 'move');
       this.h.onImagePoint(uv[0] + drag.offset[0], uv[1] + drag.offset[1], 'move');
@@ -235,10 +263,12 @@ export class Preview {
       const uv = this.toPx(e);
       if (drag.kind === 'warp') this.h.onWarpPointer?.(uv, 'up');
       else if (drag.kind === 'mask') this.h.onMaskPointer?.(uv, 'up', e);
+      else if (drag.kind === 'paint') this.h.onPaintPointer?.(uv, 'up', e);
       else this.h.onImagePoint(uv[0] + drag.offset[0], uv[1] + drag.offset[1], 'end');
       drag = null;
     };
     this.c2.addEventListener('pointerup', up);
+    this.c2.addEventListener('pointerleave', () => { if (this.hover && !drag) { this.hover = null; this.draw(true); } });
     this.c2.addEventListener('pointercancel', up);
     this.c2.addEventListener('contextmenu', (e) => {
       if (this.mode !== 'warp' || !this.p) return;

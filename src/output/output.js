@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial } from '../shared/scene.js';
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
-import { renderMaskCanvas } from '../shared/masks.js';
+import { renderMaskCanvas, maskActive } from '../shared/masks.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { isIdentity, makeWarp } from '../shared/warp.js';
 import { drawWarpOverlay } from '../shared/warpdraw.js';
@@ -83,7 +83,7 @@ function rtFor(id, w, h) {
 
 /** Eigene Masken eines Projektors als Textur, nur bei Änderung neu. null ohne aktive Masken. */
 function maskFor(p) {
-  if (!p.masks?.some((m) => m.closed && m.enabled !== false && m.points.length >= 3)) return null;
+  if (!p.masks?.some(maskActive)) return null;
   const key = `${p.resolution}|${keyOf(p.masks)}`;
   let m = maskTex.get(p.id);
   if (m && m.key === key) return m.tex;
@@ -452,12 +452,13 @@ function drawFrame(full = true) {
       // 2) Feinkorrektur und Maske auf der GPU, in den Quadranten (GL: Ursprung unten links, CSS-Pixel)
       const u = compMat.uniforms;
       u.tScene.value = rt.texture;
-      const custom = showMask ? maskFor(p) : null;
-      u.uMaskOn.value = custom ? 1 : 0;
-      if (custom) u.tMask.value = custom;
       const bt = showMask ? blendFor(p) : null;
       u.uBlendOn.value = bt ? 1 : 0;
       if (bt) u.tBlend.value = bt;
+      // Eigene Masken stecken meist schon in der Überblendung (dort übernehmen andere Projektoren)
+      const custom = showMask && !(bt && blendGPU.masksInside) ? maskFor(p) : null;
+      u.uMaskOn.value = custom ? 1 : 0;
+      if (custom) u.tMask.value = custom;
       const wt = warpTextureFor(p);
       u.uWarpOn.value = wt.on ? 1 : 0;
       if (wt.on && wt.tex) u.tWarp.value = wt.tex; else u.uWarpOn.value = 0;
@@ -659,7 +660,7 @@ api.onStateUpdate(async (msg) => {
     // Überblendung: Tiefenbilder nur bei neuer Kalibrierung, Regler wirken sofort
     if (st.model && st.project.view.showMask) {
       blendGPU.update(st.model, st.project);
-      st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.eref}`;
+      st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.eref}|${blendGPU.mKey}`;
     }
     syncVideo();
     draw();

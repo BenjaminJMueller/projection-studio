@@ -177,6 +177,60 @@ await win.waitForTimeout(600);
 }
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '04-blending.png') });
+// Überlappung: näherer Projektor (Standard) gegenüber Mischen; Maske malen, Nachbar übernimmt
+{
+  const sums = () => win.evaluate(() => {
+    const out = {};
+    for (const [id, { canvas: c }] of Object.entries(window.__app.computeBlend())) {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i];
+      const cx = Math.round(c.width / 2), cy = Math.round(c.height / 2);
+      out[id] = { s, center: d[(cy * c.width + cx) * 4] };
+    }
+    return out;
+  });
+  if ((await win.evaluate(() => window.__app.S.project.blend.priority)) !== 'near') errors.push('error: Überlappung steht nicht auf „Näherer Projektor“');
+  const near = await sums();
+  await win.click('#segPriority [data-k=mix]');
+  await win.waitForTimeout(200);
+  const mix = await sums();
+  if (Math.abs(near.P1.s - mix.P1.s) < 1000 && Math.abs(near.P2.s - mix.P2.s) < 1000) errors.push(`error: Näherer Projektor ändert die Masken nicht (${near.P1.s}/${mix.P1.s})`);
+  await win.click('#segPriority [data-k=near]');
+  await win.waitForTimeout(200);
+  // Malen: Werkzeug wählen öffnet das große Projektorbild, Strich quer durch die Mitte von P1
+  await win.evaluate(() => window.__app.selectProjector?.('P1'));
+  await win.click('#segPaint [data-k=paint]');
+  await win.waitForTimeout(300);
+  if (!(await win.evaluate(() => document.body.classList.contains('preview-big')))) errors.push('error: Malen öffnet das große Projektorbild nicht');
+  const box = await win.locator('#preview2d').boundingBox();
+  await win.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
+  await win.mouse.down();
+  for (let k = 1; k <= 12; k++) await win.mouse.move(box.x + box.width * (0.2 + k * 0.05), box.y + box.height * 0.5, { steps: 2 });
+  await win.mouse.up();
+  await win.waitForTimeout(300);
+  await win.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.3);
+  await win.waitForTimeout(150);
+  await win.screenshot({ path: path.join(outDir, '04d-maske-malen.png') });
+  const painted = await sums();
+  const strokes = await win.evaluate(() => window.__app.S.project.projectors[0].masks.find((m) => m.kind === 'paint')?.strokes.length || 0);
+  if (!strokes) errors.push('error: Malen im Projektorbild setzt keinen Pinselstrich');
+  if (painted.P1.center > 3) errors.push(`error: gemalte Stelle von P1 nicht dunkel (${painted.P1.center})`);
+  if (!(painted.P2.s > near.P2.s + 1000)) errors.push(`error: P2 übernimmt die bei P1 ausgeblendete Stelle nicht (${near.P2.s} → ${painted.P2.s})`);
+  // Stärke unter 100 %: gemalte Stelle nur abgedunkelt
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.projectors[0].masks.find((m) => m.kind === 'paint').strength = 0.5; refresh(); });
+  await win.waitForTimeout(200);
+  const half = await sums();
+  if (!(half.P1.center > painted.P1.center + 20)) errors.push(`error: Stärke der Maske wirkt nicht (${painted.P1.center} → ${half.P1.center})`);
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.projectors[0].masks.find((m) => m.kind === 'paint').strength = 1; refresh(); });
+  await win.click('#segPaint [data-k=off]');
+  await win.keyboard.press('Escape');
+  await win.waitForTimeout(200);
+  await win.screenshot({ path: path.join(outDir, '04e-maske-3d.png') });
+  await win.click('#btnClearPaint');
+  await win.waitForTimeout(200);
+  const cleared = await sums();
+  if (Math.abs(cleared.P2.s - near.P2.s) > 1000) errors.push(`error: Maske löschen stellt P2 nicht wieder her (${near.P2.s} → ${cleared.P2.s})`);
+}
 await win.click('#modes button[data-mode=output]');
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '04b-ausgabe.png') });
