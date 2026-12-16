@@ -50,6 +50,7 @@ const S = {
   activeMaskId: null,
   paintTool: null, // Masken malen: 'paint' (ausblenden), 'erase' (wieder zeigen), null = aus
   brush: Number(localStorage.getItem('kalib.brush')) || 120, // Pinseldurchmesser in Projektorpixeln
+  brushAlpha: Number(localStorage.getItem('kalib.brushAlpha')) || 1, // Deckkraft des Pinsels 0,1 … 1
   results: {}, // projectorId -> { warnings, quality, suggest, message }
   displays: [],
   openOutputs: new Set(),
@@ -304,6 +305,7 @@ function onPaintPointer(uv, phase, e) {
     m.enabled = true;
     const erase = (S.paintTool === 'erase') !== !!e?.altKey;
     S.paintStroke = { r: Math.max(2, Math.round(S.brush / 2)), erase, pts: [pt] };
+    if (S.brushAlpha < 1) S.paintStroke.a = Math.round(S.brushAlpha * 100) / 100;
     m.strokes.push(S.paintStroke);
     refresh(true);
   } else if (phase === 'move' && S.paintStroke) {
@@ -326,6 +328,35 @@ function setPaintTool(tool) {
   // malen geht im großen Projektorbild
   if (tool && !S.previewBig) setPreviewBig(true);
   refresh();
+}
+/** Werkzeugleiste am großen Projektorbild (Schritt Überblenden): Pinsel, Radierer, Größe, Deckkraft. */
+function renderPaintBar() {
+  const bar = $('#paintBar');
+  const show = S.mode === 'blend' && !!S.model;
+  bar.hidden = !show;
+  if (!show) return;
+  if (!S.previewBig) {
+    // kleine Vorschau: ein Knopf führt direkt zum Malen
+    bar.className = 'paint-bar small';
+    return bar.replaceChildren(el('button', { class: 'paint-pill', id: 'btnPaintSmall', onclick: (e) => { e.stopPropagation(); setPaintTool('paint'); } }, ic('brush', 14), 'Maske malen'));
+  }
+  bar.className = 'paint-bar';
+  const tool = (k, name, label, tip) => el('button', { class: `pb-tool ${S.paintTool === k ? 'on' : ''}`, 'data-k': k, 'data-tip': tip, 'aria-pressed': String(S.paintTool === k), onclick: () => setPaintTool(S.paintTool === k ? null : k) }, ic(name, 16), el('span', {}, label));
+  const slider = (label, value, min, max, step, fmt, set, key) => el('label', { class: 'pb-slider' }, el('span', {}, label),
+    el('input', { type: 'range', min, max, step, value, style: `--p:${((value - min) / (max - min)) * 100}%`, oninput: (e) => { e.target.style.setProperty('--p', `${((Number(e.target.value) - min) / (max - min)) * 100}%`); set(Number(e.target.value)); e.target.nextSibling.textContent = fmt(Number(e.target.value)); preview.set(active(), S.activePointId, { ...preview.extras, brush: S.paintTool ? { r: S.brush / 2, erase: S.paintTool === 'erase', a: S.brushAlpha } : null }); },
+      onchange: (e) => { try { localStorage.setItem(key, String(e.target.value)); } catch { /* egal */ } } }),
+    el('output', {}, fmt(value)));
+  const pm = paintMask(active());
+  bar.replaceChildren(
+    tool('paint', 'brush', 'Pinsel', 'Malen: dieser Projektor zeigt dort kein Bild, ein Nachbar übernimmt (Alt: Radierer)'),
+    tool('erase', 'eraser', 'Radierer', 'Gemalte Stellen wieder zeigen (Alt: Pinsel)'),
+    el('i', { class: 'pb-sep' }),
+    slider('Größe', S.brush, 20, 600, 10, (v) => `${v} px`, (v) => { S.brush = v; }, 'kalib.brush'),
+    slider('Deckkraft', Math.round(S.brushAlpha * 100), 10, 100, 5, (v) => `${v} %`, (v) => { S.brushAlpha = v / 100; }, 'kalib.brushAlpha'),
+    el('i', { class: 'pb-sep' }),
+    el('button', { class: 'pb-btn', id: 'btnClearPaintBar', disabled: !pm?.strokes?.length, 'data-tip': 'Alles Gemalte dieses Projektors löschen', onclick: clearPaint }, ic('trash', 15)),
+    el('button', { class: 'pb-done', onclick: () => setPreviewBig(false) }, 'Fertig'),
+  );
 }
 function clearPaint() {
   const m = paintMask(active());
@@ -432,6 +463,7 @@ function refresh(light = false) {
       renderProjList();
       renderSetup();
       renderBlend();
+      renderPaintBar();
       renderOutput();
       renderModes();
     }
@@ -448,7 +480,7 @@ function refresh(light = false) {
     view.addMode = S.pendingAdd || !!S.pickCenter; // nach „+“ setzt jeder Klick einen neuen Punkt
     view.update(S.project, S.activeId, S.activePointId, S.pendingRepick, showSuggest() ? S.results[S.activeId]?.candidates : null);
     preview.mode = previewMode();
-    preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, brush: S.paintTool ? { r: S.brush / 2, erase: S.paintTool === 'erase' } : null, blendImg: preview.mode === 'blend' || preview.mode === 'paint' ? blendPreviewFor(active()) : null });
+    preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, brush: S.paintTool ? { r: S.brush / 2, erase: S.paintTool === 'erase', a: S.brushAlpha } : null, blendImg: preview.mode === 'blend' || preview.mode === 'paint' ? blendPreviewFor(active()) : null });
     previewLabel(active(), preview.mode);
     $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', {}, `${active().resolution[0]} × ${active().resolution[1]}`));
     $('#btnUndo').disabled = !undoStack.length;
@@ -1674,11 +1706,9 @@ function renderBlend() {
     ),
     gtitle(`Maske · ${displayName(p)}`, infoBtn('Im Projektorbild malen, wo dieser Projektor kein Bild zeigen soll. Ein anderer Projektor, der die Stelle erreicht, übernimmt sie automatisch in voller Helligkeit. Rot markiert: ausgeblendet. Mit dem Radierer wieder zurückholen.')),
     group(
-      el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Werkzeug', id: 'segPaint' },
-        ...[[null, 'Ansehen', 'Nichts ändern'], ['paint', 'Ausblenden', 'Pinsel: Stellen ausblenden (Alt: Radierer)'], ['erase', 'Zurückholen', 'Radierer: ausgeblendete Stellen wieder zeigen (Alt: Pinsel)']]
-          .map(([k, l, tip]) => el('button', { class: S.paintTool === k ? 'on' : '', 'data-tip': tip, 'data-k': k || 'off', role: 'radio', 'aria-checked': String(S.paintTool === k), onclick: () => setPaintTool(k) }, l)))),
-      r('Pinselgröße', rangeCtl(S.brush, 20, 600, 10, (v) => `${v} px`, (v) => { S.brush = v; refresh(true); }, (v) => { S.brush = v; try { localStorage.setItem('kalib.brush', String(v)); } catch { /* egal */ } refresh(true); }), { cls: S.paintTool ? '' : 'dim' }),
-      r('Stärke', rangeCtl(Math.round((pm?.strength ?? 1) * 100), 0, 100, 5, (v) => `${v} %`, (v) => { paintMask(p, true).strength = v / 100; refresh(true); }, () => { markDirty(); refresh(); }, 5), { tip: 'Wie stark die gemalten Stellen abgedunkelt werden. 100 %: dieser Projektor ist dort aus und ein Nachbar übernimmt ganz. Weniger: beide teilen sich die Stelle, dieser nur noch mit dem Rest.' }),
+      el('div', { class: 'r wide' }, el('button', { class: 'btn paint-start', id: 'btnPaint', onclick: () => setPaintTool(S.paintTool ? null : 'paint') },
+        ic('brush', 16), S.paintTool ? 'Malen beenden' : 'Im Projektorbild malen')),
+      pm && (pm.strength ?? 1) < 1 ? r('Stärke', rangeCtl(Math.round((pm.strength ?? 1) * 100), 0, 100, 5, (v) => `${v} %`, (v) => { pm.strength = v / 100; refresh(true); }, () => { markDirty(); refresh(); }, 5), { tip: 'Wie stark die ganze gemalte Maske wirkt. Neue Striche steuert die Deckkraft des Pinsels.' }) : null,
       r('Weiche Kante', rangeCtl(pm?.feather ?? 30, 0, 200, 5, (v) => `${v} px`, (v) => { paintMask(p, true).feather = v; refresh(true); }, () => { markDirty(); refresh(); }), { tip: 'Wie weich der Rand der gemalten Fläche ausläuft, in Projektorpixeln. Weich wirkt der Übergang zum Nachbarprojektor unauffälliger.' }),
     ),
     el('div', { class: 'act' },
@@ -2253,7 +2283,8 @@ function layoutPreviewBig() {
 }
 function setPreviewBig(on) {
   S.previewBig = on;
-  if (!on && S.paintTool) { S.paintTool = null; refresh(); }
+  if (!on) S.paintTool = null;
+  refresh();
   document.body.classList.toggle('preview-big', on);
   const b = $('#btnPreviewBig');
   b.setAttribute('aria-pressed', String(on));

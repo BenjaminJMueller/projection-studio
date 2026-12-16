@@ -191,9 +191,9 @@ export class Preview {
     this._frame(g, p.color, px);
   }
 
-  /** Rahmen in der Projektorfarbe, mit denselben runden Ecken wie die Vorschau (CSS 10 px). */
+  /** Rahmen in der Projektorfarbe, mit denselben, fast eckigen Ecken wie die Vorschau (CSS 2 px). */
   _frame(g, color, px) {
-    const lw = 2 * px, r = 10 * px;
+    const lw = 2 * px, r = 2 * px; // fast eckig: die Ecken des Bildes bleiben sichtbar
     g.strokeStyle = color; g.lineWidth = lw;
     g.beginPath();
     g.roundRect(lw / 2, lw / 2, this.W - lw, this.H - lw, Math.max(0, r - lw / 2));

@@ -1,7 +1,7 @@
 // Eigene Masken pro Projektor, in Projektorpixeln.
 //  * Vieleck: { id, name, mode: 'hide' | 'show', feather: px, points: [[u,v],...], closed: bool, enabled: bool }
 //  * Gemalt (eine je Projektor): { id: 'paint', kind: 'paint', mode: 'hide', feather, enabled,
-//      strokes: [{ r: Pinselradius px, erase: bool, pts: [[u,v],...] }], points: [], closed: true }
+//      strokes: [{ r: Pinselradius px, erase: bool, a: Deckkraft 0..1 (fehlt = 1), pts: [[u,v],...] }], points: [], closed: true }
 //  * strength (0..1, fehlt = 1): wie stark eine ausblendende Maske abdunkelt
 //    Pinselstriche blenden aus, Radiererstriche nehmen das wieder zurück.
 
@@ -31,6 +31,8 @@ export function drawStrokes(g, strokes, color = '#fff') {
   for (const s of strokes || []) {
     if (!s.pts?.length) continue;
     g.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+    // Deckkraft des Pinsels: Striche übereinander decken immer mehr ab
+    g.globalAlpha = Math.max(0, Math.min(1, s.a ?? 1));
     g.strokeStyle = g.fillStyle = color;
     if (s.pts.length === 1) {
       g.beginPath(); g.arc(s.pts[0][0], s.pts[0][1], s.r, 0, Math.PI * 2); g.fill();
@@ -42,6 +44,7 @@ export function drawStrokes(g, strokes, color = '#fff') {
     g.stroke();
   }
   g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
 }
 
 /** Ebene (Größe w × h, Transform sx/sy) mit der gemalten Fläche in einer Farbe, sonst durchsichtig. */
