@@ -177,6 +177,7 @@ test('Licht-Texte sind übersetzt', () => {
   assert.equal(tr('Ape Labs Tube PIX · 16 Pixel (64 K.)'), 'Ape Labs Tube PIX · 16 pixels (64 ch.)');
   assert.equal(tr('Ape Labs · 7 Kanäle'), 'Ape Labs · 7 channels');
   assert.equal(tr('6 Leuchten · sACN an Multicast · kein Videobild'), '6 lights · sACN to multicast · no video image');
-  assert.equal(tr('Licht senden'), 'Send lights');
+  assert.equal(tr('Licht ausgeben'), 'Output lights');
+  assert.equal(tr('DMX-Netzwerk'), 'DMX network');
   setLang('de');
 });

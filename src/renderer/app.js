@@ -434,9 +434,11 @@ const PREVIEW_LABELS = {
   masks: ['Projektorbild: eigene Masken', 'Eigene weiche Masken dieses Projektors.'],
   paint: ['Projektorbild: Maske malen', 'Mit gedrückter Maustaste malen. Rot markierte Stellen zeigt dieser Projektor nicht; wo ein anderer Projektor hinkommt, übernimmt er sie in voller Helligkeit. Im Hintergrund die Helligkeit dieses Projektors mit Überblendung. Alt kehrt Pinsel und Radierer um.'],
 };
+let previewTip = '';
 function previewLabel(p, mode) {
   const [text, tip] = PREVIEW_LABELS[mode === 'points' && !p.solution ? 'none' : mode] || PREVIEW_LABELS.points;
   const l = $('#previewLabel');
+  previewTip = `${tr(text)}. ${tr(tip)}`;
   if (l.dataset.k === text) return;
   l.dataset.k = text;
   l.textContent = tr(text);
@@ -483,7 +485,7 @@ function refresh(light = false) {
     preview.mode = previewMode();
     preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, brush: S.paintTool ? { r: S.brush / 2, erase: S.paintTool === 'erase', a: S.brushAlpha } : null, blendImg: preview.mode === 'blend' || preview.mode === 'paint' ? blendPreviewFor(active()) : null });
     previewLabel(active(), preview.mode);
-    $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', {}, `${active().resolution[0]} × ${active().resolution[1]}`));
+    $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', { class: 'pc-right' }, `${active().resolution[0]} × ${active().resolution[1]}`, infoBtn(previewTip)));
     $('#btnUndo').disabled = !undoStack.length;
     $('#btnRedo').disabled = !redoStack.length;
     broadcast();
@@ -616,13 +618,17 @@ function switchCtl(checked, onchange, attrs = {}) {
   return el('input', { type: 'checkbox', class: 'switch', checked, ...attrs, onchange: (e) => onchange(e.target.checked) });
 }
 /** Aufklappbereich, merkt sich offen/zu. */
+/** Ausklappbereich. Hängt sich an die Gruppe direkt darüber; `apart` steht für sich (gehört nicht zu ihr). */
 function more(key, label, ...content) {
   S.ui ||= {};
-  const d = el('details', { class: 'more', open: !!S.ui[key] },
+  const apart = content[0] === more.apart;
+  if (apart) content.shift();
+  const d = el('details', { class: `more ${apart ? 'apart' : ''}`, open: !!S.ui[key] },
     el('summary', {}, ic('chevron', 14), label), ...content);
   d.addEventListener('toggle', () => { S.ui[key] = d.open; });
   return d;
 }
+more.apart = Symbol('apart');
 
 // ---------- Seitenleiste
 function statusOf(p) {
@@ -1022,7 +1028,7 @@ function renderClusterSheet() {
       r('Hauptrechner', el('span', { class: `cl-state ${conn ? 'ok' : ''}` }, el('span', { class: `led ${conn ? 'on' : ''}` }), conn ? `${st.masterName} · ${st.address}` : 'nicht verbunden')),
       r('Uhrabgleich', el('span', { class: 'muted' }, st.offset != null ? `±${nf(Math.max(0.1, st.error), 1)} ms` : '–'), { tip: 'Abweichung der Uhr zum Hauptrechner. Darüber starten alle Rechner die Videos gleichzeitig. Ohne Genlock bleibt bis zu etwa ein Bild Versatz.' }),
       r('Dateien', el('span', { class: 'muted' }, f.total ? (f.done === f.total ? `${f.total} bereit · ${fmtMB(f.totalBytes)}` : `${f.done} von ${f.total} · ${fmtMB(f.bytes)} von ${fmtMB(f.totalBytes)}`) : '–'), { tip: 'Modell und Videos werden einmal auf diesen Rechner kopiert. Bis dahin werden Videos über das Netz gestreamt.' }),
-      r('Zeigt', el('span', { class: 'muted' }, outs.length ? outs.map(({ o, d }) => `HDMI ${o} → ${d?.label || '?'}`).join(', ') : 'nichts'), { sub: 'Zuordnung am Hauptrechner unter „Einrichten“' })),
+      r('Zeigt', el('span', { class: 'muted' }, outs.length ? outs.map(({ o, d }) => `HDMI ${o} → ${d?.label || '?'}`).join(', ') : 'nichts'), { tip: 'Zuordnung am Hauptrechner unter „Einrichten“' })),
     el('div', { class: 'group' },
       ...masters.map((m) => r(m.name, el('button', { class: `btn ${m.address === st.address ? 'on' : ''}`, onclick: async () => { await api.clusterConnect(m.address); } }, m.address === st.address ? 'Gewählt' : 'Verbinden'), { sub: m.address })),
       r('Adresse', el('div', { style: 'display:flex;gap:6px;width:100%' },
@@ -1064,10 +1070,10 @@ function outputRows({ solo = true } = {}) {
     const first = S.project.projectors.find((p) => p.output === o.id);
     const want = !o.solo && first ? [L.cols * first.resolution[0], L.rows * first.resolution[1]] : null;
     const mismatch = d && want && (d.pixelSize.width !== want[0] || d.pixelSize.height !== want[1]);
-    const sub = o.solo ? 'optional · zeigt den gewählten Projektor' : ps.length ? numberList(ps) : 'nicht belegt';
+    const sub = o.solo ? '' : ps.length ? numberList(ps) : 'nicht belegt';
     return el('div', { class: 'r stack' },
       el('div', { class: 'lbl', style: 'gap:10px' }, o.solo ? quadDiagram(o) : quadPicker(o),
-        el('span', {}, o.name, el('span', { class: 'sub' }, sub),
+        el('span', {}, o.name, sub ? el('span', { class: 'sub' }, sub) : null,
           mismatch ? el('span', { class: 'sub', style: 'color:var(--warn)' }, `Bildschirm hat ${d.pixelSize.width} × ${d.pixelSize.height}, erwartet ${want[0]} × ${want[1]}`) : null),
         o.solo ? infoBtn('Optional, nur als Hilfe beim Kalibrieren: zeigt immer den Projektor, der gerade links gewählt ist, im ganzen Bild. Ein fest angeschlossener Projektor bekommt dagegen einen normalen HDMI-Ausgang mit „1 Projektor“.') : null),
       hosts && !o.solo && (hosts.length > 1 || o.host) ? el('div', { class: 'ctl' },
@@ -1123,7 +1129,7 @@ function renderSetup() {
     group(modelRow()),
     gtitle('Bildschirme', infoBtn('Jeder Ausgang der Grafikkarte wird in Viertel geteilt, jedes Viertel geht an einen Projektor. Zuordnen: links einen Projektor wählen und hier auf sein Feld klicken, danach ist der nächste Projektor dran. „Nummern zeigen“ füllt jeden Projektor mit seiner Farbe und Nummer. So sieht man, welcher Beamer welcher ist.')),
     group(connectionRow(), identRow(), ...outputRows(),
-      S.project.outputs.filter((x) => !x.solo).length < MAX_VIDEO_OUTPUTS ? el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', { class: 'sub' }, 'Weiterer Grafikkarten-Ausgang')),
+      S.project.outputs.filter((x) => !x.solo).length < MAX_VIDEO_OUTPUTS ? el('div', { class: 'r' }, el('div', { class: 'lbl' }),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnAddOutput', onclick: () => { const o = addOutput(S.project); if (o) { markDirty(); refresh(); toast(`${o.name} angelegt`); } } }, ic('plus', 14), 'Ausgang hinzufügen'))) : null,
       r('Maus springt mit', switchCtl(!!S.project.view.mouseFollow, (v) => { S.project.view.mouseFollow = v; markDirty(); refresh(); }),
         { tip: 'Nach dem Klick ins Modell springt der Mauszeiger auf die Stelle des neuen Punkts am Ausgang, beim Wechsel des Projektors auf dessen Bild. So muss man die Maus auf den Projektionen nicht suchen. Auch über das Maus-Symbol in der 3D-Ansicht schaltbar.' })),
@@ -1181,7 +1187,7 @@ function planRows(p) {
     return { center: [c?.x || 0, (y ?? 0) - 1, c?.z || 0].map((v) => Math.round(v * 100) / 100), yaw: 0, pitch: 60, roll: 0 };
   };
   const rows = [r('Position planen', switchCtl(!!pl, (v) => setPlan(v ? defaultPlan() : null), { id: 'swPlan' }),
-    { sub: pl ? (p.solution ? 'Kalibriert: im Modell gilt die Kalibrierung, die Planung ist gestrichelt.' : null) : 'Aus: nur die Kalibrierung zählt' })];
+    { sub: pl && p.solution ? 'Kalibriert: im Modell gilt die Kalibrierung, die Planung ist gestrichelt.' : null })];
   if (!pl) return rows;
   const num = (v) => Number(String(v).replace(',', '.'));
   const m = (v) => { const t = Math.round(v * 1000) / 1000; return t.toFixed(Math.abs(t * 100 - Math.round(t * 100)) > 1e-6 ? 3 : 2); };
@@ -1377,7 +1383,7 @@ function renderCalibrate() {
     ...cameraGroup(p),
     gtitle('Standort', infoBtn('Wo der Projektor ungefähr steht. Lösungen, die weiter als die dreifache Toleranz davon entfernt liegen, werden verworfen. So tauchen unsinnige Positionen nicht mehr auf. Bei einem Spiegel zählt das Spiegelbild des Objektivs, also die Stelle hinter dem Spiegel. Am einfachsten nach einer guten Kalibrierung „Übernehmen“ wählen und die Toleranz klein stellen.')),
     group(...positionRows(p)),
-    more('calDetails', 'Details und Hilfen',
+    more('calDetails', 'Details und Hilfen', more.apart,
       s ? group(
         r('Mittlerer Fehler', el('span', { class: 'muted' }, `${nf(s.rms, 2)} px`)),
         r('Positionsgenauigkeit', el('span', { class: 'muted' }, `± ${nf(s.sigmaCenter * 100, 1)} cm`)),
@@ -1403,7 +1409,7 @@ function positionRows(p) {
   const setPrior = (v) => { pushUndo(); p.positionPrior = v; scheduleSolve(p); markDirty(); refresh(); };
   const take = el('button', { class: 'btn', id: 'btnPriorTake', disabled: !p.solution, 'data-tip': 'Aktuelle Position aus der Kalibrierung übernehmen', onclick: () => setPrior({ center: fromSolution(), sigma: pp?.sigma || 0.25 }) }, 'Übernehmen');
   const rows = [r('Standort vorgeben', switchCtl(!!pp, (v) => setPrior(v ? { center: fromSolution() || [S.model?.center.x || 0, (S.model?.box.min.y ?? 0) - 1, S.model?.center.z || 0].map((c) => Math.round(c * 100) / 100), sigma: 0.5 } : null), { id: 'swPrior' }),
-    { sub: pp ? null : 'Aus: der Projektor darf überall stehen' })];
+    {})];
   if (!pp) return rows;
   // Meter mit zwei Stellen, Millimeter nur wenn gesetzt
   const m = (v) => { const t = Math.round(v * 1000) / 1000; return t.toFixed(Math.abs(t * 100 - Math.round(t * 100)) > 1e-6 ? 3 : 2); };
@@ -1453,7 +1459,7 @@ function overlapGroup(p, w) {
       fx ? r('Korrektur', switchCtl(!fx.off, (on) => { pushUndo(); fx.off = !on; markDirty(); refresh(); }, { id: 'swOverlapFix' }),
         { sub: tr(`${when} · ${fx.positions || 1} Standort(e) · ${nf(fx.before ?? 0, 1)} → ${nf(fx.after ?? 0, 1)} px`), tip: 'Mit der Kamera gemessene Korrektur dieses Projektors in den Überlappungen. Zum Vergleichen aus- und einschalten.' })
         : r('Korrektur', el('span', { class: 'muted' }, 'Noch nicht gemessen'), { tip: 'Misst mit der Kamera, wo die Projektoren in den Überlappungen wirklich auftreffen, und gleicht die Reste der Kalibrierung dort aus.' }),
-      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, fx ? 'Neu messen' : 'Messen', el('span', { class: 'sub' }, 'mit Webcam und Testmustern'))),
+      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, fx ? 'Neu messen' : 'Messen')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnOverlapMeasure', disabled: !S.model || others < 2, 'data-tip': 'Misst alle Überlappungen, die die Kamera an einem Standort sieht. Weitere Standorte kommen dazu.', onclick: () => camcal.openOverlap() }, ic('camera', 14), 'Nachmessen …'))),
       r('Prüfbild', el('button', { class: `btn ${checking ? 'on' : ''}`, id: 'btnOverlapCheck', 'aria-pressed': String(checking), onclick: toggleCheck }, checking ? 'Prüfbild aus' : 'Überlappung zeigen'),
         { tip: 'Jeder Projektor zeigt ein feines Raster in seiner Farbe, ohne Überblendung. Wo die Bilder genau passen, liegen die Linien übereinander. Doppelte Linien zeigen einen Versatz, den freie Punkte oder eine neue Messung beheben.' }),
@@ -1570,8 +1576,7 @@ function warpPane(p) {
       infoBtn('An einer Stelle ist die Korrektur so stark, dass sich das Bild überschlägt.'))) : null,
     el('div', { class: `status ${gridChanged || pinCount ? 'ok' : ''}` },
       el('div', { class: 'head' }, el('div', { class: 'ic-wrap', html: icon('target', 16) }),
-        el('div', {}, el('b', {}, head),
-          el('span', {}, 'Ziehen oder ins Bild klicken. Rechtsklick entfernt.')),
+        el('div', {}, el('b', {}, head)),
         infoBtn('Gitterpunkte ziehen oder irgendwo ins Bild klicken, um einen freien Punkt zu setzen. Pfeiltasten: 1 Pixel, mit ⇧ 10 Pixel. Rechtsklick oder Entf entfernt einen freien Punkt bzw. setzt einen Gitterpunkt zurück.'))),
     gtitle('Gitter'),
     group(
@@ -1592,7 +1597,7 @@ function warpPane(p) {
           el('span', { class: 'pin-dot' }), `Punkt ${i + 1}`,
           el('span', { class: 'muted' }, `${nf(pin.off[0] * W, 0)} / ${nf(pin.off[1] * H, 0)} px`)),
         iconBtn('close', 'Punkt entfernen', () => { S.activePin = i; removeActivePin(p); })))) 
-        : r('Gesetzt', el('span', { class: 'muted' }, 'keine'), { sub: 'Ins Bild klicken, um einen zu setzen.' }),
+        : r('Gesetzt', el('span', { class: 'muted' }, 'keine'), { tip: 'Ins Bild klicken, um einen zu setzen.' }),
       r('Reichweite', rangeCtl(Math.round(w.radius * 100), 5, 80, 1, (v) => `${v} %`, null, (v) => { pushUndo(); w.radius = v / 100; markDirty(); refresh(); }),
         { tip: 'Wie weit ein freier Punkt das Bild um sich herum mitzieht, in Prozent der Bildhöhe. Kleiner Wert: sehr örtlich.' }),
     ),
@@ -1683,7 +1688,7 @@ function renderBlend() {
   put('#paneBlend', 
     gtitle('Überblendung'),
     group(
-      r('Auf den Projektoren', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkBlendShowMask' }), { sub: 'Überblendung und eigene Masken anwenden' }),
+      r('Auf den Projektoren', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkBlendShowMask' }), { tip: 'Überblendung und eigene Masken anwenden' }),
       r('Weich überblenden', switchCtl(b.auto, (v) => set('auto', v)), { tip: 'Wo sich Projektoren überlappen, wird weich übergeblendet. Gewichtet nach Abstand zum eigenen Bildrand.' }),
       r('Überlappung', el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Überlappung', id: 'segPriority' },
         ...[['near', 'Näherer Projektor', 'Wo sich zwei Bilder überlappen, zeigt nur der nähere Projektor das Bild: schärfer, heller, keine Doppelkanten. Weich übergeblendet wird nur, wo beide etwa gleich weit entfernt sind und am Bildrand.'],
@@ -1759,12 +1764,12 @@ function renderOutput() {
   put('#paneOutput', 
     gtitle('Projektoren'),
     group(
-      r('Bild ausgeben', switchCtl(isOpen, (on) => toggleOutputs(on), { id: 'swOutputs' }), { sub: 'Vollbild auf den zugeordneten Bildschirmen' }),
+      r('Bild ausgeben', switchCtl(isOpen, (on) => toggleOutputs(on), { id: 'swOutputs' }), { tip: 'Vollbild auf den zugeordneten Bildschirmen' }),
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
-      r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { sub: 'Überblendung und eigene Masken' }),
-      r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { sub: S.displayGuard !== false ? 'Ausgabe anhalten, wenn sich ein Bildschirm ständig neu anmeldet' : 'Aus: keine Warnung „Signal instabil“', tip: 'Meldet sich ein Bildschirm ständig neu an (meist 60 Hz über den Videowand-Controller), hält die App die Ausgabe dort an und zeigt eine Warnung, damit Dock und Menüleiste nicht flackern. Ausschalten, wenn die Warnung kommt, obwohl das Bild in Ordnung ist. Gilt für diesen Rechner.' }),
-      r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model ? (S.model.wallTriangles ? 'Nur Decke und Gewölbe bekommen Bild' : 'Keine Wände im Modell erkannt') : 'Senkrechte Flächen bleiben dunkel', tip: 'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.' }),
+      r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { tip: 'Überblendung und eigene Masken' }),
+      r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { tip: 'Meldet sich ein Bildschirm ständig neu an (meist 60 Hz über den Videowand-Controller), hält die App die Ausgabe dort an und zeigt eine Warnung, damit Dock und Menüleiste nicht flackern. Ausschalten, wenn die Warnung kommt, obwohl das Bild in Ordnung ist. Gilt für diesen Rechner.' }),
+      r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model && !S.model.wallTriangles ? 'Keine Wände im Modell erkannt' : null, tip: 'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Mehrere Videos laufen nacheinander, die Reihenfolge lässt sich durch Ziehen ändern. Alle Ausgänge laufen synchron.')),
     playbackGroup(),
@@ -1773,10 +1778,10 @@ function renderOutput() {
     ...lights.pane(),
     gtitle('TouchDesigner', infoBtn('Live senden schickt jede Änderung per OSC an TouchDesigner. Dort einen OSC In DAT mit osc_callbacks.py aus dem Export-Ordner anlegen.')),
     group(
-      r('Live senden', switchCtl(td.live, (on) => { td.live = on; markDirty(); if (on) sendAllLive(); refresh(); }), { sub: td.live ? S.liveStatus || 'Bereit' : 'Aus' }),
+      r('Live senden', switchCtl(td.live, (on) => { td.live = on; markDirty(); if (on) sendAllLive(); refresh(); }), { sub: td.live ? S.liveStatus || 'Bereit' : null }),
       r('Ziel', el('div', { style: 'display:flex;gap:6px;width:100%' }, input(td.host, (x) => { td.host = x; markDirty(); }, 'text', { 'aria-label': 'Adresse' }), input(td.port, (x) => { td.port = x; markDirty(); }, 'number', { style: 'width:72px;flex:none', 'aria-label': 'Port' }))),
+      r('Export', el('button', { class: 'btn', onclick: exportTD, id: 'btnExport' }, 'Exportieren …'), { tip: 'Kameras, Masken und Skript für TouchDesigner' }),
     ),
-    el('div', { class: 'act' }, el('span', { class: 'hint' }, 'Kameras, Masken und Skript für TouchDesigner'), el('button', { class: 'btn', onclick: exportTD, id: 'btnExport' }, 'Exportieren …')),
   );
   const btn = $('#btnOutputs');
   btn.classList.toggle('on', isOpen);
@@ -1944,7 +1949,7 @@ function playbackGroup() {
   });
   return [
     group(
-      list.length ? pl : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Keine Videos', el('span', { class: 'sub' }, 'Mehrere Videos laufen nacheinander.')))),
+      list.length ? pl : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Keine Videos'))),
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, list.length > 1 ? el('span', { class: 'sub' }, `${list.length} Videos · ${fmtTime(total())}`) : null),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: chooseVideo, id: 'btnVideo' }, ic('plus', 14), 'Hinzufügen …'))),
     ),
@@ -2019,7 +2024,7 @@ function audioGroup() {
   const info = audio.info();
   const maxCh = Math.min(MAX_SPEAKERS, info?.maxChannels || MAX_SPEAKERS);
   const dev = audioDevices.find((d) => d.deviceId === (a.deviceId || 'default')) || audioDevices.find((d) => d.deviceId === 'default');
-  const sub = !a.enabled ? 'Aus' : info ? `${dev?.label || 'Standardgerät'} · ${a.speakers} Kanäle · ${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms` : 'Startet …';
+  const sub = !a.enabled ? null : info ? `${dev?.label || 'Standardgerät'} · ${a.speakers} Kanäle · ${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms` : 'Startet …';
   const speakers = Array.from({ length: Math.min(a.speakers, maxCh) }, (_, k) => speakerAt(a, k));
   return [
     group(
@@ -2041,7 +2046,7 @@ function audioGroup() {
       )),
     more('audioMix', 'Kanäle und Pegel',
       el('div', { class: 'group mixer', id: 'mixer' },
-        el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', {}, 'Pegel'), el('span', {})),
+        el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', { 'data-tip': 'Pegelanzeige nach Gesamt- und Einzelpegel' }, 'Pegel'), el('span', {})),
         ...speakers.map((c, k) => el('div', { class: `mx-row ${c.mute ? 'muted-ch' : ''}` },
           el('span', { class: 'mx-n' }, String(k + 1)),
           select(ROUTES(), String(c.route), (v) => setSpeaker(k, { route: v === 'off' || v === 'sum' ? v : Number(v) }), { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
@@ -2049,7 +2054,7 @@ function audioGroup() {
             el('div', { class: 'meter', 'data-k': k }, el('i')),
             rangeCtl(c.gain, -60, 6, 0.5, dbText, (v) => setSpeaker(k, { gain: v }, false), () => {})),
           el('button', { class: `icon-btn ${c.mute ? 'on' : ''}`, 'data-tip': c.mute ? 'Ton an' : 'Stumm', 'aria-label': c.mute ? 'Ton an' : 'Stumm', html: icon(c.mute ? 'volumeOff' : 'volume', 14), onclick: () => setSpeaker(k, { mute: !c.mute }) }))),
-        el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', { class: 'sub' }, 'Pegelanzeige nach Gesamt- und Einzelpegel')),
+        el('div', { class: 'r' }, el('div', { class: 'lbl' }),
           el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: () => { A().channels = []; markDirty(); syncAudio(); refresh(); } }, 'Zurücksetzen'))))),
   ];
 }
@@ -2057,7 +2062,7 @@ function audioGroup() {
 // Licht per DMX passend zum Bild (lights.js)
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
 // Raumeinmessung (Assistent in tuning.js)
-const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse });
+const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
   viewPose: () => ({ position: view.camera.position.clone(), target: view.controls.target.clone() }) });
 function cameraGroup(p) {
@@ -2069,10 +2074,10 @@ function cameraGroup(p) {
         el('span', { class: 'muted' }, String(n)),
         el('button', { class: 'link quiet', id: 'btnCamClear', onclick: () => { p.autoPoints = []; p.autoCal = null; scheduleSolve(p); markDirty(); refresh(); } }, 'Entfernen')),
       { sub: tr(`${p.autoCal?.positions || 1} Standort(e) · ${new Date(p.autoCal?.date || Date.now()).toLocaleDateString(locale())}`), tip: 'Punkte aus der Kamera-Kalibrierung. Sie werden zusammen mit den Punkten von Hand verwendet.' }) : null,
-      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch', el('span', { class: 'sub' }, 'mit Webcam und Testmustern'))),
+      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch'), infoBtn('Kalibriert diesen Projektor mit Webcam und Testmustern.')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …'))),
       r('Gesamtausgleich', el('button', { class: 'btn', id: 'btnCamGlobal', disabled: !S.model || !S.project.projectors.some((x) => x.solution), onclick: () => camcal.openGlobal() }, 'Alle ausgleichen …'),
-        { sub: 'alle Projektoren mit der Kamera', tip: 'Misst an jedem Kamera-Standort alle Projektoren, die die Kamera sieht, und löst dann alle Projektoren gemeinsam. Überschneidungen passen danach genau zueinander. Grobe Lösungen von Hand reichen als Start.' })),
+        { tip: 'Misst an jedem Kamera-Standort alle Projektoren, die die Kamera sieht, und löst dann alle Projektoren gemeinsam. Überschneidungen passen danach genau zueinander. Grobe Lösungen von Hand reichen als Start.' })),
   ];
 }
 function tuningGroup() {
