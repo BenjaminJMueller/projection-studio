@@ -4,7 +4,8 @@
 //
 // Kosten: ein zusätzlicher Video-Decoder (nur solange „Licht senden“ an ist), 30 × pro Sekunde ein
 // kleines Messbild (160 px breit) und 18 Byte bis 2 KB pro Paket. Gesendet wird nur bei Änderung,
-// sonst einmal pro Sekunde zum Halten.
+// sonst einmal pro Sekunde zum Halten. Das Videobild wird auf der GPU verkleinert (Canvas ohne
+// willReadFrequently), zurückgelesen werden nur die kleinen Messbilder, nie das ganze Videobild.
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { playlistOf } from '../shared/playback.js';
 import {
@@ -24,6 +25,10 @@ export function createLights(h) {
   const player = new PlaylistPlayer(() => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; return v; });
   const cv = document.createElement('canvas');
   const cx = cv.getContext('2d', { willReadFrequently: true });
+  // Zwischenstufe auf der GPU: doppelt so groß wie das Messbild, damit der Browser sie beschleunigt
+  // (sehr kleine Canvas legt er in den Hauptspeicher, dann würde jedes volle Videobild zurückgelesen)
+  const gv = document.createElement('canvas');
+  const gx = gv.getContext('2d');
   let sat = null;
   let timer = 0, lastSync = 0, lastTick = 0, lastSend = 0, lastBytes = null, sending = false;
   let smooth = {}; // id -> [[r,g,b] je Pixel], geglättet, nach processColor
@@ -59,10 +64,12 @@ export function createLights(h) {
       const a = frameAspect();
       const w = a >= 1 ? SAMPLE_W : Math.max(8, Math.round(SAMPLE_W * a));
       const hh = a >= 1 ? Math.max(8, Math.round(SAMPLE_W / a)) : SAMPLE_W;
-      if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+      if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; gv.width = w * 2; gv.height = hh * 2; }
+      gx.imageSmoothingEnabled = true;
+      gx.imageSmoothingQuality = 'medium';
+      drawFrame(gx, gv.width, gv.height);
       cx.imageSmoothingEnabled = true;
-      cx.imageSmoothingQuality = 'medium';
-      drawFrame(cx, w, hh);
+      cx.drawImage(gv, 0, 0, w, hh);
       const img = cx.getImageData(0, 0, w, hh);
       sat = integralImage(img.data, w, hh, sat);
       raw = sampleFixtures(sat, w, hh, fixtures);

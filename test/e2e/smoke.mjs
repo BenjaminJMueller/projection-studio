@@ -232,6 +232,18 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   let t = await thumb();
   if (!t.shown || t.w < 100 || !t.src.startsWith('data:image/jpeg')) errors.push(`error: Ausgänge-live-Vorschau fehlt (${JSON.stringify(t)})`);
   await win.screenshot({ path: path.join(outDir, '07a-ausgaenge-live.png') });
+  // Inhalt: das Raster muss im Vorschaubild ankommen (GPU-Verkleinerung, nicht nur Schwarz)
+  const lum = await win.evaluate(async () => {
+    const img = document.querySelector('#outMonitor figure[data-out="A"] img');
+    await img.decode().catch(() => {});
+    const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+    return s / (d.length / 4) / 3;
+  });
+  console.log('Ausgänge live, mittlere Helligkeit Raster:', lum.toFixed(1));
+  if (!(lum > 3)) errors.push(`error: Ausgänge-live-Vorschau ist schwarz (${lum.toFixed(1)})`);
   await win.click('#tglMonitor');
   await win.waitForTimeout(300);
   t = await thumb();

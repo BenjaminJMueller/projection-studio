@@ -328,19 +328,23 @@ function drawNow(full = true) {
 }
 
 // ---------------- Kleine Vorschau fürs Hauptfenster („Ausgänge live“)
-// Höchstens zwei kleine Bilder pro Sekunde und nur, wenn sich etwas geändert hat. Das 3D-Bild wird direkt
-// nach dem Zeichnen auf der GPU verkleinert; zurückgelesen werden nur die rund 320 × 180 Pixel.
-const THUMB_W = 320, THUMB_MS = 500;
-const thumb = { canvas: document.createElement('canvas'), last: -1e9, timer: 0, pending: false };
+// Höchstens zwei kleine Bilder pro Sekunde und nur, wenn sich etwas geändert hat. Das Bild wird auf der
+// GPU aus den fertigen Projektorbildern verkleinert zusammengesetzt (640 px) und ohne Warten
+// zurückgelesen (Pixel-Buffer mit Fence): kein Kopieren des ganzen 4K-Bilds, kein Anhalten der Ausgabe.
+// Das Overlay (Punkte, Rahmen, Testbilder) wird nur dazugenommen, wenn darauf etwas zu sehen ist.
+const THUMB_W = 320, THUMB_GPU_W = 640, THUMB_MS = 500;
+const thumb = { canvas: document.createElement('canvas'), big: document.createElement('canvas'), ovSmall: document.createElement('canvas'), last: -1e9, timer: 0, pending: false, reading: false, rt: null };
+const comps = []; // zuletzt gezeichnete Projektorbilder: { tex, mask, blend, warp, rect }
+let ovInk = false; // steht gerade etwas im Overlay?
 function thumbAfterDraw() {
   if (!st.thumbs) return;
   const wait = THUMB_MS - (performance.now() - thumb.last);
-  if (wait <= 0) return sendThumb();
-  // zu früh: merken. Kommt bis kurz nach der Pause kein Bild mehr (Standbild), einmal nachzeichnen,
-  // denn das Zeichenbild ist dann schon verworfen. Bei laufendem Video übernimmt das nächste Bild.
+  if (wait <= 0 && !thumb.reading) return sendThumb();
+  // zu früh: merken. Kommt bis kurz nach der Pause kein Bild mehr (Standbild), einmal nachzeichnen.
+  // Bei laufendem Video übernimmt das nächste Bild.
   thumb.pending = true;
   thumb.lastDraw = performance.now();
-  if (!thumb.timer) thumb.timer = setTimeout(thumbCheck, wait + 20);
+  if (!thumb.timer) thumb.timer = setTimeout(thumbCheck, Math.max(0, wait) + 20);
 }
 function thumbCheck() {
   thumb.timer = 0;
@@ -348,19 +352,65 @@ function thumbCheck() {
   if (performance.now() - thumb.lastDraw > 80) draw(false); // Standbild: einmal nachzeichnen
   else thumb.timer = setTimeout(thumbCheck, 100); // es wird gerade gezeichnet, das nächste Bild nimmt es mit
 }
+/** Direkt nach drawFrame() im selben Bild aufrufen: setzt die Projektorbilder klein in ein eigenes Render-Target. */
 function sendThumb() {
   thumb.last = performance.now();
   thumb.pending = false;
   const Wc = glCanvas.width, Hc = glCanvas.height;
   if (!Wc || !Hc) return;
-  const c = thumb.canvas, w = THUMB_W, h = Math.max(1, Math.round((THUMB_W * Hc) / Wc));
-  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  const g = c.getContext('2d');
-  g.imageSmoothingEnabled = true;
-  g.imageSmoothingQuality = 'low';
-  g.drawImage(glCanvas, 0, 0, w, h);
-  g.drawImage(ovCanvas, 0, 0, w, h);
-  api.sendOutputEvent({ type: 'thumb', outputId, url: c.toDataURL('image/jpeg', 0.72), w: Wc, h: Hc });
+  const TW = THUMB_GPU_W, TH = Math.max(1, Math.round((TW * Hc) / Wc));
+  if (!thumb.rt) { thumb.rt = new THREE.WebGLRenderTarget(TW, TH, { depthBuffer: false }); thumb.rt.texture.colorSpace = THREE.NoColorSpace; }
+  else if (thumb.rt.width !== TW || thumb.rt.height !== TH) thumb.rt.setSize(TW, TH);
+  const rt = thumb.rt;
+  const u = compMat.uniforms;
+  rt.viewport.set(0, 0, TW, TH);
+  renderer.setRenderTarget(rt);
+  renderer.setClearColor(0x000000, 1);
+  renderer.clear();
+  for (const c of comps) {
+    u.tScene.value = c.tex;
+    u.uMaskOn.value = c.mask ? 1 : 0; if (c.mask) u.tMask.value = c.mask;
+    u.uBlendOn.value = c.blend ? 1 : 0; if (c.blend) u.tBlend.value = c.blend;
+    u.uWarpOn.value = c.warp ? 1 : 0; if (c.warp) u.tWarp.value = c.warp;
+    const { x, y, w, h } = c.rect;
+    rt.viewport.set(Math.round(x * TW), Math.round((1 - y - h) * TH), Math.max(1, Math.round(w * TW)), Math.max(1, Math.round(h * TH)));
+    renderer.setRenderTarget(rt); // übernimmt den Viewport des Render-Targets
+    renderer.render(compScene, compCam);
+  }
+  rt.viewport.set(0, 0, TW, TH);
+  renderer.setRenderTarget(null);
+  // Overlay auf der GPU verkleinern (großes 2D-Canvas -> 640 px, ebenfalls GPU), gelesen wird später nur das kleine
+  const withOverlay = ovInk;
+  if (withOverlay) {
+    const o = thumb.ovSmall;
+    if (o.width !== TW || o.height !== TH) { o.width = TW; o.height = TH; }
+    const og = o.getContext('2d');
+    og.clearRect(0, 0, TW, TH);
+    og.drawImage(ovCanvas, 0, 0, TW, TH);
+  }
+  const buf = new Uint8Array(TW * TH * 4);
+  thumb.reading = true;
+  const gl = renderer.getContext();
+  const done = renderer.readRenderTargetPixelsAsync(rt, 0, 0, TW, TH, buf);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); // sonst schlagen andere readPixels-Aufrufe fehl, bis das Lesen fertig ist
+  done.then(() => {
+    thumb.reading = false;
+    if (!st.thumbs) return;
+    // GL-Ursprung unten links: Zeilen umdrehen
+    const img = new ImageData(TW, TH), row = TW * 4;
+    for (let yy = 0; yy < TH; yy++) img.data.set(buf.subarray((TH - 1 - yy) * row, (TH - yy) * row), yy * row);
+    const big = thumb.big;
+    if (big.width !== TW || big.height !== TH) { big.width = TW; big.height = TH; }
+    big.getContext('2d', { willReadFrequently: true }).putImageData(img, 0, 0);
+    const c = thumb.canvas, w = THUMB_W, h = Math.max(1, Math.round((THUMB_W * Hc) / Wc));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'medium';
+    g.drawImage(big, 0, 0, w, h);
+    if (withOverlay) g.drawImage(thumb.ovSmall, 0, 0, w, h);
+    api.sendOutputEvent({ type: 'thumb', outputId, url: c.toDataURL('image/jpeg', 0.72), w: Wc, h: Hc });
+  }, () => { thumb.reading = false; });
 }
 
 function drawFrame(full = true) {
@@ -368,9 +418,11 @@ function drawFrame(full = true) {
   renderer.setScissorTest(false);
   renderer.setClearColor(0x000000, 1);
   renderer.clear();
+  comps.length = 0;
   if (full) {
     ov.setTransform(1, 0, 0, 1, 0, 0);
     ov.clearRect(0, 0, ovCanvas.width, ovCanvas.height);
+    ovInk = false;
   }
   if (!st.project) return;
   if (st.pattern) { if (full) drawPattern(Wc, Hc); return; }
@@ -414,11 +466,13 @@ function drawFrame(full = true) {
       renderer.setScissorTest(true);
       renderer.render(compScene, compCam);
       renderer.setScissorTest(false);
+      comps.push({ tex: rt.texture, mask: custom, blend: bt, warp: u.uWarpOn.value ? u.tWarp.value : null, rect });
     }
     if (!full) continue;
     // Overlay: Rahmen, Kennung, Punkte. Bei der Videowiedergabe nur beim Kalibrieren und in der Feinkorrektur.
     if (!overlayVisible(mode, st.markers, st.warpEdit)) continue;
     ov.save();
+    ovInk = true;
     ov.translate(x, y);
     ov.beginPath(); ov.rect(0, 0, w, h); ov.clip();
     const lw = Math.max(2, 3 * dpr);
@@ -464,6 +518,7 @@ function drawFrame(full = true) {
   // lokales Maus-Fadenkreuz
   if (st.mouse && full && overlayVisible(st.project?.view.outputMode, st.markers, st.warpEdit)) {
     const { cx, cy } = st.mouse;
+    ovInk = true;
     ov.strokeStyle = '#ffff00';
     ov.lineWidth = 2 * dpr;
     const r = 30 * dpr;
@@ -493,6 +548,7 @@ function focusImage(W, H, shift) {
 }
 function drawPattern(Wc, Hc) {
   const pt = st.pattern;
+  ovInk = true;
   ov.setTransform(1, 0, 0, 1, 0, 0);
   ov.fillStyle = '#000';
   ov.fillRect(0, 0, Wc, Hc);
