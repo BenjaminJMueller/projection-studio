@@ -160,6 +160,7 @@ Sättigung hebt die Farben an (Mittelwerte großer Bereiche wirken sonst grau), 
 
 | | |
 |---|---|
+| Projektdatei | *.psproj* (Inhalt JSON), Doppelklick öffnet sie in der App (macOS und Windows-Installer). Ältere *.json*-Projekte lassen sich weiter öffnen und werden beim Speichern als *.psproj* daneben abgelegt. |
 | Projektoren | bis zu 16 pro Projekt, einzeln abschaltbar, frei benennbare Gruppen (z. B. Innenring, Außenring) |
 | Ausgänge | bis zu 4 HDMI-Ausgänge (A bis D), je mit einem direkt angeschlossenen Projektor oder einem Video-Wall-Controller, dazu 1 optionaler Testausgang. Ausgänge können auf weiteren Rechnern im Netz liegen. |
 | Controller-Modi | *1 Projektor*, *2 × 2*, *2 nebeneinander*, *2 übereinander*, *3 nebeneinander*, *4 nebeneinander*, *4 übereinander*, *3 × 2*, *3 × 3*. Alle Felder eines Ausgangs sind gleich groß. |

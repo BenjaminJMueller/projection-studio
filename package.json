@@ -42,6 +42,16 @@
       "node_modules/three/LICENSE",
       "package.json"
     ],
+    "fileAssociations": [
+      {
+        "ext": "psproj",
+        "name": "Projection Studio Project",
+        "description": "Projection Studio Project",
+        "role": "Editor",
+        "rank": "Owner",
+        "mimeType": "application/x-projection-studio"
+      }
+    ],
     "asarUnpack": [
       "examples/**/*",
       "td/**/*"
@@ -66,7 +76,18 @@
       "extendInfo": {
         "NSCameraUsageDescription": "The camera is used to calibrate projectors automatically with test patterns.",
         "NSMicrophoneUsageDescription": "The microphone is used to measure the speakers for room tuning.",
-        "NSLocalNetworkUsageDescription": "Projection Studio connects to other computers on the local network that take over outputs (multiple computers)."
+        "NSLocalNetworkUsageDescription": "Projection Studio connects to other computers on the local network that take over outputs (multiple computers).",
+        "UTExportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "de.pixelcampus.projection-studio.project",
+            "UTTypeDescription": "Projection Studio Project",
+            "UTTypeConformsTo": ["public.json", "public.data"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["psproj"],
+              "public.mime-type": ["application/x-projection-studio"]
+            }
+          }
+        ]
       },
       "artifactName": "Projection-Studio-mac.${ext}"
     },
