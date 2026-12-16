@@ -443,8 +443,8 @@ export function createLights(h) {
       r('Helligkeit', rangeCtl(fx.dim ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { fx.dim = v; }, () => markDirty())),
       isPixel(fx) ? r('Breite', rangeCtl(fx.width ?? 0.03, 0.005, 0.2, 0.005, (v) => `${nf(v * 100, 1)} %`, (v) => { fx.width = v; drawStage(); }, () => markDirty()),
         { tip: 'Wie breit der Streifen im Bild ist, aus dem jeder Pixel seine Farbe nimmt.' }) : null,
-      isPixel(fx) ? r('Richtung umkehren', switchCtl(!!fx.reverse, (on) => upd(() => { fx.reverse = on; }, false)), { sub: 'Punkt = Pixel 1' }) : null,
-      r('Aktiv', switchCtl(fx.enabled !== false, (on) => upd(() => { fx.enabled = on; })), { sub: 'aus: Kanäle bleiben auf 0' }),
+      isPixel(fx) ? r('Richtung umkehren', switchCtl(!!fx.reverse, (on) => upd(() => { fx.reverse = on; }, false)), { tip: 'Punkt = Pixel 1' }) : null,
+      r('Aktiv', switchCtl(fx.enabled !== false, (on) => upd(() => { fx.enabled = on; })), { tip: 'aus: Kanäle bleiben auf 0' }),
     ), el('div', { class: 'act' }, el('span', { class: 'hint' }, isPixel(fx) ? `${pixelCount(fx)} Pixel entlang der Linie. Im Bild ziehen, um sie neu zu setzen.` : 'Im Bild ziehen, um den Bereich neu zu setzen.'),
       el('button', { class: 'btn', id: 'btnLxRemove', onclick: () => removeFixture(fx.id) }, ic('trash', 14), 'Entfernen')));
   }
@@ -489,7 +489,7 @@ export function createLights(h) {
   let statusNode = null;
   function statusText() {
     const lt = L();
-    if (!lt.enabled) return 'Aus';
+    if (!lt.enabled) return '';
     if (status.error) return `Fehler: ${status.error}`;
     const n = lt.fixtures.filter((f) => f.enabled !== false).length;
     const proto = lt.protocol === 'sacn' ? 'sACN' : 'Art-Net';
@@ -507,7 +507,7 @@ export function createLights(h) {
       gtitle('Licht', infoBtn('Steuert Leuchten per DMX passend zum Video: Jede Leuchte nimmt die Farbe aus einem Bereich des Bilds, Tube PIX je Pixel entlang einer Linie. Gesendet wird per Art-Net oder sACN an ein Netzwerk-Interface wie den ENTTEC ODE, dessen DMX-Ausgang an das Ape Labs Connect geht.')),
       group(
         el('div', { class: 'r sw' },
-          el('div', { class: 'lbl' }, el('span', {}, 'Licht senden', statusNode)),
+          el('div', { class: 'lbl' }, el('span', {}, 'Licht ausgeben', statusNode)),
           el('div', { class: 'ctl' }, switchCtl(lt.enabled, (on) => { lt.enabled = on; markDirty(); sync(); refresh(); }, { id: 'swLights' }))),
         r('Gesamthelligkeit', rangeCtl(lt.master ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { lt.master = v; }, () => markDirty())),
         ...groups.map((g) => r(g, rangeCtl(lt.groupDim?.[g] ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { (lt.groupDim ||= {})[g] = v; }, () => markDirty()), { sub: `${lt.fixtures.filter((f) => f.group === g).length} Leuchten` })),
@@ -518,7 +518,16 @@ export function createLights(h) {
             lt.fixtures.length ? el('span', { class: 'lx-dots' }, ...lt.fixtures.slice(0, 40).map((f) => el('i', { 'data-fx-swatch': f.id }))) : null)),
           el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnLights', onclick: open }, ic('bulb', 14), lt.fixtures.length ? 'Bearbeiten …' : 'Einrichten …'))),
       ),
-      more('lightsNet', 'Interface und Farbe',
+      more('lightsColor', 'Farbe',
+        group(
+          r('Sättigung', rangeCtl(lt.saturation ?? 1, 0, 2, 0.05, (v) => `${Math.round(v * 100)} %`, (v) => { lt.saturation = v; }, () => markDirty()),
+            { tip: 'Mittelwerte großer Bildbereiche wirken schnell grau. Über 100 % werden die Farben kräftiger.' }),
+          r('Trägheit', rangeCtl(lt.smoothing ?? 0.4, 0, 1, 0.05, (v) => (v <= 0 ? 'Aus' : `${Math.round(v * 100)} %`), (v) => { lt.smoothing = v; }, () => markDirty()),
+            { tip: 'Glättet schnelle Wechsel im Video, damit das Licht ruhig bleibt.' }),
+          r('Helligkeit aus dem Bild', switchCtl(lt.brightnessFromImage !== false, (on) => { lt.brightnessFromImage = on; markDirty(); }),
+            { tip: 'An: dunkle Bildbereiche machen die Leuchte dunkler. Aus: nur der Farbton kommt aus dem Bild, die Helligkeit allein von den Reglern.' }),
+        )),
+      more('lightsNet', 'DMX-Netzwerk',
         group(
           r('Protokoll', select([['artnet', 'Art-Net'], ['sacn', 'sACN (E1.31)']], lt.protocol, (v) => {
             if (v !== lt.protocol) lt.universe = v === 'sacn' ? Math.max(1, (lt.universe || 0) + 1) : Math.max(0, (lt.universe || 1) - 1);
@@ -528,12 +537,6 @@ export function createLights(h) {
             { tip: 'IP-Adresse des Interfaces, z. B. 192.168.0.10. Leer lassen, um an alle Geräte im Netz zu senden.' }),
           r('Universum', input(lt.universe ?? 0, (v) => { lt.universe = Math.max(lt.protocol === 'sacn' ? 1 : 0, Math.round(v) || 0); markDirty(); refresh(); }, 'number', { min: lt.protocol === 'sacn' ? 1 : 0, step: 1, style: 'width:76px', 'aria-label': 'Universum' }),
             { tip: lt.protocol === 'sacn' ? 'sACN zählt ab 1.' : 'Art-Net zählt ab 0 (Net, Subnet und Universum zusammen).' }),
-          r('Sättigung', rangeCtl(lt.saturation ?? 1, 0, 2, 0.05, (v) => `${Math.round(v * 100)} %`, (v) => { lt.saturation = v; }, () => markDirty()),
-            { tip: 'Mittelwerte großer Bildbereiche wirken schnell grau. Über 100 % werden die Farben kräftiger.' }),
-          r('Trägheit', rangeCtl(lt.smoothing ?? 0.4, 0, 1, 0.05, (v) => (v <= 0 ? 'Aus' : `${Math.round(v * 100)} %`), (v) => { lt.smoothing = v; }, () => markDirty()),
-            { tip: 'Glättet schnelle Wechsel im Video, damit das Licht ruhig bleibt.' }),
-          r('Helligkeit aus dem Bild', switchCtl(lt.brightnessFromImage !== false, (on) => { lt.brightnessFromImage = on; markDirty(); }),
-            { tip: 'An: dunkle Bildbereiche machen die Leuchte dunkler. Aus: nur der Farbton kommt aus dem Bild, die Helligkeit allein von den Reglern.' }),
         )),
     ];
   }

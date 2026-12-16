@@ -540,7 +540,7 @@ export function createCamcal(h) {
     return el('div', { class: 'cam-view' }, el('canvas', { id: 'camPreview', class: 'cam-video' }));
   }
   function focusBar(label = 'Schärfe') {
-    return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, label, el('span', { class: 'sub' }, 'Bestwert der letzten Sekunden = voller Balken'))),
+    return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, label), h.infoBtn('Bestwert der letzten Sekunden = voller Balken')),
       el('div', { class: 'ctl' }, el('div', { class: 'meter big cam-focus', id: 'camFocus', style: 'width:100%' }, el('i'))));
   }
   const pname = (id) => displayName(S.project.projectors.find((x) => x.id === id));

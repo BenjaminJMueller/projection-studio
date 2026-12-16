@@ -181,9 +181,9 @@ export function createTuning(h) {
   }
   function setupRows() {
     return el('div', { class: 'group' },
-      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Messstellen', el('span', { class: 'sub' }, 'verteilt über die Liegefläche, Mikrofon auf Kopfhöhe nach oben'))),
+      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Messstellen'), h.infoBtn('verteilt über die Liegefläche, Mikrofon auf Kopfhöhe nach oben')),
         el('div', { class: 'ctl' }, el('select', { onchange: (e) => { W.positions = Number(e.target.value); render(); } }, ...[1, 2, 3, 4, 5, 6, 8].map((v) => el('option', { value: v, selected: v === W.positions }, String(v)))))),
-      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Messpegel', el('span', { class: 'sub' }, 'so laut, dass es deutlich über dem Raumgeräusch liegt'))),
+      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Messpegel'), h.infoBtn('so laut, dass es deutlich über dem Raumgeräusch liegt')),
         el('div', { class: 'ctl' }, el('select', { onchange: (e) => { W.level = Number(e.target.value); } }, ...[-30, -24, -18, -12, -6].map((v) => el('option', { value: v, selected: v === W.level }, `${v} dB`))),
           el('button', { class: 'btn', onclick: () => audio.testTone(A(), 0, W.level - 6) }, 'Probeton'))));
   }

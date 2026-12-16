@@ -339,7 +339,9 @@ body:not(.preview-big) #preview2d { cursor: zoom-in; }
 /* immer sichtbar, mit Beschriftung: die kleine Ansicht ist nur zum Ansehen, bearbeitet wird groß */
 .preview-big-btn { position: absolute; top: 8px; right: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 5px; width: auto; height: 26px; padding: 0 10px 0 8px; border-radius: 13px; background: rgba(0,0,0,.62); color: #fff; font-size: 12px; font-weight: 600; opacity: .95; transition: background .15s, opacity .15s; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 0 0 0.5px rgba(255,255,255,.28); }
 .preview-big-btn svg { flex: none; }
-/* was die Vorschau zeigt, unter dem Namen; Erklärung beim Überfahren */
+/* was die Vorschau zeigt: klein im Info-Knopf der Beschriftung, nur in der großen Ansicht als Text */
+.preview-caption .pc-right { display: inline-flex; align-items: center; gap: 4px; }
+body:not(.preview-big) .preview-label { display: none; }
 .preview-label { margin: -2px 2px 2px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help; }
 .preview-label:empty { display: none; }
 body.preview-big .preview-label { color: rgba(255,255,255,.75); text-shadow: 0 1px 2px rgba(0,0,0,.6); }
@@ -385,12 +387,32 @@ body.preview-big .stage::after { content: ''; position: absolute; inset: 0; back
 .act .hint { padding: 0; }
 .hint { font-size: 12px; line-height: 16px; color: var(--text-3); padding: 6px 4px 2px; }
 
-details.more { margin-top: 8px; }
-details.more > summary { list-style: none; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px; color: var(--text-2); font-weight: 500; cursor: default; }
-details.more > summary::-webkit-details-marker { display: none; }
-details.more > summary svg { transition: transform 180ms var(--ease); }
-details.more[open] > summary svg { transform: rotate(90deg); }
+/* Ausklappbereiche: Zeile mit Pfeil rechts, hängt an der Gruppe darüber und öffnet sich darunter */
+details.more { margin: 8px 0 4px; }
+details.more > summary {
+  list-style: none; display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--bg-group); box-shadow: inset 0 0 0 0.5px var(--line);
+  color: var(--text-2); font-weight: 500; cursor: default; position: relative;
+}
 details.more > summary:hover { color: var(--text); }
+@media (prefers-color-scheme: light) { details.more > summary { box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0,0,0,0.03); } }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary svg { color: var(--text-3); transition: transform 180ms var(--ease); }
+details.more[open] > summary svg { transform: rotate(90deg); }
+details.more > summary:hover svg { color: var(--text-2); }
+details.more[open] > summary:has(+ .group) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+details.more[open] > summary + .group { border-top-left-radius: 0; border-top-right-radius: 0; }
+.group:has(+ details.more:not(.apart)), details.more:has(+ details.more) { margin-bottom: 0; }
+.group:has(+ details.more:not(.apart)), details.more:not([open]):has(+ details.more) > summary, details.more[open]:has(+ details.more) > .group:last-child { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+details.more[open]:has(+ details.more) > .group:last-child { margin-bottom: 0; }
+.group + details.more:not(.apart), details.more + details.more { margin-top: 0; }
+.group + details.more:not(.apart) > summary, details.more + details.more > summary { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* innerhalb einer Gruppe (Datenblatt): nur eine weitere Zeile */
+.group > details.more { margin: 0; }
+.group > details.more > summary { background: none; box-shadow: none; border-radius: 0; }
+.group > details.more > summary::before { content: ""; position: absolute; top: 0; left: 12px; right: 0; height: 0.5px; background: var(--line); }
+.group > details.more > .group { background: none; box-shadow: none; border-radius: 0; margin: 0; }
+.group > details.more > .group > .r:first-child::before { content: ""; position: absolute; top: 0; left: 12px; right: 0; height: 0.5px; background: var(--line); }
 
 /* Status der Kalibrierung */
 .status { border-radius: 12px; padding: 14px; background: var(--bg-group); box-shadow: inset 0 0 0 0.5px var(--line); margin-top: 4px; }
