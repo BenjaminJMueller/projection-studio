@@ -67,3 +67,10 @@ test('Hinweistexte sind übersetzt', () => {
   assert.equal(tr('Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf 30 Hz stellen und gleich noch einmal versuchen.'), 'A display keeps reconnecting. Set its refresh rate to 30 Hz and try again in a moment.');
   setLang('de');
 });
+
+test('Warnung „Signal instabil“ abschaltbar: Texte auf Englisch vorhanden', () => {
+  setLang('en');
+  assert.equal(tr('Signal überwachen'), 'Monitor signal');
+  assert.equal(tr('Nicht mehr warnen'), 'Don’t warn again');
+  setLang('de');
+});
