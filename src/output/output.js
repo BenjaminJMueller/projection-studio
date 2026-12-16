@@ -1,7 +1,7 @@
 // Vollbild-Ausgabe auf einem Bildschirm (z. B. 4K-HDMI mit 4 Projektor-Quadranten).
 // Zeichnet nur bei Änderungen neu (spart GPU, wenn TD parallel läuft).
 import * as THREE from 'three';
-import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial } from '../shared/scene.js';
+import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial, makeOverlapCheckMaterial } from '../shared/scene.js';
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas, maskActive } from '../shared/masks.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
@@ -130,6 +130,7 @@ const mats = {
   black: new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }),
   white: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
   grid: null,
+  overlap: makeOverlapCheckMaterial(), // Prüfbild Überlappung: Raster in Projektorfarbe, ohne Überblendung
   video: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
 };
 
@@ -439,7 +440,8 @@ function drawFrame(full = true) {
       const rt = rtFor(p.id, w, h);
       mesh.geometry = mode === 'video' && st.project.playback?.mapping !== 'uv' ? planarGeometry() : st.model.geometry;
       if (mode === 'video') rotateVideo();
-      const content = mode === 'video' ? mats.video : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mats.black;
+      const content = mode === 'video' ? mats.video : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mode === 'overlap' ? mats.overlap : mats.black;
+      if (mode === 'overlap') { mats.overlap.uniforms.uColor.value.set(p.color || '#ffffff'); mats.overlap.uniforms.uSpacing.value = st.model.radius / 40; }
       // Wände ausblenden: senkrechte Flächen schwarz zeichnen (sie verdecken weiter, was dahinter liegt)
       mesh.material = wallMaterial(content, mats.black, st.model, st.project.view.hideWalls);
       lines.visible = mode === 'edges';
@@ -453,11 +455,13 @@ function drawFrame(full = true) {
       // 2) Feinkorrektur und Maske auf der GPU, in den Quadranten (GL: Ursprung unten links, CSS-Pixel)
       const u = compMat.uniforms;
       u.tScene.value = rt.texture;
-      const bt = showMask ? blendFor(p) : null;
+      // Prüfbild Überlappung: beide Bilder voll, sonst wäre der Versatz in der Überblendung kaum zu sehen
+      const masks = showMask && mode !== 'overlap';
+      const bt = masks ? blendFor(p) : null;
       u.uBlendOn.value = bt ? 1 : 0;
       if (bt) u.tBlend.value = bt;
       // Eigene Masken stecken meist schon in der Überblendung (dort übernehmen andere Projektoren)
-      const custom = showMask && !(bt && blendGPU.masksInside) ? maskFor(p) : null;
+      const custom = masks && !(bt && blendGPU.masksInside) ? maskFor(p) : null;
       u.uMaskOn.value = custom ? 1 : 0;
       if (custom) u.tMask.value = custom;
       const wt = warpTextureFor(p);

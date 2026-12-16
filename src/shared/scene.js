@@ -232,6 +232,34 @@ export function makeUvGridTexture(size = 2048, label = '') {
 }
 
 /**
+ * Prüfbild „Überlappung“: feines Raster im Raum (gleicher Abstand auf jeder Fläche, Linien ~1,5 px breit)
+ * in der Farbe des Projektors, sonst fast schwarz. Wo zwei Projektoren genau übereinander liegen, decken
+ * sich ihre Linien; ein Versatz zeigt sich als doppelte, verschiedenfarbige Linien.
+ */
+export function makeOverlapCheckMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(1, 1, 1) }, uSpacing: { value: 0.1 } },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorld;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor; uniform float uSpacing;
+      varying vec3 vWorld;
+      void main(){
+        vec3 c = vWorld / uSpacing, fw = fwidth(c);
+        float line = 0.0;
+        for (int a = 0; a < 3; a++) {
+          if (fw[a] < 1e-4 || fw[a] > 0.35) continue; // Fläche parallel zur Ebene oder Raster zu fein
+          float d = abs(fract(c[a] - 0.5) - 0.5) / fw[a];
+          line = max(line, 1.0 - smoothstep(0.4, 1.4, d));
+        }
+        gl_FragColor = vec4(uColor * (0.07 + 0.93 * line), 1.0);
+      }`,
+  });
+}
+
+/**
  * Shader-Material für die Arbeitsansicht: Modell grau schattiert, darüber die
  * Abdeckung aller kalibrierten Projektoren (farbig) und das Pixelraster des aktiven.
  * So sieht man sofort, wie das Bild gerade auf dem Modell liegt und wo es sich überlappt.

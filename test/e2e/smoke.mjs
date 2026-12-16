@@ -813,6 +813,54 @@ const afterAll = await errAll();
 console.log('Gesamtausgleich: grob', JSON.stringify(roughAll), '→', JSON.stringify(afterAll), `${((Date.now() - tAll) / 1000).toFixed(1)} s`);
 if (!Object.keys(afterAll).every((id) => afterAll[id] < 3 && afterAll[id] < roughAll[id])) errors.push('error: Gesamtausgleich ' + JSON.stringify({ roughAll, afterAll }));
 await win.evaluate(() => { const a = window.__app; a.S.activeId = 'P1'; a.S.project.view.outputMode = 'grid'; a.refresh(); });
+// Überlappungen nachmessen: die Projektoren weichen vom Lochkamera-Modell ab (wie Linse oder Spiegel),
+// das kann keine Kalibrierung abbilden. Die Kamera misst die Überlappungen, das Ergebnis landet in der Feinkorrektur.
+await win.evaluate(async (simUrl) => {
+  const { makeSimSource } = await import(simUrl);
+  const { S, camcal, refresh } = window.__app;
+  const ps = S.project.projectors.slice(0, 4);
+  const dist = (k) => (u, v) => [4 * Math.sin((u / 1920) * 4.1 + k) * Math.cos((v / 1080) * 2.3 - k), 3.5 * Math.cos((u / 1920) * 3.3 - 0.7 * k) * Math.sin((v / 1080) * 3.1 + k)];
+  const src = makeSimSource(S.model, Object.fromEntries(ps.map((p, k) => [p.id, { solution: window.__truthAll[p.id], resolution: p.resolution, distort: dist(k + 1) }])));
+  window.__simOv = src;
+  src.aimAt('P1', 'P2');
+  camcal.useSource(src);
+  S.activeId = 'P1';
+  refresh();
+}, new URL('./simCamera.js', import.meta.url).href);
+await win.click('#modes button[data-mode=calibrate]');
+await win.click('[data-cal=warp]');
+await win.waitForSelector('#btnOverlapMeasure:not([disabled])', { timeout: 10000 });
+await win.click('#btnOverlapMeasure');
+await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
+await win.waitForTimeout(300);
+await win.screenshot({ path: path.join(outDir, '17-ueberlappung-1.png') });
+{
+  const tOv = Date.now();
+  for (const [k, pair] of [['P1', 'P2'], ['P2', 'P4'], ['P3', 'P1']].entries()) {
+    if (k) { await win.evaluate((pr) => window.__simOv.aimAt(...pr), pair); await win.click('#btnCamAnother'); await win.waitForSelector('#btnCamMeasure:not([disabled])'); }
+    await win.click('#btnCamMeasure');
+    await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
+  }
+  await win.waitForTimeout(300);
+  await win.screenshot({ path: path.join(outDir, '17-ueberlappung-2-ergebnis.png') });
+  const ov = await win.evaluate(() => Object.fromEntries(Object.entries(window.__app.camcal.state.result?.results || {}).map(([id, r]) => [id, r.ok ? `${r.before.rms.toFixed(2)}→${r.after.rms.toFixed(2)} px, ${Math.round(r.measured * 100)} %` : r.message])));
+  console.log('Überlappungen nachmessen:', JSON.stringify(ov), `${((Date.now() - tOv) / 1000).toFixed(1)} s`);
+  await win.click('#btnCamApply');
+  await win.waitForTimeout(500);
+  const fixed = await win.evaluate(() => window.__app.S.project.projectors.slice(0, 4).filter((p) => p.warp?.fix).map((p) => p.id));
+  if (fixed.length < 2) errors.push('error: Überlappungen nicht übernommen ' + JSON.stringify({ ov, fixed }));
+  await win.screenshot({ path: path.join(outDir, '17-ueberlappung-3-feinkorrektur.png') });
+  await win.click('#btnOverlapCheck');
+  await outWin.waitForTimeout(1200);
+  if ((await win.evaluate(() => window.__app.S.project.view.outputMode)) !== 'overlap') errors.push('error: Prüfbild Überlappung nicht an');
+  await outWin.screenshot({ path: path.join(outDir, '17-ueberlappung-4-ausgang.png') });
+  await win.evaluate(() => { const w = window.__app.S.project.projectors[0].warp; w.fix.off = true; window.__app.refresh(); });
+  await outWin.waitForTimeout(1200);
+  await outWin.screenshot({ path: path.join(outDir, '17-ueberlappung-5-ausgang-ohne.png') });
+  await win.evaluate(() => { const w = window.__app.S.project.projectors[0].warp; w.fix.off = false; window.__app.refresh(); });
+  await win.click('#btnOverlapCheck');
+  if ((await win.evaluate(() => window.__app.S.project.view.outputMode)) === 'overlap') errors.push('error: Prüfbild Überlappung geht nicht wieder aus');
+}
 
 // Videowiedergabe: Testvideo auf dem Modell, Zeit muss laufen
 await win.evaluate((f) => { window.__app.setVideo(f); }, path.join(root, 'test/fixtures/testvideo.mp4'));

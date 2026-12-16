@@ -3,6 +3,9 @@
 //  2. Freie Punkte ("Pins") an beliebiger Stelle. Jeder Pin legt fest, wohin der Bildinhalt an seiner
 //     Stelle wandert. Dazwischen wirkt er weich (Wendland-Kern mit Reichweite radius), weiter weg gar nicht.
 //     Ein neu gesetzter Pin hält das Bild an dieser Stelle fest, bis er gezogen wird.
+//  3. Überlappungs-Korrektur (fix, optional): mit der Kamera gemessenes, feines Versatzfeld (bilinear), nur in
+//     den Überlappungen und weich auslaufend. Kommt zu Gitter und Pins hinzu und ist getrennt davon
+//     ein-/ausschaltbar und entfernbar (siehe core/overlap.js).
 // Koordinaten: normiert, u nach rechts, v nach unten (0..1). Bildinhalt an Stelle p erscheint bei p + off(p).
 // Für die Ausgabe wird umgekehrt gesucht: zu jedem Ausgabepixel q die Quelle p mit p + off(p) = q.
 
@@ -17,7 +20,32 @@ export function isIdentity(w) {
   if (!w) return true;
   const z = ([a, b]) => Math.abs(a) < 1e-6 && Math.abs(b) < 1e-6;
   const t = !w.bezier || !w.tangents || w.tangents.every(([a, b, c, d]) => z([a, b]) && z([c, d]));
-  return t && w.offsets.every(z) && (w.pins || []).every((p) => z(p.off));
+  return t && w.offsets.every(z) && (w.pins || []).every((p) => z(p.off)) && !fixActive(w);
+}
+
+/** Überlappungs-Korrektur vorhanden und eingeschaltet? */
+export const fixActive = (w) => !!(w?.fix && !w.fix.off && w.fix.d?.some((x) => Math.abs(x) > 1e-7));
+
+/** Versatz der Überlappungs-Korrektur an (u, v), bilinear. Ohne aktive Korrektur [0, 0]. */
+export function fixOffset(w, u, v, out = [0, 0]) {
+  out[0] = 0; out[1] = 0;
+  if (!fixActive(w)) return out;
+  const { cols, rows, d } = w.fix;
+  const gx = Math.min(1, Math.max(0, u)) * (cols - 1), gy = Math.min(1, Math.max(0, v)) * (rows - 1);
+  const ix = Math.min(cols - 2, Math.floor(gx)), iy = Math.min(rows - 2, Math.floor(gy));
+  const tx = gx - ix, ty = gy - iy;
+  const k = iy * cols + ix;
+  const a = (1 - tx) * (1 - ty), b = tx * (1 - ty), c = (1 - tx) * ty, e = tx * ty;
+  out[0] = a * d[2 * k] + b * d[2 * k + 2] + c * d[2 * (k + cols)] + e * d[2 * (k + cols) + 2];
+  out[1] = a * d[2 * k + 1] + b * d[2 * k + 3] + c * d[2 * (k + cols) + 1] + e * d[2 * (k + cols) + 3];
+  return out;
+}
+
+/** Feinkorrektur ohne Überlappungs-Korrektur (Gitter und Pins, wie von Hand gesetzt). */
+export function withoutFix(w) {
+  if (!w?.fix) return w;
+  const { fix, ...rest } = w;
+  return rest;
 }
 
 // Hermite-Basis
@@ -152,9 +180,11 @@ export function makeWarp(w) {
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(i);
   });
-  const tmp = [0, 0];
+  const tmp = [0, 0], fx = [0, 0];
+  const hasFix = fixActive(w);
   const offsetInto = (u, v, out) => {
     gridOffset(w, u, v, D, out);
+    if (hasFix) { fixOffset(w, u, v, fx); out[0] += fx[0]; out[1] += fx[1]; }
     if (!pins.length) return out;
     const cu = Math.floor((u * A) / R), cv = Math.floor(v / R);
     for (let du = -1; du <= 1; du++) for (let dv = -1; dv <= 1; dv++) {
@@ -244,6 +274,7 @@ export function resizeWarp(w, cols, rows) {
 
   n.pins = (w.pins || []).map((p) => ({ at: [...p.at], off: [...p.off] }));
   n.radius = w.radius ?? 0.25;
+  if (w.fix) n.fix = w.fix;
   return n;
 }
 
@@ -260,6 +291,25 @@ export function migrateWarp(w, aspect) {
 export const gridBase = (w, i) => [(i % w.cols) / (w.cols - 1), Math.floor(i / w.cols) / (w.rows - 1)];
 
 const f6 = (x) => x.toFixed(6);
+
+/** GLSL der Überlappungs-Korrektur: vec2 warpFix(vec2 p), bilinear wie fixOffset(). */
+function fixGLSL(w) {
+  if (!fixActive(w)) return 'vec2 warpFix(vec2 p) { return vec2(0.0); }';
+  const { cols, rows, d } = w.fix;
+  const v = [];
+  for (let i = 0; i < cols * rows; i++) v.push(`vec2(${f6(d[2 * i])}, ${f6(d[2 * i + 1])})`);
+  return `// Überlappungs-Korrektur (Kamera), bilinear
+const int FIX_COLS = ${cols};
+const int FIX_ROWS = ${rows};
+const vec2 WARP_FIX[${cols * rows}] = vec2[](${v.join(', ')});
+vec2 warpFix(vec2 p) {
+  vec2 g = clamp(p, 0.0, 1.0) * vec2(float(FIX_COLS - 1), float(FIX_ROWS - 1));
+  ivec2 i = min(ivec2(floor(g)), ivec2(FIX_COLS - 2, FIX_ROWS - 2));
+  vec2 t = g - vec2(i);
+  int k = i.y * FIX_COLS + i.x;
+  return mix(mix(WARP_FIX[k], WARP_FIX[k + 1], t.x), mix(WARP_FIX[k + FIX_COLS], WARP_FIX[k + FIX_COLS + 1], t.x), t.y);
+}`;
+}
 
 /** GLSL (TouchDesigner): Gitter, Pins und Gewichte als Konstanten, dazu vec2 warpSource(vec2 q). */
 export function warpGLSL(w) {
@@ -284,6 +334,7 @@ const vec2 WARP_PIN_W[${pins.length}] = vec2[](${weights.map(vec).join(', ')});
 const float WARP_RADIUS = ${f6(w?.radius || 0.25)};
 const float WARP_ASPECT = ${f6(w?.aspect || 16 / 9)};
 const int WARP_ON = ${isIdentity(w) ? 0 : 1};
+${fixGLSL(w)}
 vec4 warpH(float t) { // h00, h01, h10, h11
   float t2 = t * t, t3 = t2 * t;
   return vec4(2.0 * t3 - 3.0 * t2 + 1.0, -2.0 * t3 + 3.0 * t2, t3 - 2.0 * t2 + t, t3 - t2);
@@ -300,6 +351,7 @@ vec2 warpOffset(vec2 p) {
     float by = jy == 0 ? hy.x : hy.y, dy = jy == 0 ? hy.z : hy.w;
     o += bx * by * WARP_GRID[k] + dx * by * WARP_DX[k] + bx * dy * WARP_DY[k] + dx * dy * WARP_DXY[k];
   }
+  o += warpFix(p);
   for (int k = 0; k < WARP_PINS; k++) {
     float d = length((p - WARP_PIN_AT[k]) * vec2(WARP_ASPECT, 1.0)) / WARP_RADIUS;
     if (d < 1.0) o += WARP_PIN_W[k] * pow(1.0 - d, 4.0) * (4.0 * d + 1.0);

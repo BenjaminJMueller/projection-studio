@@ -1,6 +1,6 @@
 // Zeichnet die Feinkorrektur (Gitterlinien, Gitterpunkte, freie Punkte) in einen 2D-Canvas.
 // Gemeinsam für die Vorschau im Hauptfenster und das Overlay auf den Projektoren.
-import { makeWarp, gridBase, bezierHandles } from './warp.js';
+import { makeWarp, gridBase, bezierHandles, fixOffset } from './warp.js';
 
 /** Bézier-Anfasser des Gitterpunkts i, so verschoben, dass sie am sichtbaren Punkt hängen (freie Punkte eingerechnet). */
 export function visibleBezierHandles(w, i, ev = makeWarp(w)) {
@@ -54,7 +54,8 @@ export function drawWarpOverlay(g, w, W, H, px, sel = {}) {
   }
   // freie Punkte: Raute, Reichweite als Kreis beim gewählten
   (w.pins || []).forEach((p, i) => {
-    const x = (p.at[0] + p.off[0]) * W, y = (p.at[1] + p.off[1]) * H;
+    const f = fixOffset(w, p.at[0], p.at[1]); // sichtbare Lage: Überlappungs-Korrektur wirkt mit
+    const x = (p.at[0] + p.off[0] + f[0]) * W, y = (p.at[1] + p.off[1] + f[1]) * H;
     const on = i === sel.pin;
     if (on) {
       g.beginPath(); g.ellipse(x, y, (w.radius * W) / (w.aspect || 16 / 9), w.radius * H, 0, 0, Math.PI * 2);
