@@ -29,7 +29,7 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 maskCanvas.style.display = 'none';
 const ov = ovCanvas.getContext('2d');
 
-const st = { thumbs: false, pattern: null, project: null, activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
+const st = { thumbs: false, pattern: null, project: null, dark: new Set(), activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
 
 // ---------------- GPU-Zusammensetzung pro Projektor: 3D-Bild -> Feinkorrektur -> Maske
 const rts = new Map(); // projectorId -> WebGLRenderTarget
@@ -229,9 +229,10 @@ function myProjectors() {
   if (!st.project) return [];
   const out = st.project.outputs.find((o) => o.id === outputId);
   // Testausgang: nur der gewählte Projektor, im ganzen Bild
-  if (out?.solo) return st.project.projectors.filter((p) => p.id === st.activeId).map((p) => ({ p, rect: { x: 0, y: 0, w: 1, h: 1 } }));
+  // „Bild aus“ (Seitenleiste oder Taste B): dieser Projektor bleibt schwarz, auch im Testausgang
+  if (out?.solo) return st.project.projectors.filter((p) => p.id === st.activeId && !st.dark.has(p.id)).map((p) => ({ p, rect: { x: 0, y: 0, w: 1, h: 1 } }));
   return st.project.projectors
-    .filter((p) => p.output === outputId && p.enabled)
+    .filter((p) => p.output === outputId && p.enabled && !st.dark.has(p.id))
     .map((p) => ({ p, rect: quadrantRect(out, p.quadrant) }));
 }
 
@@ -649,6 +650,7 @@ api.onStateUpdate(async (msg) => {
     if (msg.lang) setLang(msg.lang);
     st.project = msg.project;
     st.activeId = msg.activeId;
+    st.dark = new Set(msg.dark || []);
     st.activePointId = msg.activePointId;
     st.play = msg.play || null;
     st.warpEdit = !!msg.warpEdit;
