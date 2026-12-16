@@ -199,9 +199,12 @@ await win.screenshot({ path: path.join(outDir, '04-blending.png') });
   await win.waitForTimeout(200);
   // Malen: Werkzeug wählen öffnet das große Projektorbild, Strich quer durch die Mitte von P1
   await win.evaluate(() => window.__app.selectProjector?.('P1'));
-  await win.click('#segPaint [data-k=paint]');
+  // kleine Vorschau: Knopf „Maske malen“ öffnet das große Projektorbild mit Pinsel
+  await win.click('#btnPaintSmall');
   await win.waitForTimeout(300);
   if (!(await win.evaluate(() => document.body.classList.contains('preview-big')))) errors.push('error: Malen öffnet das große Projektorbild nicht');
+  if (!(await win.locator('#paintBar [data-k=paint].on').count())) errors.push('error: Werkzeugleiste zeigt den Pinsel nicht als gewählt');
+  if ((await win.locator('#paintBar input[type=range]').count()) !== 2) errors.push('error: Werkzeugleiste ohne Größe und Deckkraft');
   const box = await win.locator('#preview2d').boundingBox();
   await win.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
   await win.mouse.down();
@@ -216,17 +219,19 @@ await win.screenshot({ path: path.join(outDir, '04-blending.png') });
   if (!strokes) errors.push('error: Malen im Projektorbild setzt keinen Pinselstrich');
   if (painted.P1.center > 3) errors.push(`error: gemalte Stelle von P1 nicht dunkel (${painted.P1.center})`);
   if (!(painted.P2.s > near.P2.s + 1000)) errors.push(`error: P2 übernimmt die bei P1 ausgeblendete Stelle nicht (${near.P2.s} → ${painted.P2.s})`);
-  // Stärke unter 100 %: gemalte Stelle nur abgedunkelt
-  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.projectors[0].masks.find((m) => m.kind === 'paint').strength = 0.5; refresh(); });
+  // Deckkraft unter 100 %: gemalte Stelle nur abgedunkelt
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.projectors[0].masks.find((m) => m.kind === 'paint').strokes.forEach((s) => { s.a = 0.5; }); refresh(); });
   await win.waitForTimeout(200);
   const half = await sums();
-  if (!(half.P1.center > painted.P1.center + 20)) errors.push(`error: Stärke der Maske wirkt nicht (${painted.P1.center} → ${half.P1.center})`);
-  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.projectors[0].masks.find((m) => m.kind === 'paint').strength = 1; refresh(); });
-  await win.click('#segPaint [data-k=off]');
+  if (!(half.P1.center > painted.P1.center + 20)) errors.push(`error: Deckkraft des Pinsels wirkt nicht (${painted.P1.center} → ${half.P1.center})`);
+  await win.evaluate(() => { const { S, refresh } = window.__app; S.project.projectors[0].masks.find((m) => m.kind === 'paint').strokes.forEach((s) => { delete s.a; }); refresh(); });
+  await win.click('#paintBar .pb-done');
   await win.keyboard.press('Escape');
   await win.waitForTimeout(200);
   await win.screenshot({ path: path.join(outDir, '04e-maske-3d.png') });
   await win.click('#btnClearPaint');
+  // Gemalt wird nur im großen Bild; „Fertig“ schließt es und beendet das Malen
+  if (await win.evaluate(() => window.__app.S.paintTool || document.body.classList.contains('preview-big'))) errors.push('error: „Fertig“ beendet das Malen nicht');
   await win.waitForTimeout(200);
   const cleared = await sums();
   if (Math.abs(cleared.P2.s - near.P2.s) > 1000) errors.push(`error: Maske löschen stellt P2 nicht wieder her (${near.P2.s} → ${cleared.P2.s})`);
