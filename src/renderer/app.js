@@ -66,6 +66,7 @@ const S = {
   cluster: { role: 'solo', id: '', name: '', clients: [], status: null, masters: [] },
   remoteOn: false, // Hauptrechner: Ausgänge auf Ausgaberechnern eingeschaltet
   unstableDisplays: new Map(), // displayId -> Meldung: Bildschirm meldet sich ständig neu an, Ausgabe dort angehalten
+  dark: new Set(), // Projektor-IDs, deren Bild gerade schwarz ist (nur für diese Sitzung, wird nicht gespeichert)
 };
 const isMaster = () => S.cluster.role === 'master';
 /** Ausgang liegt auf einem Ausgaberechner (nur wenn dieser Rechner Hauptrechner ist). */
@@ -600,14 +601,34 @@ function statusOf(p) {
   return { cls: '', node: n ? `${n} / 4` : '' };
 }
 
+/** Bild eines Projektors schwarz schalten. only: nur dieser bleibt an (alle anderen schwarz), nochmals = alle wieder an. */
+function toggleDark(p, only = false) {
+  const ids = S.project.projectors.map((x) => x.id);
+  if (only) {
+    const soloNow = !S.dark.has(p.id) && ids.every((id) => id === p.id || S.dark.has(id));
+    S.dark = soloNow ? new Set() : new Set(ids.filter((id) => id !== p.id));
+    toast(soloNow ? 'Alle Projektoren wieder an' : `${displayName(p)} · Nur dieser Projektor an`);
+  } else {
+    if (S.dark.has(p.id)) S.dark.delete(p.id); else S.dark.add(p.id);
+    toast(`${displayName(p)} · ${S.dark.has(p.id) ? 'Bild aus' : 'Bild an'}`);
+  }
+  refresh();
+}
+const darkTip = (dark) => [dark ? 'Bild ist aus, Klick schaltet es wieder an (B)' : 'Bild dieses Projektors aus (B)',
+  api.platform === 'darwin' ? '⌥-Klick: nur diesen Projektor zeigen' : 'Alt-Klick: nur diesen Projektor zeigen',
+  'Gilt nur bis zum Beenden, Kalibrierung und Überblendung bleiben unverändert.'].map(tr).join(' ');
+
 function projRow(p) {
   const i = indexOf(p);
   const st = statusOf(p);
-  return el('div', { class: `proj-row ${p.id === S.activeId ? 'active' : ''} ${p.enabled ? '' : 'disabled'}`, onclick: () => selectProjector(p.id), role: 'button', tabindex: 0, 'aria-label': displayName(p),
+  const dark = S.dark.has(p.id);
+  return el('div', { class: `proj-row ${p.id === S.activeId ? 'active' : ''} ${p.enabled ? '' : 'disabled'} ${dark ? 'dark' : ''}`, onclick: () => selectProjector(p.id), role: 'button', tabindex: 0, 'aria-label': displayName(p),
     draggable: 'true', ondragstart: (e) => { S.dragProj = p.id; e.dataTransfer.setData('text/x-projector', p.id); e.dataTransfer.effectAllowed = 'move'; }, ondragend: () => { S.dragProj = null; document.querySelectorAll('.proj-group.drop').forEach((x) => x.classList.remove('drop')); } },
     el('span', { class: 'badge', style: `background:${p.color}` }, String(i + 1)),
     el('span', { class: 't' }, el('span', { class: 'name' }, displayName(p)), el('span', { class: 'sub' }, outputLabel(p))),
-    el('span', { class: `st ${st.cls}`, 'data-tip': st.tip }, st.node));
+    el('span', { class: `st ${st.cls}`, 'data-tip': st.tip }, st.node),
+    el('button', { class: `icon-btn dark-btn ${dark ? 'on' : ''}`, 'data-tip': darkTip(dark), 'aria-label': dark ? 'Bild an' : 'Bild aus', 'aria-pressed': dark ? 'true' : 'false',
+      html: icon(dark ? 'monitorOff' : 'monitor', 14), onclick: (e) => { e.stopPropagation(); toggleDark(p, e.altKey); } }));
 }
 
 function renderProjList() {
@@ -2045,6 +2066,7 @@ function broadcast() {
       project: { ...S.project, projectors: S.project.projectors.map(({ autoPoints, ...rest }) => rest) },
       activeId: S.activeId,
       activePointId: S.activePointId,
+      dark: [...S.dark].filter((id) => S.project.projectors.some((p) => p.id === id)),
       play: S.play,
       warpEdit: warpEditing(),
       markers: S.mode === 'calibrate',
@@ -2175,6 +2197,7 @@ function handleKey(e) {
   if (e.key === ' ' && items().length) { togglePlay(); return true; }
   if (e.key === 'Escape' && S.paintTool) { setPaintTool(null); return true; }
   if (e.key === 'Escape') { S.activePointId = null; S.pendingRepick = false; S.pendingAdd = false; S.pickCenter = false; S.activeMaskId = null; $('#helpMenu').classList.add('hidden'); refresh(); return true; }
+  if (e.key.toLowerCase() === 'b' && !e.ctrlKey && !e.metaKey && !e.altKey && p) { toggleDark(p, e.shiftKey); return true; }
   if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
     const target = S.project.projectors[Number(e.key) - 1];
     if (target) selectProjector(target.id);
@@ -2306,6 +2329,7 @@ async function applyProject(data) {
   S.activeId = S.project.projectors[0].id;
   S.activePointId = null;
   S.results = {};
+  S.dark.clear();
   undoStack.length = redoStack.length = 0;
   if (S.project.model.path && (await api.exists(S.project.model.path))) await loadModelFromPath(S.project.model.path);
   for (const p of S.project.projectors) if (p.points.length) scheduleSolve(p);
@@ -2525,7 +2549,7 @@ function renderOnboarding() {
 function toggleHelp() {
   const m = $('#helpMenu');
   if (!m.classList.contains('hidden')) return m.classList.add('hidden');
-  const keys = [[['Klick'], 'Punkt im Modell setzen'], [['←', '→', '↑', '↓'], 'Fadenkreuz verschieben'], [['⇧'], 'mit Pfeil: 10 Pixel'], [['Tab'], 'Nächster Punkt'], [['Entf'], 'Punkt löschen'], [['1', '–', '9'], 'Projektor wählen'], [['Esc'], 'Auswahl aufheben'], [[api.platform === 'darwin' ? '⌘' : 'Strg', 'Z'], 'Rückgängig']];
+  const keys = [[['Klick'], 'Punkt im Modell setzen'], [['←', '→', '↑', '↓'], 'Fadenkreuz verschieben'], [['⇧'], 'mit Pfeil: 10 Pixel'], [['Tab'], 'Nächster Punkt'], [['Entf'], 'Punkt löschen'], [['1', '–', '9'], 'Projektor wählen'], [['B'], 'Bild des Projektors aus/an'], [['⇧', 'B'], 'Nur diesen Projektor zeigen'], [['Esc'], 'Auswahl aufheben'], [[api.platform === 'darwin' ? '⌘' : 'Strg', 'Z'], 'Rückgängig']];
   m.replaceChildren(
     el('button', { role: 'menuitem', onclick: () => { m.classList.add('hidden'); showOnboarding(0); } }, ic('book'), 'Einführung anzeigen'),
     el('button', { role: 'menuitem', onclick: () => { m.classList.add('hidden'); chooseModel(); } }, ic('model'), '3D-Modell laden …'),
@@ -2602,7 +2626,7 @@ function liveOutputs() {
 function renderMonitor() {
   const box = $('#outMonitor');
   const list = monitorWanted() ? liveOutputs() : [];
-  if (!list.length) { if (!box.hidden) { box.hidden = true; box.replaceChildren(); } S.thumbs = {}; return; }
+  if (!list.length) { if (!box.hidden) { box.hidden = true; box.replaceChildren(); box.dataset.key = ''; } S.thumbs = {}; return; }
   box.hidden = false;
   box.classList.toggle('big', monitorBig);
   const key = list.map((o) => `${o.id}:${o.name}`).join('|') + getLang();

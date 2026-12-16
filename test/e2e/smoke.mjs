@@ -306,6 +306,59 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await win.click('#tglMonitor');
   await win.waitForTimeout(1200);
   if (!(await thumb()).shown) errors.push('error: Ausgänge-live-Vorschau kommt nicht zurück');
+  await win.evaluate(() => { window.__app.S.project.view.outputMode = 'white'; window.__app.refresh(); });
+  await win.waitForTimeout(1200);
+  if (!((await thumb()).w > 100)) errors.push('error: Ausgänge-live-Vorschau bleibt nach Aus/An leer');
+  await win.evaluate(() => { window.__app.S.project.view.outputMode = 'grid'; window.__app.refresh(); });
+}
+
+// Bild aus per Klick: Knopf in der Projektorliste schaltet den Projektor am Ausgang schwarz, Alt-Klick zeigt nur diesen
+{
+  const IMG = '#outMonitor figure[data-out="A"] img';
+  const srcA = () => win.evaluate((q) => document.querySelector(q)?.getAttribute('src') || '', IMG);
+  const lumA = async (prev) => {
+    // auf ein neues Vorschaubild warten (kommt nur bei Änderung, höchstens 2 pro Sekunde)
+    await win.waitForFunction(([q, p]) => { const s = document.querySelector(q)?.getAttribute('src'); return s && s !== p; }, [IMG, prev], { timeout: 8000 }).catch(() => {});
+    return lumNow();
+  };
+  const lumNow = () => win.evaluate(async () => {
+    const img = document.querySelector('#outMonitor figure[data-out="A"] img');
+    if (!img) return NaN;
+    await img.decode().catch(() => {});
+    const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+    return s / (d.length / 4) / 3;
+  });
+  const onA = await win.evaluate(() => window.__app.S.project.projectors.filter((p) => p.output === 'A' && p.enabled).map((p) => p.id));
+  const btn0 = win.locator('.proj-row .dark-btn').first();
+  await win.locator('.proj-row').first().hover();
+  await btn0.click();
+  await win.waitForTimeout(400);
+  await win.screenshot({ path: path.join(outDir, '07i-bild-aus.png'), clip: { x: 0, y: 0, width: 420, height: 520 } });
+  const d1 = await outWin.evaluate(() => [...window.__out.st.dark]);
+  const first = await win.evaluate(() => window.__app.S.project.projectors[0].id);
+  if (d1.length !== 1 || d1[0] !== first) errors.push(`error: Bild aus kommt nicht am Ausgang an (${JSON.stringify(d1)})`);
+  // alle Projektoren von A aus: Vorschau muss schwarz werden
+  let prev = await srcA();
+  await win.evaluate((ids) => { const { S, refresh } = window.__app; S.dark = new Set(ids); refresh(); }, onA);
+  await win.waitForTimeout(1200);
+  const dark = await lumA(prev);
+  console.log('Bild aus, mittlere Helligkeit A:', dark.toFixed(1));
+  if (!(dark < 2)) errors.push(`error: Ausgang A nicht schwarz, obwohl alle Projektoren aus (${dark.toFixed(1)})`);
+  // Alt-Klick: nur dieser an, nochmal Alt-Klick: alle wieder an
+  await win.locator('.proj-row').first().hover();
+  await btn0.click({ modifiers: ['Alt'] });
+  await win.waitForTimeout(300);
+  const solo = await win.evaluate(() => { const { S } = window.__app; return S.project.projectors.filter((p) => !S.dark.has(p.id)).map((p) => p.id); });
+  if (solo.length !== 1 || solo[0] !== first) errors.push(`error: Alt-Klick zeigt nicht nur diesen Projektor (${JSON.stringify(solo)})`);
+  prev = await srcA();
+  await btn0.click({ modifiers: ['Alt'] });
+  await win.waitForTimeout(1200);
+  if (await win.evaluate(() => window.__app.S.dark.size)) errors.push('error: zweiter Alt-Klick schaltet nicht alle wieder an');
+  const back = await lumA(prev);
+  if (!(back > 3)) errors.push(`error: Ausgang A bleibt nach „alle an“ schwarz (${back.toFixed(1)})`);
 }
 
 // Wände ausblenden: im Weißbild werden die senkrechten Flächen dunkel, es bleibt aber Bild auf dem Gewölbe
