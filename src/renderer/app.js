@@ -18,7 +18,7 @@ import { createLights } from './lights.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
 import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, SAMPLE_RATES, BUFFER_SIZES, speakerAt } from './audio.js';
-import { defaultWarp, resizeWarp, isIdentity, inverse, forward, gridBase, touchDesignerShader, makeWarp, GRID_SIZES, minJacobian, setBezierHandle } from '../shared/warp.js';
+import { defaultWarp, resizeWarp, isIdentity, inverse, forward, gridBase, touchDesignerShader, makeWarp, GRID_SIZES, minJacobian, setBezierHandle, fixOffset } from '../shared/warp.js';
 import { visibleBezierHandles } from '../shared/warpdraw.js';
 import { tr, setLang, getLang, locale, LANGS, translateDom } from '../shared/i18n.js';
 
@@ -1396,6 +1396,38 @@ function ensureWarp(p) {
   return p.warp;
 }
 const selectWarp = (handle, pin) => { S.activeHandle = handle; S.activePin = pin; };
+/** Sichtbare Lage eines freien Punkts (die Überlappungs-Korrektur wirkt dort mit). */
+const pinShown = (w, pin) => { const f = fixOffset(w, pin.at[0], pin.at[1]); return [pin.at[0] + pin.off[0] + f[0], pin.at[1] + pin.off[1] + f[1]]; };
+
+/**
+ * Überlappungen: mit der Kamera nachgemessene Korrektur (core/overlap.js), getrennt von Gitter und Pins.
+ * Dazu das Prüfbild „Überlappung“ auf den Projektoren (Raster je Projektor in seiner Farbe, ohne Überblendung).
+ */
+function overlapGroup(p, w) {
+  const fx = w.fix;
+  const checking = S.project.view.outputMode === 'overlap';
+  const others = S.project.projectors.filter((x) => x.solution && x.enabled !== false).length;
+  const when = fx?.date ? new Date(fx.date).toLocaleDateString(locale()) : '';
+  const toggleCheck = () => {
+    const v = S.project.view;
+    if (checking) v.outputMode = S.prevCheckMode && S.prevCheckMode !== 'overlap' ? S.prevCheckMode : 'edges';
+    else { S.prevCheckMode = v.outputMode; v.outputMode = 'overlap'; if (!outputsOn()) toggleOutputs(true); }
+    markDirty(); refresh();
+  };
+  return [
+    gtitle('Überlappungen', infoBtn('Wo sich zwei Projektoren überlappen, fällt jeder Rest-Fehler doppelt auf. „Nachmessen“ misst mit der Kamera nur diese Bereiche und gleicht sie aus, weich auslaufend. Gitter und freie Punkte bleiben davon getrennt.')),
+    group(
+      fx ? r('Korrektur', switchCtl(!fx.off, (on) => { pushUndo(); fx.off = !on; markDirty(); refresh(); }, { id: 'swOverlapFix' }),
+        { sub: tr(`${when} · ${fx.positions || 1} Standort(e) · ${nf(fx.before ?? 0, 1)} → ${nf(fx.after ?? 0, 1)} px`), tip: 'Mit der Kamera gemessene Korrektur dieses Projektors in den Überlappungen. Zum Vergleichen aus- und einschalten.' })
+        : r('Korrektur', el('span', { class: 'muted' }, 'Noch nicht gemessen'), { tip: 'Misst mit der Kamera, wo die Projektoren in den Überlappungen wirklich auftreffen, und gleicht die Reste der Kalibrierung dort aus.' }),
+      el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, fx ? 'Neu messen' : 'Messen', el('span', { class: 'sub' }, 'mit Webcam und Testmustern'))),
+        el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnOverlapMeasure', disabled: !S.model || others < 2, 'data-tip': 'Misst alle Überlappungen, die die Kamera an einem Standort sieht. Weitere Standorte kommen dazu.', onclick: () => camcal.openOverlap() }, ic('camera', 14), 'Nachmessen …'))),
+      r('Prüfbild', el('button', { class: `btn ${checking ? 'on' : ''}`, id: 'btnOverlapCheck', 'aria-pressed': String(checking), onclick: toggleCheck }, checking ? 'Prüfbild aus' : 'Überlappung zeigen'),
+        { tip: 'Jeder Projektor zeigt ein feines Raster in seiner Farbe, ohne Überblendung. Wo die Bilder genau passen, liegen die Linien übereinander. Doppelte Linien zeigen einen Versatz, den freie Punkte oder eine neue Messung beheben.' }),
+    ),
+    fx ? el('div', { class: 'act' }, el('button', { class: 'link danger', id: 'btnOverlapClear', onclick: () => { pushUndo(); delete w.fix; markDirty(); refresh(); toast('Korrektur der Überlappungen entfernt. Mit Strg/Cmd+Z rückgängig.'); } }, 'Korrektur entfernen')) : null,
+  ];
+}
 
 /** Gitterpunkt i so verschieben, dass er sichtbar bei (tu, tv) liegt (freie Punkte wirken mit). */
 function placeHandle(w, i, tu, tv) {
@@ -1417,7 +1449,7 @@ function onWarpPointer(uv, phase) {
     const reach = Math.min(0.035, 0.45 / (Math.max(w.cols, w.rows) - 1));
     const dist = (u, v) => Math.hypot((u - nu) * W / H, v - nv);
     let pin = -1, grid = -1, bd = reach;
-    w.pins.forEach((q, i) => { const d = dist(q.at[0] + q.off[0], q.at[1] + q.off[1]); if (d < bd) { bd = d; pin = i; } });
+    w.pins.forEach((q, i) => { const [pu, pv] = pinShown(w, q); const d = dist(pu, pv); if (d < bd) { bd = d; pin = i; } });
     if (pin < 0) w.offsets.forEach((o, i) => { if (Math.hypot(o[0], o[1]) < 1e-6) return; const [bu, bv] = gridBase(w, i); const f = ev.forward(bu, bv); const d = dist(f[0], f[1]); if (d < bd) { bd = d; grid = i; } });
     if (pin >= 0) { S.activePin = pin; removeActivePin(p); toast('Punkt entfernt'); }
     else if (grid >= 0) { pushUndo(); w.offsets[grid] = [0, 0]; selectWarp(null, null); markDirty(); refresh(); toast('Gitterpunkt zurückgesetzt'); }
@@ -1432,7 +1464,7 @@ function onWarpPointer(uv, phase) {
       const h = visibleBezierHandles(w, S.activeHandle, ev);
       for (const k of ['right', 'left', 'down', 'up']) { const d = dist(h[k][0], h[k][1]); if (d < bd) { bd = d; hit = { kind: 'tan', i: S.activeHandle, which: k, pos: h[k], shift: [h.node[0] - w.offsets[S.activeHandle][0] - gridBase(w, S.activeHandle)[0], h.node[1] - w.offsets[S.activeHandle][1] - gridBase(w, S.activeHandle)[1]] }; } }
     }
-    if (!hit) w.pins.forEach((pin, i) => { const d = dist(pin.at[0] + pin.off[0], pin.at[1] + pin.off[1]); if (d < bd) { bd = d; hit = { kind: 'pin', i, pos: [pin.at[0] + pin.off[0], pin.at[1] + pin.off[1]] }; } });
+    if (!hit) w.pins.forEach((pin, i) => { const pos = pinShown(w, pin), d = dist(pos[0], pos[1]); if (d < bd) { bd = d; hit = { kind: 'pin', i, pos }; } });
     if (!hit) {
       w.offsets.forEach((_, i) => { const [bu, bv] = gridBase(w, i); const f = ev.forward(bu, bv); const d = dist(f[0], f[1]); if (d < bd) { bd = d; hit = { kind: 'grid', i, pos: f }; } });
     }
@@ -1440,8 +1472,8 @@ function onWarpPointer(uv, phase) {
     if (!hit) {
       // freier Punkt: hält den Bildinhalt an dieser Stelle fest, bis er gezogen wird
       if (w.pins.length >= 200) { toast('Höchstens 200 freie Punkte.'); return; }
-      const at = ev.inverse(nu, nv);
-      w.pins.push({ at, off: [nu - at[0], nv - at[1]] });
+      const at = ev.inverse(nu, nv), f = fixOffset(w, at[0], at[1]);
+      w.pins.push({ at, off: [nu - at[0] - f[0], nv - at[1] - f[1]] });
       hit = { kind: 'pin', i: w.pins.length - 1, pos: [nu, nv] };
       markDirty();
     }
@@ -1452,7 +1484,7 @@ function onWarpPointer(uv, phase) {
   const d = S.warpDrag;
   if (d && (phase === 'move' || phase === 'up')) {
     const tu = nu + d.grab[0], tv = nv + d.grab[1];
-    if (d.kind === 'pin') { const pin = w.pins[d.i]; pin.off = [tu - pin.at[0], tv - pin.at[1]]; }
+    if (d.kind === 'pin') { const pin = w.pins[d.i], f = fixOffset(w, pin.at[0], pin.at[1]); pin.off = [tu - pin.at[0] - f[0], tv - pin.at[1] - f[1]]; }
     else if (d.kind === 'tan') setBezierHandle(w, d.i, d.which, tu - d.shift[0], tv - d.shift[1]);
     else placeHandle(w, d.i, tu, tv);
     if (phase === 'up') { S.warpDrag = null; markDirty(); }
@@ -1539,7 +1571,8 @@ function warpPane(p) {
       S.activePin != null
         ? el('button', { class: 'link danger', onclick: () => removeActivePin(p) }, 'Punkt entfernen')
         : el('button', { class: 'link danger', disabled: S.activeHandle == null, onclick: () => { pushUndo(); w.offsets[S.activeHandle] = [0, 0]; markDirty(); refresh(); } }, 'Punkt zurücksetzen'),
-      el('button', { class: 'link danger', disabled: !gridChanged && !pinCount, onclick: () => { pushUndo(); p.warp = defaultWarp(w.cols, w.rows, w.aspect); selectWarp(null, null); markDirty(); refresh(); toast('Feinkorrektur zurückgesetzt. Mit Strg/Cmd+Z rückgängig.'); } }, 'Alles zurücksetzen')),
+      el('button', { class: 'link danger', disabled: !gridChanged && !pinCount, onclick: () => { pushUndo(); p.warp = Object.assign(defaultWarp(w.cols, w.rows, w.aspect), w.fix ? { fix: w.fix } : {}); selectWarp(null, null); markDirty(); refresh(); toast('Feinkorrektur zurückgesetzt. Mit Strg/Cmd+Z rückgängig.'); } }, 'Alles zurücksetzen')),
+    ...overlapGroup(p, w),
   ];
 }
 
@@ -1994,7 +2027,7 @@ function audioGroup() {
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse });
-const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, infoBtn, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
+const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
   viewPose: () => ({ position: view.camera.position.clone(), target: view.controls.target.clone() }) });
 function cameraGroup(p) {
   const n = p.autoPoints?.length || 0;

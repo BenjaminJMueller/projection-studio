@@ -13,7 +13,7 @@ function lookAt(C, target, up, f, cx, cy) {
   return { R, t: scale3(matVec3(R, C), -1), f, cx, cy, mirror: false };
 }
 
-/** truths: { [projectorId]: { solution, resolution } } — so beleuchten die Projektoren wirklich. */
+/** truths: { [projectorId]: { solution, resolution, distort?(u, v) → [du, dv] } } — so beleuchten die Projektoren wirklich. */
 export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, below = 2.4, offset = null } = {}) {
   const g = model.geometry;
   const intersect = buildRaycaster(g.attributes.position.array, g.index?.array || null);
@@ -64,6 +64,8 @@ export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, belo
       const X = pts[i];
       if (!X) continue;
       const q = projectPoint(pr, X);
+      // Optional: Abweichung vom Lochkamera-Modell (Linse, Spiegel), die keine Lösung abbilden kann
+      if (t.distort && q.z > 0) { const [du, dv] = t.distort(q.u, q.v); q.u += du; q.v += dv; }
       if (q.z <= 0 || q.u < 0 || q.v < 0 || q.u >= W || q.v >= H) continue;
       const d = sub3(X, Cp), dist = norm3(d);
       const h2 = intersect(Cp, scale3(d, 1 / dist));
