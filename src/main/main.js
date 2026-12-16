@@ -13,6 +13,7 @@ import { macWarpScript, warpLanded } from './cursor.js';
 import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage } from './measureServer.js';
 import { startMaster, startClient } from './cluster.js';
 import { createDisplayGuard, relevantMetrics, sameRect } from './displayGuard.js';
+import { isProjectFile, projectFileFromArgs } from '../shared/projectFile.js';
 import os from 'node:os';
 import crypto from 'node:crypto';
 
@@ -21,6 +22,56 @@ const ROOT = path.join(__dirname, '..', '..');
 const isMac = process.platform === 'darwin';
 
 let mainWin = null;
+
+// ---------------- Projektdatei per Doppelklick öffnen (.psproj, auch ältere .json über „Öffnen mit“)
+// Nur eine Instanz: ein zweiter Start (Windows-Doppelklick bei laufender App) gibt seine Datei hierher weiter.
+// Die Sperre gilt je Benutzerdaten-Ordner, Tests mit eigenem --user-data-dir laufen weiter parallel.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+/** Datei, die geöffnet werden soll, bevor das Fenster bereit ist. */
+let pendingProject = projectFileFromArgs(process.argv);
+let rendererReady = false;
+function openProjectFile(file) {
+  if (!isProjectFile(file)) return;
+  if (mainWin && rendererReady) {
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.focus();
+    mainWin.webContents.send('project:open', file);
+  } else pendingProject = file;
+}
+// macOS meldet Doppelklick und Ziehen aufs Dock-Symbol hier, auch schon vor app.whenReady.
+app.on('open-file', (e, file) => {
+  e.preventDefault();
+  openProjectFile(file);
+});
+app.on('second-instance', (_e, argv) => {
+  const file = projectFileFromArgs(argv);
+  if (file) openProjectFile(file);
+  else if (mainWin) {
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.focus();
+  }
+});
+// Der Renderer holt die Datei beim Start ab (statt der letzten Sitzung) und bekommt spätere per Nachricht.
+ipcMain.handle('project:pending', () => {
+  rendererReady = true;
+  const f = pendingProject;
+  pendingProject = null;
+  return f;
+});
+// Zuletzt benutzt: Dock-Menü (macOS) und Sprungliste (Windows)
+ipcMain.handle('project:recent', (_e, file) => { if (isProjectFile(file)) app.addRecentDocument(file); });
+// Rückfrage bei ungesicherten Änderungen: 0 Speichern, 1 Nicht speichern, 2 Abbrechen
+ipcMain.handle('dialog:unsaved', async (_e, name) => {
+  const r = await dialog.showMessageBox(mainWin, {
+    type: 'warning',
+    message: name ? tr('Änderungen an „{0}“ speichern?').replace('{0}', name) : tr('Änderungen speichern?'),
+    detail: tr('Sonst gehen die Änderungen seit dem letzten Speichern verloren.'),
+    buttons: [tr('Speichern'), tr('Nicht speichern'), tr('Abbrechen')],
+    defaultId: 0,
+    cancelId: 2,
+  });
+  return r.response;
+});
 
 // Sprache: Deutsch ist Standard, die Wahl liegt in userData/settings.json
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -59,8 +110,11 @@ function createMainWindow() {
     },
   });
   mainWin.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
+  // Nach einem Neuladen (Ansicht → Neu laden) holt der Renderer seine Datei wieder selbst ab.
+  mainWin.webContents.on('did-start-loading', () => { rendererReady = false; });
   mainWin.on('closed', () => {
     mainWin = null;
+    rendererReady = false;
     for (const w of outputWins.values()) if (!w.isDestroyed()) w.close();
     outputWins.clear();
   });
@@ -394,12 +448,14 @@ ipcMain.handle('file:exists', async (_e, p) => {
     return false;
   }
 });
+// Titel und Dateityp-Namen kommen deutsch aus dem Renderer und werden hier übersetzt.
+const trDialog = (opts) => ({ ...opts, title: tr(opts.title), filters: opts.filters?.map((f) => ({ ...f, name: tr(f.name) })) });
 ipcMain.handle('dialog:open', async (_e, opts) => {
-  const r = await dialog.showOpenDialog(mainWin, opts);
+  const r = await dialog.showOpenDialog(mainWin, trDialog(opts));
   return r.canceled ? null : r.filePaths;
 });
 ipcMain.handle('dialog:save', async (_e, opts) => {
-  const r = await dialog.showSaveDialog(mainWin, opts);
+  const r = await dialog.showSaveDialog(mainWin, trDialog(opts));
   return r.canceled ? null : r.filePath;
 });
 ipcMain.handle('app:paths', () => ({

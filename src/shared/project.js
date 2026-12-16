@@ -1,4 +1,4 @@
-// Projekt-Datenmodell (wird als .kalib.json gespeichert).
+// Projekt-Datenmodell (gespeichert als .psproj, siehe projectFile.js; Inhalt JSON).
 import { PROJECTOR_COLORS } from './scene.js';
 import { DEFAULT_LIGHTS } from '../core/dmx.js';
 

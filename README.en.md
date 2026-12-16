@@ -162,6 +162,7 @@ Saturation boosts colours (averages of large areas otherwise look grey), smoothi
 
 | | |
 |---|---|
+| Project file | *.psproj* (JSON inside), double-click opens it in the app (macOS and Windows installer). Older *.json* projects still open and are saved as *.psproj* next to the original. |
 | Projectors | up to 16 per project, each can be disabled, freely named groups (e.g. inner ring, outer ring) |
 | Outputs | up to 4 HDMI outputs (A to D), each with one directly connected projector or a video wall controller, plus 1 optional test output. Outputs can live on other computers on the network. |
 | Controller modes | *1 projector*, *2 × 2*, *2 side by side*, *2 stacked*, *3 side by side*, *4 side by side*, *4 stacked*, *3 × 2*, *3 × 3*. All cells of an output have the same size. |

@@ -21,6 +21,7 @@ import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, SAMPLE_RATES, BUFFER_SIZES,
 import { defaultWarp, resizeWarp, isIdentity, inverse, forward, gridBase, touchDesignerShader, makeWarp, GRID_SIZES, minJacobian, setBezierHandle, fixOffset } from '../shared/warp.js';
 import { visibleBezierHandles } from '../shared/warpdraw.js';
 import { tr, setLang, getLang, locale, LANGS, translateDom } from '../shared/i18n.js';
+import { PROJECT_EXT, OPEN_EXTS, projectNameOf, isLegacyProjectFile, withProjectExt } from '../shared/projectFile.js';
 
 const api = window.api || makeBrowserStub();
 const $ = (s) => document.querySelector(s);
@@ -2331,31 +2332,58 @@ function serialize() {
   return JSON.stringify({ app: 'projection-studio', ...S.project }, null, 1);
 }
 
+const PROJECT_FILTER = { name: 'Projection-Studio-Projekt', extensions: [PROJECT_EXT] };
+
+/** Speichern; true, wenn gespeichert wurde. Ältere .json-Projekte werden als .psproj daneben gespeichert, die alte Datei bleibt. */
 async function save(as = false) {
   let path = S.projectPath;
-  if (!path || as) {
-    path = await api.saveDialog({ title: 'Projekt speichern', defaultPath: 'Mapping.kalib.json', filters: [{ name: 'Kalibrier-Projekt', extensions: ['json'] }] });
-    if (!path) return;
+  if (!path || as || isLegacyProjectFile(path)) {
+    const defaultPath = path ? withProjectExt(path) : `Mapping.${PROJECT_EXT}`;
+    path = await api.saveDialog({ title: 'Projekt speichern', defaultPath, filters: [PROJECT_FILTER] });
+    if (!path) return false;
   }
   await api.writeFile(path, serialize());
   S.projectPath = path;
   S.dirty = false;
-  S.project.name = path.split(/[\\/]/).pop().replace(/\.kalib\.json$|\.json$/, '');
+  S.project.name = projectNameOf(path);
+  api.addRecent?.(path);
   refresh();
   toast('Gespeichert');
+  return true;
+}
+
+/** Vor dem Wechsel zu einem anderen Projekt: ungesicherte Änderungen an einer gespeicherten Datei nicht still verwerfen. */
+async function confirmDiscard() {
+  if (!S.dirty || !S.projectPath || !api.askUnsaved) return true;
+  const r = await api.askUnsaved(projectNameOf(S.projectPath));
+  if (r === 0) return save();
+  return r === 1;
 }
 
 async function openProject(path) {
   if (!path) {
-    const files = await api.openDialog({ title: 'Projekt öffnen', filters: [{ name: 'Kalibrier-Projekt', extensions: ['json'] }], properties: ['openFile'] });
+    const files = await api.openDialog({ title: 'Projekt öffnen', filters: [{ name: 'Projection-Studio-Projekt', extensions: OPEN_EXTS }], properties: ['openFile'] });
     if (!files?.[0]) return;
     path = files[0];
   }
-  const data = JSON.parse(await api.readFile(path, 'utf8'));
+  if (path === S.projectPath && !S.dirty) return;
+  if (!(await confirmDiscard())) return;
+  let data;
+  try {
+    data = JSON.parse(await api.readFile(path, 'utf8'));
+    if (!data || !Array.isArray(data.projectors)) throw new Error(tr('keine Projektdatei'));
+  } catch (err) {
+    toast(`${tr('Projekt konnte nicht geöffnet werden')}: ${err.message}`);
+    return;
+  }
   await applyProject(data);
   S.projectPath = path;
+  S.dirty = false;
+  api.addRecent?.(path);
+  refresh();
   toast('Projekt geöffnet');
 }
+api.onOpenProject?.((path) => openProject(path));
 
 async function applyProject(data) {
   S.project = migrateProject(data);
@@ -2772,7 +2800,13 @@ api.onUpdateStatus((text) => toast(text));
   const { userData } = await api.paths();
   const auto = `${userData}/autosave.kalib.json`;
   let restored = false;
-  if (await api.exists(auto)) {
+  // Per Doppelklick auf eine Projektdatei gestartet: diese öffnen statt der letzten Sitzung.
+  const fileToOpen = await api.pendingProject?.();
+  if (fileToOpen) {
+    await openProject(fileToOpen);
+    restored = S.projectPath === fileToOpen;
+  }
+  if (!restored && (await api.exists(auto))) {
     try {
       await applyProject(JSON.parse(await api.readFile(auto, 'utf8')));
       restored = !!S.model;
