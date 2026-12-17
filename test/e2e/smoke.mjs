@@ -1209,6 +1209,11 @@ if (!custom.startsWith('custom:')) errors.push('error: eigener Typ ' + custom);
   console.log('Überwachung aus:', JSON.stringify({ opened2, left2 }));
   await win.evaluate(() => window.__app.toggleOutputs(false));
   await win.evaluate(() => window.__app.setDisplayGuard(true));
+  // ohne offenen Ausgang keine Warnung (macOS meldet auch ohne Projektor oft Änderungen)
+  await win.waitForTimeout(500);
+  await app.evaluate(({ screen }) => { const d = screen.getPrimaryDisplay(); for (let i = 0; i < 40; i++) screen.emit('display-metrics-changed', {}, d, ['bounds']); });
+  await win.waitForTimeout(1500);
+  if (!(await win.isHidden('#displayAlert'))) errors.push('error: Warnung ohne offenen Ausgang');
 }
 
 console.log('Konsolen-Fehler/Warnungen:', errors.length ? errors : 'keine');

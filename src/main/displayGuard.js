@@ -15,11 +15,23 @@ export function sameRect(a, b) {
 }
 
 /**
+ * Zählt ein Bildschirm-Ereignis für die Überwachung? Nur solange Ausgänge offen sind (oder gerade erst geschlossen wurden,
+ * weil der Bildschirm sich abgemeldet hat): ohne Vollbild-Ausgabe gibt es keine Flackerschleife, eine Warnung wäre überflüssig.
+ * macOS meldet auch ohne Projektor oft Änderungen am eingebauten Bildschirm. Größenänderungen ('metrics') zählen deshalb
+ * nur für Bildschirme, auf denen gerade ein Ausgang liegt.
+ */
+export function countsEvent({ kind, id, outputIds = [], lastOutputAt = 0, now = Date.now(), window = 10000 }) {
+  const ids = [...outputIds];
+  if (kind === 'metrics') return ids.includes(id);
+  return ids.length > 0 || now - lastOutputAt < window;
+}
+
+/**
  * window: Zeitfenster in ms, limit: so viele Ereignisse darin gelten als instabil,
  * quiet: so lange ohne Ereignis, bis der Bildschirm wieder als stabil gilt.
  * Schlüssel '*' zählt alle Bildschirme zusammen (Kennungen können beim Neuanmelden wechseln), mit doppeltem Limit.
  */
-export function createDisplayGuard({ window = 10000, limit = 10, quiet = 6000 } = {}) {
+export function createDisplayGuard({ window = 10000, limit = 15, quiet = 6000 } = {}) {
   const events = new Map();
   const unstableSince = new Map();
   const lastEvent = new Map();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDisplayGuard, relevantMetrics, sameRect } from '../src/main/displayGuard.js';
+import { countsEvent, createDisplayGuard, relevantMetrics, sameRect } from '../src/main/displayGuard.js';
 import { tr, setLang } from '../src/shared/i18n.js';
 
 test('Dock oder Menüleiste ein-/ausblenden (nur workArea) zählt nicht als Bildschirmänderung', () => {
@@ -57,15 +57,32 @@ test('Ereignisse außerhalb des Zeitfensters zählen nicht', () => {
   for (let i = 0; i < 30; i++) assert.equal(g.note(3, i * 2000), 'ok');
 });
 
-test('Hinweistexte sind übersetzt', () => {
+test('Hinweistexte sind kurz und übersetzt', () => {
   setLang('en');
-  assert.equal(tr('Bildschirmsignal instabil, Ausgabe angehalten'), 'Display signal unstable, output paused');
-  assert.equal(tr('Der Bildschirm meldet sich ständig neu an. Bei 60 Hz ist das Signal zu viel für die Verbindung, oft bei 4K über einen Videowand-Controller.'),
-    'The display keeps reconnecting. At 60 Hz the signal is too much for the connection, often with 4K through a video wall controller.');
-  assert.equal(tr('Abhilfe: Bildwiederholrate auf 30 Hz stellen, dann „Erneut versuchen“.'), 'Fix: set the refresh rate to 30 Hz, then click “Try again”.');
+  assert.equal(tr('Signal instabil, Ausgabe angehalten'), 'Signal unstable, output paused');
+  assert.equal(tr('Auf 30 Hz stellen, dann erneut versuchen.'), 'Set to 30 Hz, then try again.');
+  assert.equal(tr('Kabel und Controller prüfen, dann erneut versuchen.'), 'Check cable and controller, then try again.');
   assert.equal(tr('Erneut versuchen'), 'Try again');
-  assert.equal(tr('Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf 30 Hz stellen und gleich noch einmal versuchen.'), 'A display keeps reconnecting. Set its refresh rate to 30 Hz and try again in a moment.');
+  assert.equal(tr('Signal instabil. Auf 30 Hz stellen und gleich erneut versuchen.'), 'Signal unstable. Set to 30 Hz and try again in a moment.');
   setLang('de');
+});
+
+test('Ohne offenen Ausgang zählt nichts (macOS meldet auch ohne Projektor oft Änderungen)', () => {
+  const now = 100000;
+  for (const kind of ['added', 'removed', 'metrics']) assert.equal(countsEvent({ kind, id: 1, outputIds: [], lastOutputAt: 0, now }), false);
+  // Änderungen am Hauptbildschirm zählen nicht, wenn der Ausgang auf einem anderen Bildschirm liegt
+  assert.equal(countsEvent({ kind: 'metrics', id: 1, outputIds: [2], now }), false);
+  assert.equal(countsEvent({ kind: 'metrics', id: 2, outputIds: [2], now }), true);
+  // An- und Abmelden zählt, solange ein Ausgang offen ist oder gerade erst geschlossen wurde
+  assert.equal(countsEvent({ kind: 'added', id: 3, outputIds: [2], now }), true);
+  assert.equal(countsEvent({ kind: 'added', id: 3, outputIds: [], lastOutputAt: now - 2000, now }), true);
+  assert.equal(countsEvent({ kind: 'added', id: 3, outputIds: [], lastOutputAt: now - 20000, now }), false);
+});
+
+test('Gelegentliche Neuanmeldungen (z. B. bei 30 Hz) lösen keine Warnung aus', () => {
+  const g = createDisplayGuard();
+  let t = 0;
+  for (let i = 0; i < 12; i++) assert.equal(g.note(5, (t += 800)), 'ok');
 });
 
 test('Warnung „Signal instabil“ abschaltbar: Texte auf Englisch vorhanden', () => {

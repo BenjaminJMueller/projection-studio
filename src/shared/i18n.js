@@ -644,16 +644,16 @@ const EN = {
   'Signal überwachen': 'Monitor signal',
   'Ausgabe anhalten, wenn sich ein Bildschirm ständig neu anmeldet': 'Pause output when a display keeps reconnecting',
   'Aus: keine Warnung „Signal instabil“': 'Off: no “signal unstable” warning',
-  'Meldet sich ein Bildschirm ständig neu an (meist 60 Hz über den Videowand-Controller), hält die App die Ausgabe dort an und zeigt eine Warnung, damit Dock und Menüleiste nicht flackern. Ausschalten, wenn die Warnung kommt, obwohl das Bild in Ordnung ist. Gilt für diesen Rechner.':
-    'If a display keeps reconnecting (usually 60 Hz through the video wall controller), the app pauses output there and shows a warning so the Dock and menu bar do not flicker. Turn this off if the warning appears although the image is fine. Applies to this computer.',
+  'Hält die Ausgabe an, wenn sich ein Bildschirm mit Ausgang ständig neu anmeldet, damit Dock und Menüleiste nicht flackern. Gilt für diesen Rechner.':
+    'Pauses output when a display with an output keeps reconnecting, so the Dock and menu bar do not flicker. Applies to this computer.',
   'Nicht mehr warnen': 'Don’t warn again',
   'Ausgänge bleiben offen, auch wenn sich der Bildschirm oft neu anmeldet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.': 'Outputs stay open even if the display reconnects often. Turn it back on under “Output” → “Monitor signal”.',
   'Warnung „Signal instabil“ ausgeschaltet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.': '“Signal unstable” warning turned off. Turn it back on under “Output” → “Monitor signal”.',
   // ---- Instabiles Bildschirmsignal (z. B. 4K mit 60 Hz über Videowand-Controller)
-  'Bildschirmsignal instabil, Ausgabe angehalten': 'Display signal unstable, output paused',
-  'Der Bildschirm meldet sich ständig neu an. Bei {0} Hz ist das Signal zu viel für die Verbindung, oft bei {1}K über einen Videowand-Controller.': 'The display keeps reconnecting. At {0} Hz the signal is too much for the connection, often with {1}K through a video wall controller.',
-  'Der Bildschirm meldet sich ständig neu an. Meist ist das Signal zu viel für die Verbindung, oft bei {0}K mit {1} Hz über einen Videowand-Controller.': 'The display keeps reconnecting. Usually the signal is too much for the connection, often with {0}K at {1} Hz through a video wall controller.',
-  'Abhilfe: Bildwiederholrate auf {0} Hz stellen, dann „Erneut versuchen“.': 'Fix: set the refresh rate to {0} Hz, then click “Try again”.',
+  'Signal instabil, Ausgabe angehalten': 'Signal unstable, output paused',
+  'Auf 30 Hz stellen, dann erneut versuchen.': 'Set to 30 Hz, then try again.',
+  'Kabel und Controller prüfen, dann erneut versuchen.': 'Check cable and controller, then try again.',
+  'Der Bildschirm meldet sich ständig neu an, meist bei 4K mit 60 Hz über den Videowand-Controller.': 'The display keeps reconnecting, usually with 4K at 60 Hz through the video wall controller.',
   'Systemeinstellungen → Bildschirme → Bildwiederholrate': 'System Settings → Displays → Refresh rate',
   'Einstellungen → System → Anzeige → Erweiterte Anzeige → Bildwiederholfrequenz': 'Settings → System → Display → Advanced display → Refresh rate',
   'Erneut versuchen': 'Try again', 'Schließen': 'Close',
@@ -680,7 +680,7 @@ const EN = {
   'Geplante Position als Standort vorgegeben (± {0} cm)': 'Planned position set as location (± {0} cm)',
   'Gestrichelt: geplant, noch nicht kalibriert': 'Dashed: planned, not calibrated yet',
   'Gestrichelt: Planung zum Vergleich': 'Dashed: plan for comparison',
-  'Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf {0} Hz stellen und gleich noch einmal versuchen.': 'A display keeps reconnecting. Set its refresh rate to {0} Hz and try again in a moment.',
+  'Signal instabil. Auf {0} Hz stellen und gleich erneut versuchen.': 'Signal unstable. Set to {0} Hz and try again in a moment.',
   // ---- Licht (DMX)
   'Licht': 'Lights',
   'Steuert Leuchten per DMX passend zum Video: Jede Leuchte nimmt die Farbe aus einem Bereich des Bilds, Tube PIX je Pixel entlang einer Linie. Gesendet wird per Art-Net oder sACN an ein Netzwerk-Interface wie den ENTTEC ODE, dessen DMX-Ausgang an das Ape Labs Connect geht.': 'Controls lights via DMX to match the video: each light takes its colour from an area of the image, Tube PIX per pixel along a line. Sent via Art-Net or sACN to a network interface such as the ENTTEC ODE, whose DMX output goes to the Ape Labs Connect.',
