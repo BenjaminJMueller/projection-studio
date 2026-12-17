@@ -929,6 +929,20 @@ await outWin.waitForFunction(() => /testvideo2/.test(window.__out.video.currentS
   .catch(() => errors.push('error: Playlist wechselt nicht zum zweiten Video'));
 await win.waitForTimeout(400);
 await win.screenshot({ path: path.join(outDir, '08c-playlist.png') });
+// Zeitleiste: zurück an den Anfang des ersten Videos ziehen, Ausgabe muss mitspringen
+await win.evaluate(() => {
+  const rg = document.getElementById('timeline');
+  rg.value = '0.5';
+  rg.dispatchEvent(new Event('input', { bubbles: true }));
+  rg.dispatchEvent(new Event('change', { bubbles: true }));
+});
+const tlPos = await win.evaluate(() => { const p = window.__app.S.play; return p.playing ? (Date.now() - p.startedAt) / 1000 : p.pausedAt; });
+if (!(tlPos >= 0.4 && tlPos < 2)) errors.push(`error: Zeitleiste setzt die Position nicht (${tlPos})`);
+await outWin.waitForFunction(() => /testvideo\.mp4/.test(window.__out.video.currentSrc) && window.__out.video.currentTime < 2.5, null, { timeout: 10000 })
+  .catch(() => errors.push('error: Ausgabe springt nicht mit der Zeitleiste'));
+await win.waitForTimeout(300);
+await win.evaluate(() => document.getElementById('timeline')?.closest('.group')?.scrollIntoView({ block: 'center' }));
+await win.locator('#timeline').locator('xpath=ancestor::div[contains(@class,"group")][1]').screenshot({ path: path.join(outDir, '08d-zeitleiste.png') }).catch(() => {});
 // Bildrate begrenzen
 await win.evaluate(() => { window.__app.S.project.playback.fps = 12; window.__app.refresh(); });
 await win.waitForTimeout(4500);

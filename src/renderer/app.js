@@ -1900,12 +1900,60 @@ function renderTransport() {
 
 let playTicker = null;
 function tickPlayPos() {
-  const o = document.getElementById('playPos');
-  if (o) o.textContent = posText();
+  showTimeline(targetTime(S.play, total()));
   const ci = currentIndex();
   document.querySelectorAll('#playlist .pl-row').forEach((r, i) => r.classList.toggle('cur', i === ci));
 }
-const posText = () => `${fmtTime(targetTime(S.play, total()))} / ${fmtTime(total())}`;
+
+// Zeitleiste: läuft über die ganze Liste (gemeinsame Uhr), feine Striche markieren die Videowechsel.
+// Beim Ziehen geht der Zustand nur gedrosselt an die Ausgänge (ganzes Projekt per IPC), beim Loslassen sofort.
+const scrub = { on: false, last: 0, timer: 0 };
+const SCRUB_MS = 120;
+function showTimeline(t) {
+  const rg = document.getElementById('timeline');
+  if (!rg) return;
+  const tt = total();
+  if (!scrub.on) { rg.value = String(t); rg.style.setProperty('--p', `${tt > 0 ? (t / tt) * 100 : 0}%`); }
+  const a = document.getElementById('tlPos'), b = document.getElementById('tlLeft');
+  if (a) a.textContent = fmtTime(t);
+  if (b) b.textContent = `−${fmtTime(Math.max(0, tt - t))}`;
+}
+function seekTo(t, final) {
+  const tt = total();
+  if (!(tt > 0)) return;
+  S.play = seekState(S.play, Math.min(Math.max(0, t), tt));
+  showTimeline(t);
+  const ci = currentIndex();
+  document.querySelectorAll('#playlist .pl-row').forEach((r, i) => r.classList.toggle('cur', i === ci));
+  clearTimeout(scrub.timer);
+  const send = () => { scrub.last = performance.now(); broadcast(); if (A().enabled) syncAudio(); };
+  if (final || performance.now() - scrub.last >= SCRUB_MS) send();
+  else scrub.timer = setTimeout(send, SCRUB_MS);
+}
+function timeline() {
+  const tt = total(), t = targetTime(S.play, tt);
+  const rg = el('input', { type: 'range', id: 'timeline', min: 0, max: tt || 1, step: 'any', value: t, disabled: !(tt > 0),
+    style: `--p:${tt > 0 ? (t / tt) * 100 : 0}%`, 'aria-label': 'Zeitleiste',
+    oninput: (e) => { const v = Number(e.target.value); scrub.on = true; e.target.style.setProperty('--p', `${(v / tt) * 100}%`); seekTo(v, false); },
+    onchange: (e) => { scrub.on = false; seekTo(Number(e.target.value), true); } });
+  rg.addEventListener('pointerdown', () => { scrub.on = true; });
+  rg.addEventListener('pointerup', () => { scrub.on = false; });
+  // Pfeiltasten: 5 s, mit ⇧ 30 s (statt 1 % der Länge)
+  rg.addEventListener('keydown', (e) => {
+    if (e.key === ' ') { e.preventDefault(); return togglePlay(); }
+    const d = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
+    if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    seekTo(targetTime(S.play, tt) + d * (e.shiftKey ? 30 : 5), true);
+  });
+  const list = items();
+  const marks = [];
+  if (tt > 0) for (let i = 1; i < list.length; i++) if (list[i].duration > 0 && !list[i].error) marks.push(el('i', { style: `left:${(startOf(list, i) / tt) * 100}%` }));
+  return el('div', { class: 'r timeline' },
+    el('span', { class: 'tl-time', id: 'tlPos' }, fmtTime(t)),
+    el('div', { class: 'slider' }, rg, marks.length ? el('div', { class: 'tl-marks', 'aria-hidden': 'true' }, ...marks) : null),
+    el('span', { class: 'tl-time', id: 'tlLeft' }, `−${fmtTime(Math.max(0, tt - t))}`));
+}
 
 function playlistRow(it, i, ci) {
   const sub = it.error ? 'Lässt sich nicht abspielen' : it.duration == null ? 'Lädt …' : `${it.width} × ${it.height} · ${fmtTime(it.duration)}`;
@@ -1959,8 +2007,8 @@ function playbackGroup() {
           el('button', { class: 'btn primary', id: 'btnPlay', style: 'min-width:92px', onclick: togglePlay }, ic(S.play.playing ? 'pause' : 'play', 14), S.play.playing ? 'Pause' : 'Abspielen'),
           list.length > 1 ? iconBtn('prev', 'Vorheriges Video', () => step(-1)) : null,
           list.length > 1 ? iconBtn('next', 'Nächstes Video', () => step(1)) : null,
-          iconBtn('restart', 'Von vorn', () => setPlay('restart'))),
-        el('div', { class: 'ctl' }, el('span', { class: 'muted', id: 'playPos' }, posText()))),
+          iconBtn('restart', 'Von vorn', () => setPlay('restart')))),
+      timeline(),
       r('Abbildung', select([['uv', 'Modell-UV'], ['top', 'Draufsicht']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
         { tip: 'Draufsicht legt das Video wie von oben gesehen über den Grundriss, Norden oben. Modell-UV nutzt die Texturkoordinaten aus dem 3D-Modell.' }),
       r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
