@@ -227,9 +227,10 @@ kbd {
 .dalert .status { margin: 0; background: var(--bg-side); box-shadow: var(--shadow), inset 0 0 0 0.5px var(--line); }
 .dalert .head { align-items: flex-start; }
 .dalert .head > div:nth-child(2) { flex: 1; min-width: 0; }
-.dalert .head span + span { margin-top: 4px; }
+.dalert .ttl { display: flex; align-items: center; gap: 6px; }
+.dalert .head > div:nth-child(2) > span { display: block; margin-top: 2px; }
 .dalert .dname { color: var(--text); }
-.dalert .acts { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.dalert .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 @media (prefers-color-scheme: light) { .dalert .status { background: #fff; } }
 
 /* ---------- Werkzeugleiste (zugleich Fenstertitel) ---------- */

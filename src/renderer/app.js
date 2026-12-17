@@ -848,16 +848,14 @@ async function displaysChangedOnce() {
   refresh();
 }
 
-/** Hinweis: ein Bildschirm meldet sich ständig neu an (meist 60 Hz über den Videowand-Controller). Bleibt stehen, bis er geschlossen wird. */
+/** Hinweis: ein Bildschirm meldet sich ständig neu an (meist 60 Hz über den Videowand-Controller). Kurz, Einzelheiten im Info-Knopf. Bleibt stehen, bis er geschlossen wird. */
 function displayAlertText(info) {
   const mac = api.platform === 'darwin';
   const where = mac ? 'Systemeinstellungen → Bildschirme → Bildwiederholrate' : 'Einstellungen → System → Anzeige → Erweiterte Anzeige → Bildwiederholfrequenz';
   return {
-    title: 'Bildschirmsignal instabil, Ausgabe angehalten',
-    body: info.hz && info.hz > 30
-      ? tr(`Der Bildschirm meldet sich ständig neu an. Bei ${info.hz} Hz ist das Signal zu viel für die Verbindung, oft bei 4K über einen Videowand-Controller.`)
-      : tr('Der Bildschirm meldet sich ständig neu an. Meist ist das Signal zu viel für die Verbindung, oft bei 4K mit 60 Hz über einen Videowand-Controller.'),
-    fix: `${tr('Abhilfe: Bildwiederholrate auf 30 Hz stellen, dann „Erneut versuchen“.')} ${tr(where)}`,
+    title: 'Signal instabil, Ausgabe angehalten',
+    fix: !info.hz || info.hz > 30 ? 'Auf 30 Hz stellen, dann erneut versuchen.' : 'Kabel und Controller prüfen, dann erneut versuchen.',
+    tip: `${tr('Der Bildschirm meldet sich ständig neu an, meist bei 4K mit 60 Hz über den Videowand-Controller.')} ${tr(where)}`,
   };
 }
 function renderDisplayAlert() {
@@ -868,11 +866,13 @@ function renderDisplayAlert() {
   const t = displayAlertText(list[0]);
   const names = list.map((x) => x.label).filter(Boolean).join(', ');
   box.replaceChildren(el('div', { class: 'status warn' }, el('div', { class: 'head' }, el('div', { class: 'ic-wrap', html: icon('alert', 16) }),
-    el('div', {}, el('b', {}, tr(t.title)), names ? el('span', { class: 'dname' }, names) : null, el('span', {}, t.body), el('span', {}, t.fix)),
-    el('div', { class: 'acts' },
-      el('button', { class: 'btn', id: 'btnDisplayRetry', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); toggleOutputs(true); } }, 'Erneut versuchen'),
-      el('button', { class: 'btn', id: 'btnDisplayGuardOff', 'data-tip': 'Ausgänge bleiben offen, auch wenn sich der Bildschirm oft neu anmeldet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.', onclick: () => setDisplayGuard(false, true) }, 'Nicht mehr warnen'),
-      el('button', { class: 'btn', id: 'btnDisplayAlertClose', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); } }, 'Schließen')))));
+    el('div', {},
+      el('div', { class: 'ttl' }, el('b', {}, tr(t.title)), infoBtn(t.tip)),
+      el('span', {}, names ? `${names}: ${tr(t.fix)}` : tr(t.fix)),
+      el('div', { class: 'acts' },
+        el('button', { class: 'btn', id: 'btnDisplayRetry', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); toggleOutputs(true); } }, 'Erneut versuchen'),
+        el('button', { class: 'btn', id: 'btnDisplayGuardOff', 'data-tip': 'Ausgänge bleiben offen, auch wenn sich der Bildschirm oft neu anmeldet. Wieder einschalten unter „Ausgabe“ → „Signal überwachen“.', onclick: () => setDisplayGuard(false, true) }, 'Nicht mehr warnen'),
+        el('button', { class: 'btn', id: 'btnDisplayAlertClose', onclick: () => { S.unstableDisplays.clear(); renderDisplayAlert(); } }, 'Schließen'))))));
   box.classList.remove('hidden');
 }
 /** Überwachung an/aus (gilt für diesen Rechner, nicht für das Projekt). Beim Ausschalten angehaltene Ausgänge wieder öffnen. */
@@ -1768,7 +1768,7 @@ function renderOutput() {
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
       r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { tip: 'Überblendung und eigene Masken' }),
-      r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { tip: 'Meldet sich ein Bildschirm ständig neu an (meist 60 Hz über den Videowand-Controller), hält die App die Ausgabe dort an und zeigt eine Warnung, damit Dock und Menüleiste nicht flackern. Ausschalten, wenn die Warnung kommt, obwohl das Bild in Ordnung ist. Gilt für diesen Rechner.' }),
+      r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { tip: 'Hält die Ausgabe an, wenn sich ein Bildschirm mit Ausgang ständig neu anmeldet, damit Dock und Menüleiste nicht flackern. Gilt für diesen Rechner.' }),
       r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model && !S.model.wallTriangles ? 'Keine Wände im Modell erkannt' : null, tip: 'Senkrechte Flächen des Modells (Wände, Seiten der Bögen) bleiben in allen Testbildern und im Video schwarz. Wirkt auch ohne Masken und im Export für TouchDesigner. Die Kalibrierung bleibt unverändert.' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos auf dem Modell ab, über alle Projektoren mit Überblendung und Masken. Mehrere Videos laufen nacheinander, die Reihenfolge lässt sich durch Ziehen ändern. Alle Ausgänge laufen synchron.')),
@@ -2174,7 +2174,7 @@ async function toggleOutputs(force) {
   renderDisplayAlert();
   let unstable = 0;
   for (const o of assigned) { const r = await api.openOutput(o.displayId, o.id); if (r?.error === 'unstable') unstable++; }
-  if (unstable) toast('Bildschirm meldet sich gerade ständig neu an. Bildwiederholrate auf 30 Hz stellen und gleich noch einmal versuchen.');
+  if (unstable) toast('Signal instabil. Auf 30 Hz stellen und gleich erneut versuchen.');
   await syncOpenOutputs();
   refresh();
   setTimeout(() => { broadcast(); }, 800);

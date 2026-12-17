@@ -12,7 +12,7 @@ import { tr, setLang, getLang, LANGS } from '../shared/i18n.js';
 import { macWarpScript, warpLanded } from './cursor.js';
 import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage } from './measureServer.js';
 import { startMaster, startClient } from './cluster.js';
-import { createDisplayGuard, relevantMetrics, sameRect } from './displayGuard.js';
+import { countsEvent, createDisplayGuard, relevantMetrics, sameRect } from './displayGuard.js';
 import { isProjectFile, projectFileFromArgs } from '../shared/projectFile.js';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -183,6 +183,7 @@ function openOutput(displayId, outputName) {
 }
 
 function closeOutput(displayId) {
+  if (outputWins.has(displayId)) lastOutputAt = Date.now();
   const w = outputWins.get(displayId);
   if (w && !w.isDestroyed()) w.close();
   outputWins.delete(displayId);
@@ -203,6 +204,7 @@ async function setDisplayGuardOn(on) {
   await fs.writeFile(settingsFile(), JSON.stringify(s)).catch(() => {});
   return displayGuardOn;
 }
+let lastOutputAt = 0; // wann zuletzt ein Ausgabefenster geschlossen wurde
 let displaysTimer = null;
 let displaysFirst = 0;
 let calmTimer = null;
@@ -222,9 +224,10 @@ function scheduleDisplaysChanged() {
   clearTimeout(displaysTimer);
   displaysTimer = setTimeout(sendDisplaysChanged, now - displaysFirst > 2000 ? 0 : 400);
 }
-function displayEvent(id) {
+function displayEvent(id, kind, outputIds = [...outputWins.keys()]) {
+  // ohne offene Ausgänge nichts zählen: dann kann nichts flackern, und eine Warnung wäre nur störend
+  if (!displayGuardOn || !countsEvent({ kind, id, outputIds, lastOutputAt })) { scheduleDisplaysChanged(); return 'ok'; }
   const r = displayGuard.note(id);
-  if (!displayGuardOn) { scheduleDisplaysChanged(); return 'ok'; }
   if (r === 'unstable') {
     const d = screen.getAllDisplays().find((x) => x.id === id);
     // Vollbild auf diesem Bildschirm beenden, damit die App bedienbar bleibt
@@ -561,17 +564,18 @@ app.whenReady().then(async () => {
   createMainWindow();
   // Eine Update-Prüfung beim Start (höchstens alle 24 h), danach keine Abfragen im Hintergrund.
   setTimeout(() => checkForUpdates(mainWin, false), 8000);
-  screen.on('display-added', (_e, d) => displayEvent(d.id));
+  screen.on('display-added', (_e, d) => displayEvent(d.id, 'added'));
   screen.on('display-removed', (_e, d) => {
+    const before = [...outputWins.keys()];
     // Ausgabefenster sofort schließen, sonst schiebt macOS es als schwarzes Vollbild auf den Hauptbildschirm
     closeOutput(d.id);
-    displayEvent(d.id);
+    displayEvent(d.id, 'removed', before);
   });
   screen.on('display-metrics-changed', (_e, d, changed) => {
     // workArea allein ändert sich, wenn Dock oder Menüleiste ein- oder ausgeblendet werden (auch durch das eigene Vollbild).
     // Darauf nicht reagieren, sonst schaukelt sich das zur Schleife auf.
     if (!relevantMetrics(changed)) return;
-    if (displayEvent(d.id) === 'ok') refitOutput(d.id);
+    if (displayEvent(d.id, 'metrics') === 'ok') refitOutput(d.id);
   });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
