@@ -270,7 +270,7 @@ const EN = {
   '{0} Videos': '{0} videos',
   'Aus der Liste entfernen': 'Remove from list',
   'Lässt sich nicht abspielen': 'Cannot be played',
-  'Vorheriges Video': 'Previous video',
+  'Vorheriges Video': 'Previous video', 'Zeitleiste': 'Timeline',
   'Nächstes Video': 'Next video',
   'Liste wiederholen': 'Repeat list',
   'Bildrate': 'Frame rate',
