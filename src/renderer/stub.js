@@ -1,3 +1,5 @@
+import { probeMedia } from '../shared/mediainfo.js';
+
 // Ersatz für window.api, wenn die Oberfläche ohne Electron im Browser läuft
 // (Design-Vorschau, automatisierte Tests). Dateien werden per fetch gelesen.
 export function makeBrowserStub() {
@@ -31,6 +33,12 @@ export function makeBrowserStub() {
     },
     writeFile: async (p, d) => { mem.set(p, d); return true; },
     exists: async (p) => mem.has(p),
+    probeMedia: async (p) => {
+      const r = await fetch(p).catch(() => null);
+      if (!r?.ok) return null;
+      const b = new Uint8Array(await r.arrayBuffer());
+      return probeMedia(async (o, n) => b.subarray(o, o + n), b.length);
+    },
     openDialog: async () => null,
     saveDialog: async () => null,
     paths: async () => ({ userData: '/__mem', documents: '/__mem', examples: '../../examples', td: '../../td' }),

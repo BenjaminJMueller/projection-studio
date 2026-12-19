@@ -883,6 +883,17 @@ await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '08b-wiedergabe.png') });
 console.log('Leistung (Werkzeugleiste):', await win.evaluate(() => document.getElementById('fpsBadge')?.textContent));
 console.log('Video läuft:', { t1: +t1.toFixed(2), t2: +t2.toFixed(2) });
+// Medien-Infos: Codec in der Playlist, Einblendung über der 3D-Ansicht mit Bildrate je Ausgang
+{
+  const ok = await win.waitForFunction(() => /H\.264 · 1280 × 720/.test(document.querySelector('#playlist .pl-row .sub')?.textContent || ''), null, { timeout: 10000 }).then(() => true, () => false);
+  if (!ok) errors.push('error: Codec fehlt in der Playlist');
+  await win.click('#swMediaHud');
+  await win.waitForFunction(() => { const h = document.getElementById('mediaHud'); return !h.hidden && /H\.264 High/.test(h.textContent) && /Ausgang A: \d+ fps/.test(h.textContent); }, null, { timeout: 8000 })
+    .catch(async () => errors.push(`error: Medien-Infos fehlen: ${await win.evaluate(() => document.getElementById('mediaHud').textContent)}`));
+  await win.screenshot({ path: path.join(outDir, '08e-medien-infos.png') });
+  await win.click('#swMediaHud');
+  if (!(await win.evaluate(() => document.getElementById('mediaHud').hidden))) errors.push('error: Medien-Infos gehen nicht aus');
+}
 // Präzise Synchronisierung: Abweichung zur gemeinsamen Uhr messen, dann 100 ms Verzögerung für HDMI A
 {
   const drift = () => outWin.evaluate(async () => {

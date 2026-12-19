@@ -14,6 +14,7 @@ import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage } from
 import { startMaster, startClient } from './cluster.js';
 import { countsEvent, createDisplayGuard, relevantMetrics, sameRect } from './displayGuard.js';
 import { isProjectFile, projectFileFromArgs } from '../shared/projectFile.js';
+import { probeMedia } from '../shared/mediainfo.js';
 import os from 'node:os';
 import crypto from 'node:crypto';
 
@@ -442,6 +443,24 @@ ipcMain.handle('file:write', async (_e, p, data, encoding) => {
   if (data instanceof Uint8Array || Buffer.isBuffer(data)) await fs.writeFile(p, Buffer.from(data));
   else await fs.writeFile(p, data, encoding || 'utf8');
   return true;
+});
+// Videodatei untersuchen (Container, Codec, Bildrate): liest nur Dateikopf und Inhaltsverzeichnis
+ipcMain.handle('media:probe', async (_e, p) => {
+  let h;
+  try {
+    h = await fs.open(p, 'r');
+    const { size } = await h.stat();
+    const read = async (o, n) => {
+      const b = Buffer.alloc(Math.max(0, Math.min(n, size - o)));
+      const { bytesRead } = await h.read(b, 0, b.length, o);
+      return new Uint8Array(b.buffer, b.byteOffset, bytesRead);
+    };
+    return await probeMedia(read, size);
+  } catch {
+    return null;
+  } finally {
+    await h?.close();
+  }
 });
 ipcMain.handle('file:exists', async (_e, p) => {
   try {
