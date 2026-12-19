@@ -12,6 +12,7 @@ import { stripeRuns, focusValue } from '../shared/graycode.js';
 import { pointState, overlayVisible, drawPointMarker } from '../shared/pointmarks.js';
 import { BlendGPU, paramKey } from '../shared/blendgpu.js';
 import { lensFor } from '../core/lenses.js';
+import { thumbInterval, ema } from '../shared/thumbpace.js';
 
 // Rohe Farbwerte durchreichen: Video, Masken und Testbilder werden 1:1 ausgegeben.
 THREE.ColorManagement.enabled = false;
@@ -29,7 +30,7 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 maskCanvas.style.display = 'none';
 const ov = ovCanvas.getContext('2d');
 
-const st = { thumbs: false, pattern: null, project: null, dark: new Set(), activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
+const st = { thumbs: false, thumbsBig: false, pattern: null, project: null, dark: new Set(), activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
 
 // ---------------- GPU-Zusammensetzung pro Projektor: 3D-Bild -> Feinkorrektur -> Maske
 const rts = new Map(); // projectorId -> WebGLRenderTarget
@@ -318,29 +319,43 @@ function reportPerf() {
   const dropped = q ? q.droppedVideoFrames - perf.dropped0 : 0;
   const playing = st.project?.view.outputMode === 'video' && !!st.play?.playing;
   api.sendOutputEvent({ type: 'stats', outputId, playing, fps: perf.frames / dt, ms: perf.frames ? perf.ms / perf.frames : 0, dropped: playing ? Math.max(0, dropped) : 0 });
+  if (playing && dropped > 0) thumb.calmUntil = now + 4000; // Video verliert Bilder: Vorschau eine Weile drosseln
   perf.frames = 0; perf.ms = 0; perf.since = now; perf.dropped0 = q ? q.droppedVideoFrames : 0;
 }
 
 function drawNow(full = true) {
   const t0 = performance.now();
   drawFrame(full);
-  perf.frames++; perf.ms += performance.now() - t0;
+  const t1 = performance.now();
+  perf.frames++; perf.ms += t1 - t0;
+  // für den Vorschau-Takt: Zeichenzeit und (bei laufendem Zeichnen) Bildabstand mitteln
+  thumb.frameMs = ema(thumb.frameMs, t1 - t0, 0.1);
+  const gap = t0 - thumb.prevDraw;
+  if (gap > 4 && gap < 70) thumb.budgetMs = ema(thumb.budgetMs, gap, 0.05);
+  thumb.prevDraw = t0;
   reportPerf();
   thumbAfterDraw();
 }
 
 // ---------------- Kleine Vorschau fürs Hauptfenster („Ausgänge live“)
-// Höchstens zwei kleine Bilder pro Sekunde und nur, wenn sich etwas geändert hat. Das Bild wird auf der
+// Nur wenn sich etwas geändert hat, und so oft, wie es die Ausgabe hergibt: 10 Bilder/s ohne Last, bis
+// hinunter auf 2 Bilder/s, wenn das Zeichnen knapp wird oder das Video Bilder verliert (thumbpace.js). Das Bild wird auf der
 // GPU aus den fertigen Projektorbildern verkleinert zusammengesetzt (640 px) und ohne Warten
 // zurückgelesen (Pixel-Buffer mit Fence): kein Kopieren des ganzen 4K-Bilds, kein Anhalten der Ausgabe.
 // Das Overlay (Punkte, Rahmen, Testbilder) wird nur dazugenommen, wenn darauf etwas zu sehen ist.
-const THUMB_W = 320, THUMB_GPU_W = 640, THUMB_MS = 500;
-const thumb = { canvas: document.createElement('canvas'), big: document.createElement('canvas'), ovSmall: document.createElement('canvas'), last: -1e9, timer: 0, pending: false, reading: false, rt: null };
+const THUMB_GPU_W = 640;
+const thumb = { canvas: document.createElement('canvas'), big: document.createElement('canvas'), ovSmall: document.createElement('canvas'), last: -1e9, timer: 0, pending: false, reading: false, rt: null,
+  cost: null, frameMs: null, budgetMs: 1000 / 30, prevDraw: -1e9, calmUntil: 0, lastDraw: 0 };
+/** Breite des JPEG: klein für die Seitenleiste, größer, wenn die Vorschau groß angezeigt wird (Retina). */
+const thumbWidth = () => (st.thumbsBig ? 640 : 384);
+function thumbGap() {
+  return thumbInterval({ cost: thumb.cost ?? 0, frameMs: thumb.frameMs ?? 0, budgetMs: thumb.budgetMs, dropping: performance.now() < thumb.calmUntil });
+}
 const comps = []; // zuletzt gezeichnete Projektorbilder: { tex, mask, blend, warp, rect }
 let ovInk = false; // steht gerade etwas im Overlay?
 function thumbAfterDraw() {
   if (!st.thumbs) return;
-  const wait = THUMB_MS - (performance.now() - thumb.last);
+  const wait = thumbGap() - (performance.now() - thumb.last);
   if (wait <= 0 && !thumb.reading) return sendThumb();
   // zu früh: merken. Kommt bis kurz nach der Pause kein Bild mehr (Standbild), einmal nachzeichnen.
   // Bei laufendem Video übernimmt das nächste Bild.
@@ -356,7 +371,8 @@ function thumbCheck() {
 }
 /** Direkt nach drawFrame() im selben Bild aufrufen: setzt die Projektorbilder klein in ein eigenes Render-Target. */
 function sendThumb() {
-  thumb.last = performance.now();
+  const t0 = performance.now();
+  thumb.last = t0;
   thumb.pending = false;
   const Wc = glCanvas.width, Hc = glCanvas.height;
   if (!Wc || !Hc) return;
@@ -395,7 +411,9 @@ function sendThumb() {
   const gl = renderer.getContext();
   const done = renderer.readRenderTargetPixelsAsync(rt, 0, 0, TW, TH, buf);
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); // sonst schlagen andere readPixels-Aufrufe fehl, bis das Lesen fertig ist
+  const syncMs = performance.now() - t0;
   done.then(() => {
+    const t1 = performance.now();
     thumb.reading = false;
     if (!st.thumbs) return;
     // GL-Ursprung unten links: Zeilen umdrehen
@@ -404,7 +422,7 @@ function sendThumb() {
     const big = thumb.big;
     if (big.width !== TW || big.height !== TH) { big.width = TW; big.height = TH; }
     big.getContext('2d', { willReadFrequently: true }).putImageData(img, 0, 0);
-    const c = thumb.canvas, w = THUMB_W, h = Math.max(1, Math.round((THUMB_W * Hc) / Wc));
+    const w = Math.min(TW, thumbWidth()), h = Math.max(1, Math.round((w * Hc) / Wc)), c = thumb.canvas;
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const g = c.getContext('2d', { willReadFrequently: true });
     g.imageSmoothingEnabled = true;
@@ -412,6 +430,7 @@ function sendThumb() {
     g.drawImage(big, 0, 0, w, h);
     if (withOverlay) g.drawImage(thumb.ovSmall, 0, 0, w, h);
     api.sendOutputEvent({ type: 'thumb', outputId, url: c.toDataURL('image/jpeg', 0.72), w: Wc, h: Hc });
+    thumb.cost = ema(thumb.cost, syncMs + performance.now() - t1);
   }, () => { thumb.reading = false; });
 }
 
@@ -662,6 +681,7 @@ api.onStateUpdate(async (msg) => {
     st.activeHandle = msg.activeHandle ?? null;
     st.activePin = msg.activePin ?? null;
     st.thumbs = !!msg.thumbs;
+    st.thumbsBig = !!msg.thumbsBig;
     await ensureModel(msg.modelPath);
     // Überblendung: Tiefenbilder nur bei neuer Kalibrierung, Regler wirken sofort
     if (st.model && st.project.view.showMask) {
@@ -676,6 +696,6 @@ api.onStateUpdate(async (msg) => {
   }
 });
 
-window.__out = { get video() { return video; }, player, st };
+window.__out = { get video() { return video; }, player, st, thumb, thumbGap };
 resize();
 api.sendOutputEvent({ type: 'ready', outputId });

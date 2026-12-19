@@ -303,6 +303,19 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   });
   console.log('Ausgänge live, mittlere Helligkeit Raster:', lum.toFixed(1));
   if (!(lum > 3)) errors.push(`error: Ausgänge-live-Vorschau ist schwarz (${lum.toFixed(1)})`);
+  // Takt passt sich an (10/s ohne Last, bis 2/s unter Last); groß angezeigt kommt ein schärferes Bild
+  console.log('Ausgänge live, Takt:', await outWin.evaluate(() => {
+    const { thumb: t, thumbGap } = window.__out;
+    return { gapMs: thumbGap(), costMs: +(t.cost ?? 0).toFixed(2), frameMs: +(t.frameMs ?? 0).toFixed(2), budgetMs: +t.budgetMs.toFixed(1) };
+  }));
+  await win.click('#outMonitor figure[data-out="A"]');
+  await win.waitForTimeout(1200);
+  t = await thumb();
+  if (t.w !== 640) errors.push(`error: große Ausgänge-live-Vorschau nicht in voller Größe (${t.w})`);
+  await win.click('#outMonitor figure[data-out="A"]');
+  await win.waitForTimeout(1200);
+  t = await thumb();
+  if (t.w !== 384) errors.push(`error: kleine Ausgänge-live-Vorschau hat falsche Größe (${t.w})`);
   await win.click('#tglMonitor');
   await win.waitForTimeout(300);
   t = await thumb();
