@@ -13,6 +13,7 @@ import { paintMask, maskActive } from '../shared/masks.js';
 import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
 import { fileUrl, targetTime, playState, totalDuration, locate, startOf, seekState } from '../shared/playback.js';
+import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediainfo.js';
 import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
 import { createCamcal } from './camcal.js';
@@ -1821,8 +1822,96 @@ metaVideo.addEventListener('error', () => probeDone({ error: true }));
 function updateVideoInfo() {
   const t = total();
   S.videoInfo = items().length ? (t > 0 ? { duration: t } : items().every((it) => it.error) ? { error: true } : null) : null;
+  renderMediaHud();
 }
-function loadVideoMeta() { updateVideoInfo(); probing = null; probeNext(); }
+function loadVideoMeta() { updateVideoInfo(); probing = null; probeNext(); probeCodecs(); }
+
+// ---------- Medien-Infos: Container, Codec, Dekodierung (nur für diese Sitzung, nicht im Projekt gespeichert)
+// Den Dateikopf liest der Hauptprozess (api.probeMedia). Ob in Hardware dekodiert wird, sagt Chromium über
+// mediaCapabilities.decodingInfo: powerEfficient heißt, ein Hardware-Decoder übernimmt diese Datei.
+const media = new Map(); // Pfad -> { info, verdict, pending }
+const announce = new Set(); // neu hinzugefügt: Hinweis zeigen, falls Software
+async function decodeCap(info) {
+  const v = info?.video;
+  if (!v?.codecString || !navigator.mediaCapabilities?.decodingInfo) return null;
+  try {
+    return await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: {
+      contentType: `${v.mime}; codecs="${v.codecString}"`, width: v.width || 1920, height: v.height || 1080,
+      bitrate: Math.round(v.bitrate || info.bitrate || 2e7), framerate: v.fps || 30 } });
+  } catch { return null; }
+}
+async function probeCodec(src) {
+  const m = { pending: true, info: null, verdict: { kind: '', label: '' } };
+  media.set(src, m);
+  m.info = (await api.probeMedia?.(src).catch(() => null)) || null;
+  m.verdict = decodeVerdict(m.info, await decodeCap(m.info));
+  m.pending = false;
+  if (announce.delete(src) && (m.verdict.kind === 'sw' || m.verdict.kind === 'no')) {
+    const name = src.split(/[\\/]/).pop(), c = m.info?.video?.name || '';
+    toast(`${name} · ${c} · ${m.verdict.kind === 'no' ? 'Lässt sich nicht abspielen' : 'Ohne Hardware dekodiert, kann ruckeln. Als H.264 oder HEVC ausgeben.'}`);
+  }
+  if (S.mode === 'output') refresh();
+  renderMediaHud();
+}
+function probeCodecs() { for (const it of items()) if (!media.has(it.src)) probeCodec(it.src); }
+const mediaOf = (it) => media.get(it?.src) || null;
+const fmtSize = (b) => (b >= 1e9 ? `${nf(b / 1e9, 1)} GB` : b >= 1e6 ? `${nf(b / 1e6, 1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+const chromaOf = (v) => [v.bitDepth ? `${v.bitDepth} Bit` : '', v.chroma || ''].filter(Boolean).join(' ');
+/** Zeilen der Medien-Infos (schon übersetzt). */
+function mediaLines(m) {
+  const i = m?.info;
+  if (!i?.container) return [tr(m?.pending ? 'Wird untersucht …' : 'Format nicht erkannt')];
+  const v = i.video, a = i.audio;
+  const L = [`${tr('Container')}: ${i.container}${i.size ? ` · ${fmtSize(i.size)}` : ''}`];
+  if (v) {
+    L.push(`${tr('Video')}: ${[codecLabel(v) + (v.level ? ` ${v.level}` : ''), v.width && `${v.width} × ${v.height}`, fmtFps(v.fps, nf)].filter(Boolean).join(' · ')}`);
+    const more = [chromaOf(v), fmtBitrate(v.bitrate, nf)].filter(Boolean).join(' · ');
+    if (more) L.push(more);
+  }
+  if (a) L.push(`${tr('Ton')}: ${[a.name, a.channels ? `${a.channels} ${tr(a.channels === 1 ? 'Kanal' : 'Kanäle')}` : '', a.sampleRate ? `${nf(a.sampleRate / 1000, a.sampleRate % 1000 ? 1 : 0)} kHz` : ''].filter(Boolean).join(' · ')}`);
+  if (m.verdict.label) L.push(`${tr('Dekodierung')}: ${tr(m.verdict.label)}`);
+  if (m.verdict.kind === 'sw') L.push(tr(['h264', 'hevc'].includes(v?.codec)
+    ? 'Läuft über den Prozessor und kann ruckeln. Dieser Rechner hat für diese Datei keinen Hardware-Decoder, oft wegen 10 Bit, 4:2:2 oder mehr als 4K. Mit 8 Bit und 4:2:0 ausgeben.'
+    : 'Läuft über den Prozessor und kann ruckeln. Als H.264 oder HEVC (8 Bit, 4:2:0) ausgeben, dann dekodiert die Grafik in Hardware.'));
+  if (m.verdict.kind === 'no') L.push(tr('Chromium spielt dieses Format nicht ab. Als H.264 oder HEVC ausgeben.'));
+  return L;
+}
+/** Kleine Marke in der Playlist: HW oder CPU, Details im Tooltip. */
+function decodeTag(m) {
+  const k = m?.verdict?.kind;
+  if (k !== 'hw' && k !== 'sw') return null;
+  return el('span', { class: `pl-dec ${k}`, 'data-tip': mediaLines(m).join('\n'), 'aria-label': tr(m.verdict.label) }, k === 'hw' ? 'HW' : 'CPU');
+}
+
+// Einblendung über der 3D-Ansicht (Wiedergabe → Medien-Infos), Rechner-Einstellung
+let mediaHudOn = false;
+try { mediaHudOn = localStorage.getItem('ps.mediaHud') === '1'; } catch { /* egal */ }
+let hudTimer = 0;
+function setMediaHud(on) {
+  mediaHudOn = on;
+  try { localStorage.setItem('ps.mediaHud', on ? '1' : '0'); } catch { /* egal */ }
+  renderMediaHud();
+}
+function renderMediaHud() {
+  const box = document.getElementById('mediaHud');
+  if (!box) return;
+  const list = items();
+  const show = mediaHudOn && list.length > 0;
+  box.hidden = !show;
+  clearInterval(hudTimer); hudTimer = 0;
+  if (!show) return;
+  hudTimer = setInterval(renderMediaHud, 1000);
+  const tt = total(), t = targetTime(S.play, tt), ci = Math.max(0, currentIndex()), it = list[ci], m = mediaOf(it);
+  const now = Date.now();
+  const outs = Object.values(S.outStats).filter((x) => now - x.at < 5000 && outputsOn()).sort((a, b) => String(a.outputId).localeCompare(String(b.outputId)));
+  const k = m?.verdict?.kind || '';
+  box.replaceChildren(
+    el('b', {}, `${list.length > 1 ? `${ci + 1}/${list.length} · ` : ''}${it.name}`),
+    ...mediaLines(m).slice(0, k === 'sw' || k === 'no' ? -1 : undefined).map((line) => el('div', { class: line.startsWith(`${tr('Dekodierung')}:`) ? `dec ${k}` : '' }, line)),
+    el('div', { class: 'tm' }, `${fmtTime(t)} / ${fmtTime(tt)}`),
+    ...outs.map((x) => el('div', { class: 'out' }, `${tr('Ausgang')} ${x.outputId}: ${Math.round(x.fps)} fps · ${x.droppedSum || 0} ${tr('Bilder verworfen')}`)));
+}
+
 
 async function chooseVideo() {
   const files = await api.openDialog({ title: 'Videos hinzufügen', filters: [{ name: 'Video', extensions: VIDEO_EXT }], properties: ['openFile', 'multiSelections'] });
@@ -1831,6 +1920,7 @@ async function chooseVideo() {
 const itemOf = (file) => ({ src: file, name: file.split(/[\\/]/).pop() });
 function addVideos(files) {
   const wasEmpty = !items().length;
+  files.forEach((f) => announce.add(f));
   items().push(...files.map(itemOf));
   if (wasEmpty) S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
   S.project.view.outputMode = 'video';
@@ -1840,6 +1930,7 @@ function addVideos(files) {
 }
 /** Ein einzelnes Video setzen (ersetzt die Liste). */
 function setVideo(file) {
+  announce.add(file);
   S.project.playback.items = [itemOf(file)];
   S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
   S.project.view.outputMode = 'video';
@@ -1956,11 +2047,14 @@ function timeline() {
 }
 
 function playlistRow(it, i, ci) {
-  const sub = it.error ? 'Lässt sich nicht abspielen' : it.duration == null ? 'Lädt …' : `${it.width} × ${it.height} · ${fmtTime(it.duration)}`;
+  const m = mediaOf(it), codec = m?.info?.video?.name;
+  const sub = it.error ? (codec && m.verdict.kind === 'no' ? `${codec} · ${tr('Lässt sich nicht abspielen')}` : 'Lässt sich nicht abspielen')
+    : it.duration == null ? 'Lädt …' : [codec, `${it.width} × ${it.height}`, fmtTime(it.duration)].filter(Boolean).join(' · ');
   const row = el('div', { class: `pl-row ${i === ci ? 'cur' : ''} ${it.error ? 'bad' : ''}`, draggable: 'true', 'data-i': i },
     el('span', { class: 'grip', 'aria-hidden': 'true', html: icon('grip', 14) }),
     el('span', { class: 'pl-n' }, String(i + 1)),
     el('button', { class: 'pl-name', 'data-tip': it.src, onclick: () => jumpTo(i) }, el('b', {}, it.name), el('span', { class: 'sub' }, sub)),
+    decodeTag(m) || el('span'),
     el('button', { class: 'icon-btn', 'data-tip': 'Aus der Liste entfernen', 'aria-label': 'Aus der Liste entfernen', onclick: () => removeVideo(i), html: icon('close', 14) }));
   row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-pl', String(i)); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
   row.addEventListener('dragend', () => row.classList.remove('dragging'));
@@ -2016,6 +2110,8 @@ function playbackGroup() {
       r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { pb.loop = v; S.play = { ...S.play, loop: v }; markDirty(); refresh(); })),
       r('Bildrate', select(FPS_CHOICES.map((f) => [f, f ? `${f} fps` : 'Wie Video']), pb.fps || 0, (v) => { pb.fps = Number(v); markDirty(); refresh(); }),
         { tip: 'Höchstens so viele Bilder pro Sekunde ausgeben. „Wie Video“ zeichnet jedes Videobild. Eine niedrigere Rate entlastet die Grafikkarte, z. B. 25 fps für Material mit 50 fps.' }),
+      r('Medien-Infos einblenden', switchCtl(mediaHudOn, (v) => setMediaHud(v), { id: 'swMediaHud' }),
+        { tip: 'Zeigt über der 3D-Ansicht Codec, Auflösung, Bildrate, Datenrate und ob das Video in Hardware dekodiert wird, dazu je Ausgang Bildrate und verworfene Bilder. Gilt für diesen Rechner.' }),
       r('Präzise Synchronisierung', switchCtl(!!pb.precise, (v) => { pb.precise = v; markDirty(); refresh(); }, { id: 'swPrecise' }),
         { tip: 'Misst bei jedem Videobild, wann es wirklich auf dem Bildschirm erscheint, und gleicht die Ausgänge darauf ab. Wichtig bei mehreren Rechnern. Kostet kaum Rechenzeit. Pro Ausgang lässt sich eine Verzögerung einstellen, z. B. wenn ein Projektor langsamer ist.' }),
       ...(pb.precise ? S.project.outputs.filter((o) => !o.solo).map((o) => r(`Verzögerung ${o.name}`,
@@ -2233,7 +2329,7 @@ api.onOutputEvent((msg) => {
   if (msg.type === 'ready') { broadcast(); return; }
   if (msg.type === 'patternShown') return camcal.onShown(msg);
   if (msg.type === 'key') return handleKey(msg);
-  if (msg.type === 'stats') { S.outStats[msg.outputId] = { ...msg, at: Date.now() }; return showOutStats(); }
+  if (msg.type === 'stats') { S.outStats[msg.outputId] = { ...msg, at: Date.now(), droppedSum: (S.outStats[msg.outputId]?.droppedSum || 0) + (msg.dropped || 0) }; return showOutStats(); }
   if (msg.type === 'thumb') { S.thumbs[msg.outputId] = { url: msg.url, w: msg.w, h: msg.h, at: Date.now() }; return renderMonitor(); }
   if (msg.type === 'pointer') {
     // Klick/Ziehen auf einem Projektor-Ausgang

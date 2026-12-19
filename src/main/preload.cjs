@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   readFile: (p, encoding) => ipcRenderer.invoke('file:read', p, encoding),
   writeFile: (p, data, encoding) => ipcRenderer.invoke('file:write', p, data, encoding),
   exists: (p) => ipcRenderer.invoke('file:exists', p),
+  probeMedia: (p) => ipcRenderer.invoke('media:probe', p),
   openDialog: (opts) => ipcRenderer.invoke('dialog:open', opts),
   saveDialog: (opts) => ipcRenderer.invoke('dialog:save', opts),
   pendingProject: () => ipcRenderer.invoke('project:pending'),
