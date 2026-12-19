@@ -2191,6 +2191,7 @@ function broadcast() {
       activePin: S.activePin,
       lang: getLang(),
       thumbs: monitorWanted(),
+      thumbsBig: monitorBig,
       modelPath: S.project.model.path,
     });
   });
@@ -2782,6 +2783,7 @@ function renderMonitor() {
       try { localStorage.setItem('kalib.monitorBig', monitorBig ? '1' : '0'); } catch { /* egal */ }
       box.dataset.key = '';
       renderMonitor();
+      broadcast(); // Ausgänge schicken die Vorschau dann in passender Größe
     } },
     el('div', { class: 'frame' }, el('span', { class: 'wait' }, tr('wartet …'))),
     el('figcaption', {}, el('span', {}, o.name || o.id), el('span', {})))));
