@@ -106,7 +106,7 @@ Under *Planning* you can set a projector's position (X, Y, Z in meters), directi
 
 For each projector you set points that mark the same spot in the model and in the room. The possible points, i.e. corners and ridges of the model where a click snaps, are shown in the 3D view as small white dots. Hold Alt to pick a free spot instead.
 
-For one point: click a corner in the model. With *Mouse follows* on (mouse icon at the top right of the 3D view, or the switch on the right), the pointer then jumps to the new point on the right projector, also through a video wall controller. Drag the crosshair onto the same corner in the room there, fine-tune with the arrow keys (1 px, with ⇧ 10 px, with Alt 0.25 px). The point can also be moved in the preview on the right.
+For one point: click a corner in the model. With *Mouse follows* on (mouse icon at the top right of the 3D view, or the switch on the right), the pointer then jumps to the new point on the right projector, also through a video wall controller. The same happens when you click an existing point in the 3D view; clicking a point in the list on the right only selects it, the pointer stays where it is. Drag the crosshair onto the same corner in the room there, fine-tune with the arrow keys (1 px, with ⇧ 10 px, with Alt 0.25 px). The point can also be moved in the preview on the right.
 
 Four points give a first solution, six points spread well over the image are ideal. The projection then appears in colour on the model and as an edge image on the projector, so the result can be checked directly. Points that do not fit are marked red or orange. Dashed blue circles suggest places for further points.
 

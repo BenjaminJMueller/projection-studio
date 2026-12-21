@@ -1363,7 +1363,7 @@ function renderCalibrate() {
   const errs = new Map((s?.errors || []).map((e) => [e.id, e.error]));
   const rows = p.points.map((pt) => {
     const e = errs.get(pt.id);
-    return el('div', { class: `r ${pt.id === S.activePointId ? 'active' : ''} ${pt.enabled ? '' : 'off'}`, onclick: () => { selectPoint(pt.id); mouseToPointSoon(pt); } },
+    return el('div', { class: `r ${pt.id === S.activePointId ? 'active' : ''} ${pt.enabled ? '' : 'off'}`, onclick: () => selectPoint(pt.id) },  // nur auswählen: die Maus springt nur beim Klick in der 3D-Ansicht mit
       el('span', { class: 'pid' }, String(pt.id)),
       el('span', { class: 'nm' }, `Punkt ${pt.id}`, pt.snapped ? null : el('span', { class: 'sub' }, 'Freie Stelle, nicht eingerastet')),
       el('span', { class: 'err' }, e != null && pt.enabled ? [e >= 3 ? el('i', { class: errClass(e) }) : null, `${nf(e)} px`] : ''),
