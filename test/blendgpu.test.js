@@ -126,3 +126,17 @@ test('Schwarzwert-Ausgleich: Panel aus Bildmodus und digitalem Zoom', () => {
   assert.ok(Math.abs(panelRect(mk(0.48 * 1.3), null, 5).center[1]) <= r.half[1] - 1 + 1e-9);
   assert.deepEqual(panelRect({ lens: 'standard-offset', resolution: [1920, 1080] }, null), { half: [1, 1], center: [0, 0] });
 });
+
+test('Schwarzwert-Ausgleich: Fläche von Hand ersetzt die Erkennung', () => {
+  const p = { lens: 'epson-eb535w-1080p', imageMode: 'native', resolution: [1920, 1080], solution: { f: 0.32 * 1920, width: 1920, height: 1080 } };
+  const auto = panelRect(p, null, -1.2);
+  const man = panelRect(p, null, -1.2, 1.5);
+  assert.ok(Math.abs(auto.half[0] - 1280 / 1920) < 0.005);
+  assert.ok(Math.abs(man.half[0] - 1) < 0.005 && man.half[1] > 1.1);
+  assert.deepEqual(panelRect({ lens: 'standard-offset', resolution: [1920, 1080] }, null, null, 1.2).half, [1.2, 1.2]);
+  const b = { ...newProject().blend, black: true };
+  const k = blackKey(b);
+  b.blackPanel = 1.2;
+  assert.notEqual(blackKey(b), k);
+  assert.equal(migrateProject({}).blend.blackPanel, null);
+});

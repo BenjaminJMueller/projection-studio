@@ -44,7 +44,7 @@ export const BLACK_DEFAULTS = { black: false, blackValue: 0.003, blackSoft: 0.3,
 export const blackOn = (b) => !!b?.black && (b.blackValue ?? BLACK_DEFAULTS.blackValue) > 0;
 /** Schlüssel für die Regler des Schwarzwert-Ausgleichs (die Überblendmaske hängt nicht daran). */
 export function blackKey(b = {}) {
-  return blackOn(b) ? JSON.stringify([b.blackValue ?? BLACK_DEFAULTS.blackValue, b.blackSoft ?? BLACK_DEFAULTS.blackSoft, b.blackLevel ?? BLACK_DEFAULTS.blackLevel, b.auto, b.priority, b.width]) : '';
+  return blackOn(b) ? JSON.stringify([b.blackValue ?? BLACK_DEFAULTS.blackValue, b.blackSoft ?? BLACK_DEFAULTS.blackSoft, b.blackLevel ?? BLACK_DEFAULTS.blackLevel, b.blackPanel ?? null, b.auto, b.priority, b.width]) : '';
 }
 /** Anhebung (linear, 0..1) aus Restlicht-Anteil k und fehlendem Restlicht relativ zum eigenen: k / (1 − k) · Anteil. */
 export const blackGain = (k) => { const v = Math.min(0.2, Math.max(0, k)); return v / (1 - v); };
@@ -307,6 +307,7 @@ export class BlendGPU {
     this.scene = new THREE.Scene();
     this.cam = new THREE.PerspectiveCamera();
     this.eref = null; // Referenzhelligkeit, null = noch nicht bestimmt
+    this.axisY = []; // Lage der optischen Achse je Projektor (normierte Bildkoordinate y)
     this.bref = null; // hellstes Restlicht (Schwarzwert-Ausgleich), null = noch nicht bestimmt
     this.hideWalls = false;
     this.atlas = null; // { canvas, tex } eigene Masken aller Projektoren
@@ -358,6 +359,13 @@ export class BlendGPU {
       u.uSoft.value = Math.min(1, Math.max(0, b.blackSoft ?? BLACK_DEFAULTS.blackSoft));
       u.uBlackRef.value = level * (this.bref ?? 0);
       u.uBlackGain.value = blackGain(b.blackValue ?? BLACK_DEFAULTS.blackValue);
+      // Fläche, von der das Restlicht kommt: erkannt oder von Hand (wirkt sofort, ohne neue Tiefenbilder)
+      this.projs.forEach((p, i) => {
+        const q = project.projectors.find((x) => x.id === p.id);
+        if (!q) return;
+        const pan = panelRect(q, project, this.axisY[i], b.blackPanel);
+        u[`uPan${i}`].value.set(pan.half[0], pan.half[1], pan.center[0], pan.center[1]);
+      });
     }
     return this.projs;
   }
@@ -414,6 +422,7 @@ export class BlendGPU {
     this._dispose();
     this.eref = null;
     this.bref = null;
+    this.axisY = [];
     const model = this.model;
     const projs = model ? blendProjectors(project) : [];
     this.projs = projs.map((p) => ({ id: p.id, solution: p.solution }));
@@ -465,8 +474,8 @@ export class BlendGPU {
       uniforms[`uVis${i}`] = { value: new THREE.Vector2(vis[0], vis[1]) };
       // Panel (Restlicht bei Schwarz): halbe Größe und Mitte, siehe panelRect
       const ax = new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize().add(new THREE.Vector3(...s.center)).applyMatrix4(uniforms[`uVP${i}`].value);
-      const pan = panelRect(p, project, ax.y);
-      uniforms[`uPan${i}`] = { value: new THREE.Vector4(pan.half[0], pan.half[1], pan.center[0], pan.center[1]) };
+      this.axisY[i] = ax.y;
+      uniforms[`uPan${i}`] = { value: new THREE.Vector4(1, 1, 0, 0) };
       // optische Achse in Welt = 3. Zeile von R
       uniforms[`uAx${i}`] = { value: new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize() };
       uniforms[`uCol${i}`] = { value: new THREE.Color(p.color || '#ffffff') };

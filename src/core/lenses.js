@@ -207,20 +207,23 @@ function specOf(p, project) {
  *    weiter ganz. Erkennbar am kalibrierten Wurfverhältnis: Das Objektiv ist fest, also ist
  *    Panelbreite / Signalbreite = gemessenes Wurfverhältnis / Wurfverhältnis des Panels.
  * Rückgabe in normierten Bildkoordinaten des Signals (−1..1, y nach oben): { half: [x, y], center: [x, y] }.
- * axisY: Lage der optischen Achse in diesen Koordinaten (aus der Kalibrierung). Sie liegt fest zum Panel und
+ * manual ersetzt die Erkennung der Breite. axisY: Lage der optischen Achse in diesen Koordinaten (aus der Kalibrierung). Sie liegt fest zum Panel und
  * verrät bei digitalem Zoom, wohin das Bild auf dem Panel geschoben ist.
  */
-export function panelRect(p, project, axisY = null) {
+export function panelRect(p, project, axisY = null, manual = null) {
   const vis = lensFor(p, project).visible || [1, 1];
   const spec = specOf(p, project);
   const s = p.solution;
   const [W, H] = s?.width ? [s.width, s.height] : p.resolution || [1920, 1080];
-  if (!spec?.native) return { half: [...vis], center: [0, 0] };
+  // manual: Panelbreite als Vielfaches der sichtbaren Bildbreite, von Hand eingestellt (null = erkennen)
+  const m = manual > 0 ? Math.max(1, Math.min(2, manual)) : null;
+  if (!spec?.native) return { half: m ? [vis[0] * m, vis[1] * m] : [...vis], center: [0, 0] };
   const [pw, ph] = spec.native;
   const base = lensFromSpec(spec, [W, H], p.imageMode || 'fit').panel;
   let hx = Math.max(base[0], vis[0]);
   let digital = false;
-  if (spec.zoom === 'digital' && s?.f > 0 && spec.throw?.[0] > 0) {
+  if (m) { hx = Math.max(vis[0] * m, vis[0]); digital = hx / base[0] > 1.06; }
+  else if (spec.zoom === 'digital' && s?.f > 0 && spec.throw?.[0] > 0) {
     const z = s.f / W / spec.throw[0] / base[0];
     // Unter 6 % gilt: kein Zoom, Panel genau mittig (die Kalibrierung bestimmt f auf wenige Prozent).
     // Darüber ist das Bild kleiner als das Panel: digitaler Zoom, oder der Projektor zeigt das ganze Signal,
