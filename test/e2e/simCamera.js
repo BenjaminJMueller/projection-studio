@@ -108,3 +108,35 @@ export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, belo
   };
   return src;
 }
+
+/**
+ * Simulierte Kamera mit echter Strecke: das Muster ist erst latency ms nach dem Umschalten zu sehen,
+ * der Übergang dauert rise ms, Bilder kommen im Takt period. Hat tick()/read() wie die echte Kamera,
+ * damit „Schnell messen“ im Gesamttest läuft.
+ */
+export function withLatency(src, { latency = 90, rise = 15, period = 33 } = {}) {
+  const hist = [[-1e9, null]];
+  let next = performance.now(), last = 0;
+  const out = Object.create(src);
+  Object.defineProperty(out, 'pattern', {
+    get: () => hist.at(-1)[1],
+    set: (p) => { const t = performance.now(); hist.push([t + latency, p]); while (hist.length > 2 && hist[1][0] < t - 3000) hist.shift(); },
+  });
+  const at = (t) => { let k = 0; for (let i = 0; i < hist.length; i++) if (hist[i][0] <= t) k = i; return k; };
+  const show = (p) => { src.pattern = p; return src.render(); };
+  out.tick = async () => {
+    next = Math.max(next + period, performance.now());
+    await new Promise((r) => setTimeout(r, Math.max(0, next - performance.now())));
+    last = performance.now();
+    return last;
+  };
+  out.read = () => {
+    const k = at(last), a = show(hist[k][1]);
+    const mix = k > 0 ? Math.min(1, (last - hist[k][0]) / rise) : 1;
+    if (mix < 1) { const b = show(hist[k - 1][1]); for (let i = 0; i < a.length; i++) a[i] = Math.round(mix * a[i] + (1 - mix) * b[i]); }
+    return { data: a, w: src.width, h: src.height };
+  };
+  out.frame = async () => { const t = await out.tick(); return { ...out.read(), t }; };
+  out.grab = async () => (await out.frame()).data;
+  return out;
+}
