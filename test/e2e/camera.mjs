@@ -113,7 +113,7 @@ if (part !== 'gesamt') {
   }, new URL('./simCamera.js', import.meta.url).href);
   await win.click('#btnCamAnother');
   await win.waitForSelector('#btnCamMeasure:not([disabled])');
-  const fastOn = await win.evaluate(() => document.getElementById('swCamFast')?.checked);
+  const fastOn = await win.evaluate(() => document.querySelector('#segCamFast button.on')?.dataset.fast === '1');
   const tFast = Date.now();
   await win.click('#btnCamMeasure');
   await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
@@ -363,6 +363,49 @@ if (part !== 'einzeln') {
     const fx = Object.values(fixes);
     if (fx.length < 3 || !fx.every(([b, a]) => a < b)) errors.push('error: „Gleichzeitig“ Überlappungen ' + JSON.stringify({ simInfo, fixes }));
     await win.evaluate(() => { localStorage.removeItem('kalib.allAtOnce'); localStorage.removeItem('kalib.withOverlap'); const a = window.__app; a.S.activeId = 'P1'; a.refresh(); });
+  }
+
+  // Schnell messen beim Ausgleich: Ist die schnelle Messung bei einem Projektor nicht sicher (hier P2: seine
+  // Bilder im Kameratakt sind gestört), wird nur dieser normal gemessen und danach wieder schnell. Mit „Immer“
+  // wird er an diesem Standort ausgelassen. Beim Rechnen zeigt der Assistent, dass er arbeitet.
+  {
+    await win.evaluate(async (simUrl) => {
+      const { withLatency } = await import(simUrl);
+      const src = withLatency(window.__simAll), clean = src.read;
+      let n = 0;
+      src.read = () => {
+        const f = clean();
+        if (src.pattern?.projectors?.length === 1 && src.pattern.projectors[0] === 'P2' && n++ % 2) f.data.fill(255, 0, Math.floor(f.data.length * 0.4));
+        return f;
+      };
+      // normale Messung und Vorbereitung sehen ungestörte Bilder
+      src.frame = async () => { const t = await src.tick(); return { ...clean(), t }; };
+      src.grab = async () => (await src.frame()).data;
+      window.__simAll.aimAt('P1', 'P2');
+      window.__app.camcal.useSource(src);
+    }, new URL('./simCamera.js', import.meta.url).href);
+    await win.evaluate(() => window.__app.camcal.openGlobal());
+    await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
+    await win.screenshot({ path: path.join(outDir, '19-schnell-1.png') });
+    await win.click('#btnCamMeasure');
+    await win.waitForFunction(() => window.__app.camcal.state.computing, null, { timeout: 300000 });
+    await win.waitForTimeout(1200);
+    const busy = await win.evaluate(() => ({ bar: !!document.querySelector('#camProg.busy'), title: document.querySelector('#camSheet h1')?.textContent, text: document.getElementById('camProgText')?.textContent, msg: window.__app.camcal.state.message }));
+    await win.screenshot({ path: path.join(outDir, '19-schnell-2-rechnet.png') });
+    if (!busy.bar || !/Rechnet|Computing/.test(busy.title) || busy.msg) errors.push('error: Anzeige beim Rechnen ' + JSON.stringify(busy));
+    await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
+    const one = await win.evaluate(() => { const W = window.__app.camcal.state; return { mode: W.lastMode, off: W.fastOff, fails: W.fastFails, views: W.sessions.at(-1).views.map((v) => v.id).join(), ok: W.result?.ok }; });
+    if (one.mode !== 'fallback' || one.off || !/P2/.test(one.views) || one.views.split(',').length < 2 || !one.ok) errors.push('error: Rückfall nur für einen Projektor ' + JSON.stringify(one));
+    await win.click('#btnCamAnother');
+    await win.waitForSelector('#btnCamMeasure:not([disabled])');
+    await win.click('#segCamFast [data-fast="2"]');
+    await win.click('#btnCamMeasure');
+    await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
+    const always = await win.evaluate(() => { const W = window.__app.camcal.state, s = W.sessions.at(-1); return { skipped: s.skipped, views: s.views.map((v) => v.id).join(), ok: W.result?.ok, tip: document.querySelector('#camSheet .cam-notes')?.textContent || '' }; });
+    await win.screenshot({ path: path.join(outDir, '19-schnell-3-immer.png') });
+    console.log('Schnell messen beim Ausgleich:', JSON.stringify({ busy, one, always }));
+    if (always.skipped?.length !== 1 || /P2/.test(always.views) || !always.views || !always.ok || !/ausgelassen|left out/.test(always.tip)) errors.push('error: Schnell messen „Immer“ ' + JSON.stringify(always));
+    await win.evaluate(() => { window.__app.camcal.close(); localStorage.removeItem('kalib.fastMeasure'); });
   }
 }
 

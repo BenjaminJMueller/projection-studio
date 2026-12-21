@@ -177,3 +177,12 @@ test('Bewegungsprüfung (Handy): Tonkurve, Belichtung und Rauschen sind keine Be
   // Licht im Raum angeschaltet: alles grau, Struktur weg → Lichtänderung
   assert.ok(cameraMoved(w0, new Uint8Array(w * h).fill(120), black, w, h));
 });
+
+import { mergeSharpness } from '../src/shared/graycode.js';
+test('Schärfekarte mehrerer Projektoren: je Kachel zählt der hellste, leere Kacheln bleiben leer', () => {
+  const a = { tx: 2, ty: 2, values: [0.8, 0.3, null, null], light: [10, 2, 0, 0] };
+  const b = { tx: 2, ty: 2, values: [null, 0.7, 0.5, null], light: [0, 9, 4, 0] };
+  const m = mergeSharpness([a, null, b]);
+  assert.deepEqual(m.values, [0.8, 0.7, 0.5, null]);
+  assert.equal(mergeSharpness([]), null);
+});

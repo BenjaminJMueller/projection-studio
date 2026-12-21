@@ -508,13 +508,15 @@ export function selfCalibrate(o, intersect) {
  * o.sessions: [{ camW, camH, group?, views: [{ id, cells }] }]
  * Rückgabe { ok, projectors: { [id]: Lösung }, cameras, camRms, used, dropped, cells, ms }.
  */
-export function globalAdjust(o, intersect) {
+/** `step(kind, i, n)` meldet, woran gerade gerechnet wird (für die Anzeige; optional). */
+export function globalAdjust(o, intersect, step = () => {}) {
   const t0 = Date.now();
   const cl = o.camLens || cameraLens();
   // Erst jeden Projektor für sich mit seinen eigenen Aufnahmen verbessern (mehrere Startwerte wie
   // beim ersten Projektor). Ein grob gesetzter Projektor würde sonst als Ganzes als Ausreißer gelten.
   if (o.refine !== false) {
-    o = { ...o, projectors: o.projectors.map((p) => {
+    o = { ...o, projectors: o.projectors.map((p, i) => {
+      step('single', i + 1, o.projectors.length);
       const own = o.sessions.flatMap((s) => s.views.filter((v) => v.id === p.id && v.cells.length >= 12).map((v) => ({ cells: v.cells, camW: s.camW, camH: s.camH, group: s.group })));
       if (!p.start || !own.length) return p;
       const j = jointSolve({ start: p.start, sessions: own, manual: p.manual, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, camLens: cl }, intersect);
@@ -534,6 +536,7 @@ export function globalAdjust(o, intersect) {
     const key = s.group ?? `${s.camW}x${s.camH}`;
     if (!gIndex.has(key)) { gIndex.set(key, groups.length); groups.push({ w: s.camW, h: s.camH }); }
     sessG.push(gIndex.get(key));
+    step('site', sessG.length, K);
     const pts = [];
     for (const v of s.views) {
       const p = P[pIndex.get(v.id)];
@@ -683,6 +686,7 @@ export function globalAdjust(o, intersect) {
   };
 
   const total = blocks.reduce((s, b) => s + b.cells.length, 0);
+  step('joint');
   let cur = lm(40);
   // Ein Projektor, der in einem falschen Nebenminimum gestartet ist, passt deutlich schlechter als die
   // anderen und zieht die Kameras mit. Dann: ohne ihn lösen (saubere Kamera-Lagen), ihn aus diesen
@@ -782,13 +786,14 @@ export function imageShift(a, b, intersect, W, H, step = 8) {
  * die ihn sehen, mit dem normalen Solver abgeschlossen. Rückgabe je Projektor { ok, solution, points,
  * shift (Änderung gegenüber vorher) }.
  */
-export function globalCalibrate(o, intersect) {
-  const g = globalAdjust(o, intersect);
+export function globalCalibrate(o, intersect, step = () => {}) {
+  const g = globalAdjust(o, intersect, step);
   if (!g.ok) return g;
   const out = {};
-  for (const p of o.projectors) {
+  for (const [i, p] of o.projectors.entries()) {
     const start = g.projectors[p.id];
     if (!start) continue;
+    step('result', i + 1, o.projectors.length);
     const points = g.blocks.filter((b) => b.id === p.id).flatMap((b) => projectorPoints(b.cells, g.cameras[b.k], intersect));
     const res = robustSolve({ points, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, previous: start, pixelSigma: 1, allowMirror: p.allowMirror });
     out[p.id] = res.ok

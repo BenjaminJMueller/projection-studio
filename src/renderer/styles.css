@@ -670,6 +670,10 @@ details.more[open]:has(+ details.more) > .group:last-child { margin-bottom: 0; }
 .cam-focus[data-state="low"] i { background: #e5645c; }
 .cam-prog { max-width: 460px; width: 100%; margin: 18px auto 0; }
 .cam-prog i { background: var(--accent); }
+/* Rechnen ohne bekannte Dauer: ein Stück Balken läuft durch */
+.cam-prog.busy i { clip-path: none !important; width: 32%; border-radius: 4px; animation: cam-busy 1.3s ease-in-out infinite; }
+@keyframes cam-busy { from { transform: translateX(-70%); } to { transform: translateX(285%); } }
+@media (prefers-reduced-motion: reduce) { .cam-prog.busy i { animation: none; width: 100%; opacity: 0.5; } }
 .cam-notes { max-width: 460px; width: 100%; margin: 8px auto 0; display: grid; gap: 6px; font-size: 12px; line-height: 17px; color: var(--text-2); }
 .cam-notes > div { display: grid; grid-template-columns: 16px 1fr; gap: 8px; align-items: start; }
 .sheet.cam .body > .btn { margin: 10px auto 0; }
