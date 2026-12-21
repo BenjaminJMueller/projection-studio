@@ -1109,6 +1109,9 @@ await win.evaluate(() => { const { S } = window.__app; S.project.audio.enabled =
 await win.waitForTimeout(1500);
 const audioInfo = await win.evaluate(() => ({ info: window.__app.audio.info(), levels: window.__app.audio.levels() }));
 console.log('Ton:', JSON.stringify(audioInfo));
+// Kanal-Fühler erkennt Stereo, „Auto“ verteilt dann L/R
+const srcCount = await win.evaluate(() => window.__app.audio.srcCount);
+if (srcCount !== 2) errors.push(`error: Kanalzahl des Videos falsch erkannt (${srcCount} statt 2)`);
 await win.evaluate(() => document.getElementById('mixer')?.scrollIntoView());
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '08d-ton.png') });

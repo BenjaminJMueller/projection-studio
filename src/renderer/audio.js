@@ -1,16 +1,28 @@
 // Tonausgabe der Playlist über ein Mehrkanal-Audiogerät (Web Audio).
-// Signalweg: Medienelement → Aufteilung in Quellkanäle (bis 8, dazu eine Mono-Summe)
+// Signalweg: Medienelement → Aufteilung in Quellkanäle (bis 32, dazu eine Mono-Summe)
 //            → je Lautsprecher ein Pegel (Gesamt × Einzel) → Zusammenführung → Gerät.
 // Der AudioContext entsteht erst, wenn Ton eingeschaltet wird, und ruht bei Pause (spart CPU).
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { logSweep, schedule, SWEEP } from '../shared/roomeq.js';
 
 export const MAX_SPEAKERS = 32;
-export const SOURCE_CHANNELS = 8;
+export const SOURCE_CHANNELS = 32;
+/** So viele Quellkanäle stehen mindestens zur Wahl, auch bevor ein Video läuft. */
+export const LISTED_SOURCES = 16;
 export const dbToGain = (db) => (db <= -60 ? 0 : 10 ** (db / 20));
 
-/** Standard-Zuordnung: Lautsprecher k bekommt Quellkanal k (bei Stereo abwechselnd L/R). */
-export function defaultRoute(k, srcCount = 2) { return k % Math.max(1, srcCount); }
+/**
+ * Zuordnung „Auto“: Lautsprecher k bekommt Quellkanal k. Hat das Video weniger Kanäle,
+ * geht es reihum weiter (Stereo: abwechselnd L/R).
+ */
+export function defaultRoute(k, srcCount = 2) { const n = Math.max(1, srcCount); return k < n ? k : k % n; }
+
+/** Tatsächlicher Quellkanal (Zahl) oder 'off'/'sum' für einen gespeicherten Eintrag. */
+export function resolveRoute(route, k, srcCount = 2) {
+  if (route === 'off' || route === 'sum') return route;
+  if (route === 'auto' || route === undefined || route === null || route === '') return defaultRoute(k, srcCount);
+  return Math.max(0, Math.min(SOURCE_CHANNELS - 1, Number(route) || 0));
+}
 
 export const SAMPLE_RATES = [0, 44100, 48000, 88200, 96000];
 export const BUFFER_SIZES = [128, 256, 512, 1024, 2048, 4096];
@@ -22,7 +34,7 @@ export function defaultAudio() {
 
 /** Einstellungen eines Lautsprechers (fehlende werden ergänzt). */
 export function speakerAt(a, k) {
-  return a.channels[k] || { route: defaultRoute(k), gain: 0, mute: false };
+  return a.channels[k] || { route: 'auto', gain: 0, mute: false };
 }
 
 export class AudioEngine {
@@ -33,6 +45,8 @@ export class AudioEngine {
     this.key = '';
     this.peaks = new Float32Array(MAX_SPEAKERS);
     this.buf = new Float32Array(256);
+    this.srcCount = 2; // Kanäle des laufenden Videos, gemeldet vom Kanal-Fühler
+    this.onSources = null;
   }
 
   newPlayer() {
@@ -49,7 +63,7 @@ export class AudioEngine {
   async reset() {
     this.player.stop();
     const c = this.ctx;
-    this.ctx = null; this.nodes = null; this.key = ''; this.deviceId = undefined;
+    this.ctx = null; this.nodes = null; this.key = ''; this.deviceId = undefined; this.probe = null;
     this.newPlayer();
     if (c) await c.close().catch(() => {});
   }
@@ -79,10 +93,28 @@ export class AudioEngine {
       this.input.connect(this.split);
       this.input.connect(this.mono);
       for (const pl of this.player.players) this.connectEl(pl.el);
+      await this.probeChannels(this.ctx, this.input);
     }
     if ((a.deviceId || '') !== (this.deviceId || '') && this.ctx.setSinkId) {
       try { await this.ctx.setSinkId(a.deviceId || ''); this.deviceId = a.deviceId || ''; } catch (e) { console.warn('Audiogerät:', e.message); }
     }
+  }
+  /** Kanal-Fühler: erkennt, wie viele Kanäle das Video hat (für die Zuordnung „Auto“). */
+  async probeChannels(ctx, input) {
+    try {
+      await ctx.audioWorklet.addModule(new URL('./chanProbeWorklet.js', import.meta.url));
+      if (ctx !== this.ctx) return;
+      const probe = new AudioWorkletNode(ctx, 'chan-probe', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'max', channelInterpretation: 'discrete' });
+      probe.port.onmessage = (e) => {
+        const n = Math.max(1, Math.min(SOURCE_CHANNELS, e.data | 0));
+        if (ctx !== this.ctx || n === this.srcCount) return;
+        this.srcCount = n;
+        if (this.lastA && this.nodes && !this.measuring) this.build(this.lastA);
+        this.onSources?.(n);
+      };
+      input.connect(probe);
+      this.probe = probe;
+    } catch (e) { console.warn('Kanal-Fühler:', e.message); }
   }
   connectEl(el) {
     if (this.sources.has(el)) return;
@@ -93,9 +125,11 @@ export class AudioEngine {
 
   /** Graph nur neu bauen, wenn sich Anzahl oder Zuordnung ändert; Pegel werden direkt gesetzt. */
   build(a) {
+    this.lastA = a;
     const n = Math.min(a.speakers, this.maxChannels, MAX_SPEAKERS);
     const tune = a.tuning?.enabled && a.tuning.speakers?.length ? a.tuning.speakers : null;
-    const key = `${n}|${Array.from({ length: n }, (_, k) => speakerAt(a, k).route).join(',')}|${tune ? JSON.stringify(tune.map((t) => [t.delay, t.filters])) : ''}`;
+    const routes = Array.from({ length: n }, (_, k) => resolveRoute(speakerAt(a, k).route, k, this.srcCount));
+    const key = `${n}|${routes.join(',')}|${tune ? JSON.stringify(tune.map((t) => [t.delay, t.filters])) : ''}`;
     if (key !== this.key) {
       if (this.nodes) for (const g of this.nodes.gains) g.disconnect();
       if (this.nodes) for (const c of this.nodes.chains) for (const x of c) x.disconnect();
@@ -108,9 +142,9 @@ export class AudioEngine {
       const gains = [], meters = [], chains = [], tests = [];
       for (let k = 0; k < n; k++) {
         const g = this.ctx.createGain();
-        const r = speakerAt(a, k).route;
+        const r = routes[k];
         if (r === 'sum') this.mono.connect(g);
-        else if (r !== 'off') this.split.connect(g, Math.min(SOURCE_CHANNELS - 1, Number(r) || 0));
+        else if (r !== 'off') this.split.connect(g, r);
         // Einmessung: Laufzeit und EQ je Lautsprecher (Pegel steckt im Gain)
         const chain = [];
         const t = tune?.[k];

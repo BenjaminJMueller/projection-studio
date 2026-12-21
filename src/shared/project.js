@@ -243,6 +243,10 @@ export function migrateProject(p) {
   if (!Array.isArray(p.playback?.items)) out.playback.items = p.playback?.src ? [{ src: p.playback.src, name: p.playback.name || p.playback.src.split(/[\\/]/).pop() }] : [];
   delete out.playback.src; delete out.playback.name;
   out.audio = { ...base.audio, ...(p.audio || {}) };
+  // Früher war die feste Zuordnung „abwechselnd L/R“ (k % 2) Standard und wurde beim Bearbeiten mitgespeichert.
+  // Solche Einträge werden zu „Auto“: bei Stereo-Videos gleich, bei Mehrkanal-Videos Kanal k → Lautsprecher k.
+  out.audio.channels = Array.isArray(p.audio?.channels)
+    ? p.audio.channels.map((c, k) => (c && c.route === k % 2 ? { ...c, route: 'auto' } : c ? { ...c } : c)) : [];
   out.lights = { ...base.lights, ...(p.lights || {}) };
   out.lights.fixtures = Array.isArray(p.lights?.fixtures) ? p.lights.fixtures.map((f) => ({ ...f })) : [];
   out.lights.groupDim = { ...(p.lights?.groupDim || {}) };
