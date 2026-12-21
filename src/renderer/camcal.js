@@ -280,6 +280,7 @@ export function createCamcal(h) {
     W.progress = { text: tr('Belichtung wird eingestellt …'), value: 0 }; render();
     // Kamera-Automatik aus: die Kamera ist fest eingestellt, nichts an ihr ändern und nichts einregeln lassen
     const steady = useSteady();
+    W.prepIds = ids;
     W.locked = null;
     if (!steady) {
       await g(src.auto?.());
@@ -370,7 +371,8 @@ export function createCamcal(h) {
     let white0 = null, white1 = null;
     const n = plan.frames.length;
     // Feste Kamera: ein sauberes Bild je Muster genügt (kein Nachregeln, das sich ausmitteln müsste)
-    const timing = single ? { ...W.timing, frames: W.timing.frames - 1, gap: W.timing.gap - Math.round(W.timing.fi) } : W.timing;
+    const less = single && W.timing.frames >= 2 ? 1 : 0;
+    const timing = less ? { ...W.timing, frames: W.timing.frames - less, gap: W.timing.gap - Math.round(W.timing.fi) } : W.timing;
     const r = await captureFast(frames, timing, {
       show: (f) => g(showOrFail([p.id], f)),
       tick: () => g(src.tick()),
@@ -414,7 +416,10 @@ export function createCamcal(h) {
       const c = await captureQuick(p, label, true);
       const a = c && !c.moved ? c.dec.assess() : null;
       if (a && a.sharp >= SHARP_LIMIT) { c.assess = a; W.lastMode ||= 'steady'; return c; }
+      // Ab hier wie ohne Schalter, auch für die folgenden Projektoren: Kamera einstellen lassen und die
+      // Verzögerung in voller Länge neu messen (die Kurzmessung gilt nur für eine Kamera, die nicht regelt).
       steadyFailed();
+      await prepare(W.prepIds);
     }
     if (useQuick()) {
       const c = await captureQuick(p, label);
@@ -439,7 +444,7 @@ export function createCamcal(h) {
       c.assess = a;
       if (a.sharp >= SHARP_LIMIT) return c;
       // Unschärfe: erst die Kamera nachfokussieren lassen, dann neu messen
-      if (!triedAf && W.controls.autofocus && !steadyEnabled()) {
+      if (!triedAf && W.controls.autofocus && !useSteady()) {
         triedAf = true;
         W.progress = { text: tr('Bild ist unscharf. Kamera stellt neu scharf …'), value: 0 }; updateProgress();
         await g(showOrFail([p.id], { kind: 'focus' }));
