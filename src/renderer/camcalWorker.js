@@ -16,7 +16,7 @@ self.onmessage = (e) => {
     else if (kind === 'overlap') result = overlapCorrection(e.data.opts, intersect);
     else if (kind === 'self') {
       const res = selfCalibrate(e.data.opts, intersect);
-      result = res.ok ? { ...res, report: coverageReport(res.points.map((p) => p.image), e.data.opts.width, e.data.opts.height) } : res;
+      result = res.ok ? { ...res, report: coverageReport(res.measured || res.points.map((p) => p.image), e.data.opts.width, e.data.opts.height) } : res;
     } else throw new Error(`Unbekannte Aufgabe: ${kind}`);
     self.postMessage({ id, ok: true, result });
   } catch (err) {

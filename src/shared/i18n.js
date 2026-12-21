@@ -872,8 +872,8 @@ const EN = {
   'Punkte von Hand sind die einzige Kontrolle am echten Raum: So weit liegt die Kamera-Lösung an diesen Punkten daneben. Der Fehler oben sagt nur, wie gut die Kamera-Messung in sich passt. Bei grob gesetzten Punkten zeigt der Wert deren Ungenauigkeit.':
     'Hand-set points are the only check against the real room: this is how far off the camera solution is at these points. The error above only says how consistent the camera measurement is in itself. With roughly set points, the value shows their inaccuracy.',
   'Punkte von Hand behalten': 'Keep hand-set points',
-  'Aus: Punkte von Hand, die nicht zur Kamera-Lösung passen, werden beim Übernehmen abgewählt. Richtig, wenn sie nur grob gesetzt sind. Ein: Alle Punkte bleiben und zählen stärker als die Kamera-Punkte. Richtig, wenn sie genau gesetzt sind. Dann liegt die Kamera-Lösung im Raum daneben, meist weil das 3D-Modell vom Raum abweicht, und die Punkte ziehen sie an die richtige Stelle.':
-    'Off: hand-set points that do not fit the camera solution are deselected on apply. Right if they were only set roughly. On: all points stay and count more than the camera points. Right if they were set accurately. Then the camera solution is off in the room, usually because the 3D model differs from the room, and the points pull it to the right place.',
+  'Aus: Die Punkte von Hand waren nur der grobe Start. Unpassende werden beim Übernehmen abgewählt, die übrigen dienen nur noch zur Kontrolle. Ein: Alle Punkte bleiben und zählen stärker als die Kamera-Punkte. Richtig, wenn sie genau gesetzt sind, etwa weil das 3D-Modell vom Raum abweicht. Punkte, die du nach dem Übernehmen setzt oder verschiebst, zählen immer voll.':
+    'Off: the hand-set points were only the rough start. Those that do not fit are deselected on apply, the rest only serve as a check. On: all points stay and count more than the camera points. Right if they were set accurately, for example because the 3D model differs from the room. Points you set or move after applying always count fully.',
 };
 
 // Muster mit Namen statt Zahlen
