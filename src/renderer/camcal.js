@@ -666,21 +666,24 @@ export function createCamcal(h) {
       storePoints(p, r);
       p.autoCal = { date: new Date().toISOString(), positions: W.sessions.filter((s) => s.views.some((v) => v.id === id)).length, sharp: +Math.min(...W.sessions.map((s) => s.sharp)).toFixed(2), global: true };
       off += dropMisfits(p, r.solution);
-      scheduleSolve(p);
-      if (ov && h.whenSolved) done.push(h.whenSolved(p));
+      if (ov && h.solveNow) done.push(h.solveNow(p)); else scheduleSolve(p);
       n++;
     }
     if (ov) {
       // Die Feinkorrektur muss zur Lösung passen, die der Solver aus den übernommenen Punkten wirklich
       // bildet: darauf warten und die Überlappungen damit noch einmal rechnen (dieselben Aufnahmen).
+      // Kommt eine Lösung nicht rechtzeitig, gilt die Vorschau (bezogen auf die Lösung des Ausgleichs).
       W.busy = true; render();
-      await Promise.race([Promise.all(done), wait(8000)]);
-      const last = await overlapRun(denseSessions()).catch(() => null);
+      const ds = denseSessions();
+      const solved = await Promise.race([Promise.all(done).then(() => true), wait(8000).then(() => false)]);
+      const last = solved ? await overlapRun(ds).catch(() => null) : null;
       W.busy = false;
+      // Fenster inzwischen geschlossen: die Kamera-Punkte sind übernommen, die Feinkorrektur bleibt, wie sie war
+      if (!sheetOpen() || W.result !== res) { markDirty(); refresh(); return; }
       for (const [id, r] of Object.entries((last?.ok ? last : res.overlap).results)) {
         const p = S.project.projectors.find((x) => x.id === id);
         if (!p || !r.ok) continue;
-        h.ensureWarp(p).fix = { ...r.fix, date: new Date().toISOString(), positions: W.sessions.length, before: +r.before.rms.toFixed(2), after: +r.after.rms.toFixed(2) };
+        h.ensureWarp(p).fix = { ...r.fix, date: new Date().toISOString(), positions: ds.length, before: +r.before.rms.toFixed(2), after: +r.after.rms.toFixed(2) };
         fixed++;
       }
     }

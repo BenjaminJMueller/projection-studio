@@ -154,9 +154,14 @@ function runSolve(p) {
     },
   });
 }
-/** Erfüllt, sobald die nächste (aktuelle) Lösung dieses Projektors da ist. */
+/** Sofort neu lösen; erfüllt, sobald diese (oder eine noch neuere) Lösung des Projektors da ist. Ältere
+ * Antworten des Solvers verwirft onmessage über latestSeq, sie erfüllen das Versprechen also nicht. */
 const solveWaiters = {};
-const whenSolved = (p) => new Promise((resolve) => { (solveWaiters[p.id] ||= []).push(resolve); });
+function solveNow(p) {
+  clearTimeout(solveTimers[p.id]);
+  runSolve(p);
+  return new Promise((resolve) => { (solveWaiters[p.id] ||= []).push(resolve); });
+}
 worker.onmessage = (e) => {
   const { seq, projectorId, res } = e.data;
   if (latestSeq[projectorId] !== seq) return; // veraltet
@@ -2212,7 +2217,7 @@ function audioGroup() {
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
-const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, whenSolved, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
+const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, solveNow, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
   viewPose: () => ({ position: view.camera.position.clone(), target: view.controls.target.clone() }) });
 function cameraGroup(p) {
   const n = p.autoPoints?.length || 0;

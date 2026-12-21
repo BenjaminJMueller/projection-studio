@@ -83,6 +83,19 @@ test('Gleichzeitig gemessen ergibt dieselben Zellen wie einzeln (auch bei versch
   }
 });
 
+test('Gleichzeitig auch ohne Umkehrmuster („Kamera-Automatik aus“): dieselben Zellen mit weniger Mustern', () => {
+  const m = maps();
+  const members = ['A', 'C'].map((id) => ({ id, W: PROJ[id].W, H: PROJ[id].H, map: m[id] }));
+  const full = new GroupDecoder(w, h, members, SHIFT), solo = new GroupDecoder(w, h, members, SHIFT, { single: true });
+  for (const g of [full, solo]) for (const f of g.plan.frames) g.add(f, shot(['A', 'C'], f));
+  assert.ok(solo.plan.frames.length < full.plan.frames.length && solo.plan.frames.some((f) => f.solo));
+  const a = full.assess(), b = solo.assess();
+  for (const [i, part] of solo.parts.entries()) {
+    const cs = filterCells(part.dec.cells(b.parts[part.id].drop)), cf = filterCells(full.parts[i].dec.cells(a.parts[part.id].drop));
+    assert.ok(cs.length >= 0.95 * cf.length && rmsTo(part.id, cs) < 0.3, `${part.id}: ${cs.length} statt ${cf.length} Zellen, ${rmsTo(part.id, cs)} px`);
+  }
+});
+
 test('Zur Abgrenzung: sich überschneidende Projektoren gleichzeitig wären falsch, deshalb wechseln sie sich ab', () => {
   const m = maps();
   const g = new GroupDecoder(w, h, ['A', 'B'].map((id) => ({ id, W: PROJ[id].W, H: PROJ[id].H, map: m[id] })), SHIFT);
