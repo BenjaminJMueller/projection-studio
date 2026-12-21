@@ -44,7 +44,9 @@ export function projectPoint(cam, X) {
 
 /** Faktor der radialen Verzeichnung 1 + k1·r² + k2·r⁴ (r in Brennweiten). Weit außerhalb des Bilds begrenzt, damit nichts umklappt. */
 function distortFactor(cam, r2) {
-  const k1 = cam.k1 || 0, k2 = cam.k2 || 0, q = Math.min(r2, 2.5);
+  const k1 = cam.k1 || 0, k2 = cam.k2 || 0;
+  // bei tonnenförmiger Verzeichnung (k1 < 0) nur bis dorthin, wo r·(1 + k1·r²) noch wächst
+  const q = Math.min(r2, 2.5, k1 < 0 ? 1 / (-3 * k1) : Infinity);
   return Math.max(0.2, 1 + k1 * q + k2 * q * q);
 }
 
@@ -398,7 +400,7 @@ export function solveProjector(o) {
     errors[i].check = loo;
     cse += loo * loo; cn++; cworst = Math.max(cworst, loo);
   }
-  const check = cn > 0 && cn >= cskip ? { rms: Math.sqrt(cse / cn), worst: cworst, count: cn, auto: n - cn } : null;
+  const check = cn > 0 && cn >= cskip ? { rms: Math.sqrt(cse / cn), worst: cworst, count: cn, auto: pts.filter((p) => p.auto).length } : null;
   // Jacobi der Kameraposition nach den freien Parametern
   const JC = [[], [], []];
   for (let a = 0; a < nf; a++) {
