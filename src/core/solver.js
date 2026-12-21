@@ -34,7 +34,20 @@ export function projectPoint(cam, X) {
   const z = Xc[2];
   const zz = Math.abs(z) < 1e-9 ? 1e-9 : z;
   const m = cam.mirror ? -1 : 1;
+  if (cam.k1 || cam.k2) {
+    // Radiale Verzeichnung (nur Messkameras; Projektor-Lösungen haben kein k1/k2 und bleiben unverändert)
+    const x = Xc[0] / zz, y = Xc[1] / zz, s = distortFactor(cam, x * x + y * y);
+    return { u: m * cam.f * x * s + cam.cx, v: cam.f * y * s + cam.cy, z };
+  }
   return { u: (m * cam.f * Xc[0]) / zz + cam.cx, v: (cam.f * Xc[1]) / zz + cam.cy, z };
+}
+
+/** Faktor der radialen Verzeichnung 1 + k1·r² + k2·r⁴ (r in Brennweiten). Weit außerhalb des Bilds begrenzt, damit nichts umklappt. */
+function distortFactor(cam, r2) {
+  const k1 = cam.k1 || 0, k2 = cam.k2 || 0;
+  // bei tonnenförmiger Verzeichnung (k1 < 0) nur bis dorthin, wo r·(1 + k1·r²) noch wächst
+  const q = Math.min(r2, 2.5, k1 < 0 ? 1 / (-3 * k1) : Infinity);
+  return Math.max(0.2, 1 + k1 * q + k2 * q * q);
 }
 
 export function cameraCenter(R, t) {
@@ -46,6 +59,13 @@ export function cameraCenter(R, t) {
 export function pixelRay(cam, u, v) {
   const m = cam.mirror ? -1 : 1;
   const dc = [(m * (u - cam.cx)) / cam.f, (v - cam.cy) / cam.f, 1];
+  if (cam.k1 || cam.k2) {
+    // Verzeichnung herausrechnen (Fixpunkt-Iteration, konvergiert für übliche Objektive in wenigen Schritten)
+    const xd = dc[0], yd = dc[1];
+    let x = xd, y = yd;
+    for (let i = 0; i < 8; i++) { const s = distortFactor(cam, x * x + y * y); x = xd / s; y = yd / s; }
+    dc[0] = x; dc[1] = y;
+  }
   return normalize3(matVec3(transpose(cam.R), dc));
 }
 
@@ -219,7 +239,7 @@ export function solveProjector(o) {
   const pixelSigma = o.pixelSigma ?? 2;
   const pts = o.points
     .filter((p) => p.enabled !== false && p.world && p.image)
-    .map((p) => ({ world: p.world, image: p.image, weight: p.weight ?? 1, id: p.id }));
+    .map((p) => ({ world: p.world, image: p.image, weight: p.weight ?? 1, id: p.id, auto: !!p.auto }));
   const n = pts.length;
   const minPoints = o.minPoints ?? 4;
   if (n < minPoints) {
@@ -355,7 +375,32 @@ export function solveProjector(o) {
   for (let i = 0; i < r0.length; i++)
     for (let a = 0; a < nf; a++) for (let b = 0; b < nf; b++) A[a][b] += J[i][free[a]] * J[i][free[b]];
   const sigma2 = pixelSigma * pixelSigma; // Residuen sind in Pixel
-  const Cov = invSym(A).map((row) => row.map((v) => v * sigma2));
+  const Ainv = invSym(A);
+  const Cov = Ainv.map((row) => row.map((v) => v * sigma2));
+  // Kontrollfehler: Abweichung jedes Punkts von Hand, wenn die Lösung OHNE ihn gerechnet wäre
+  // (Leave-one-out über den Hebel J·A⁻¹·Jᵀ, ohne neu zu lösen). Der RMS oben misst nur, wie gut die
+  // Lösung die Punkte trifft, an denen sie angepasst wurde: Mit wenigen Punkten oder mit Kamera-Punkten
+  // (die über dieselbe Lösung aufs Modell gelegt wurden) bleibt er klein, auch wenn das Bild daneben liegt.
+  let cse = 0, cn = 0, cworst = 0, cskip = 0;
+  for (let i = 0; i < n; i++) {
+    if (pts[i].auto) continue;
+    const Ja = J[2 * i], Jb = J[2 * i + 1];
+    const h = [[0, 0], [0, 0]];
+    for (let a = 0; a < nf; a++) for (let b = 0; b < nf; b++) {
+      const c = Ainv[a][b], ja = Ja[free[a]], jb = Jb[free[a]];
+      h[0][0] += ja * c * Ja[free[b]]; h[0][1] += ja * c * Jb[free[b]];
+      h[1][0] += jb * c * Ja[free[b]]; h[1][1] += jb * c * Jb[free[b]];
+    }
+    // (I − H)⁻¹ · r ; Hebel nahe 1 heißt: ohne diesen Punkt ist die Lösung dort unbestimmt
+    const m00 = 1 - h[0][0], m01 = -h[0][1], m10 = -h[1][0], m11 = 1 - h[1][1];
+    const det = m00 * m11 - m01 * m10, w = pts[i].weight || 1;
+    if (det < 0.01) { cskip++; continue; } // ohne diesen Punkt wäre die Lösung dort unbestimmt: keine Aussage
+    const lu = (m11 * r0[2 * i] - m01 * r0[2 * i + 1]) / det / w, lv = (-m10 * r0[2 * i] + m00 * r0[2 * i + 1]) / det / w;
+    const loo = Math.hypot(lu, lv);
+    errors[i].check = loo;
+    cse += loo * loo; cn++; cworst = Math.max(cworst, loo);
+  }
+  const check = cn > 0 && cn >= cskip ? { rms: Math.sqrt(cse / cn), worst: cworst, count: cn, auto: pts.filter((p) => p.auto).length } : null;
   // Jacobi der Kameraposition nach den freien Parametern
   const JC = [[], [], []];
   for (let a = 0; a < nf; a++) {
@@ -403,6 +448,13 @@ export function solveProjector(o) {
   }
   if (best.mirror) warnings.push({ level: 'info', text: 'Gespiegelt', detail: 'Bei Projektion über einen Spiegel ist das richtig. Sonst im Beamer-Menü Front/Rück umstellen.' });
   if (sigmaCenter > 0.15 * extent) warnings.push({ level: 'warn', text: 'Position noch unsicher', detail: `±${sigmaCenter.toFixed(2)} Einheiten. Mehr Punkte in unterschiedlicher Höhe und Tiefe helfen.` });
+  // Kamera-Punkte passen immer gut zu der Lösung, aus der sie entstanden sind. Ob das Bild im Raum sitzt,
+  // zeigen nur Punkte von Hand (an echten Ecken und Kanten gesetzt).
+  if (check && check.auto && check.rms > 4) {
+    warnings.push({ level: 'warn', text: `Punkte von Hand weichen ab (${check.rms.toFixed(1)} px)`, detail: 'Die Lösung passt zu den Kamera-Punkten, aber nicht zu den Punkten von Hand. Sind die Punkte genau gesetzt, liegt das Bild dort um diesen Betrag daneben. Häufige Ursache: Das 3D-Modell weicht vom Raum ab. Weitere Punkte von Hand an markanten Ecken setzen, sie ziehen die Lösung an die richtige Stelle. Was bleibt, gleicht die Feinkorrektur aus.' });
+  } else if (pts.some((p) => p.auto) && !pts.some((p) => !p.auto)) {
+    warnings.push({ level: 'info', text: 'Noch nicht am Raum geprüft', detail: 'Der Fehler sagt nur, wie gut die Kamera-Punkte zur Lösung passen, nicht, ob das Bild im Raum sitzt. Zur Kontrolle 3 bis 4 Punkte von Hand an markanten Ecken setzen: Ihre Abweichung zeigt den tatsächlichen Fehler, und sie ziehen die Lösung an die richtige Stelle.' });
+  }
   const throwRatio = cam.f / W;
   if (throwRatio < lens.throwMin * 0.98 || throwRatio > lens.throwMax * 1.02) {
     warnings.push({ level: 'warn', text: 'Wurfverhältnis passt nicht', detail: `${throwRatio.toFixed(2)} liegt außerhalb des Objektivbereichs. Punkte oder Projektor-Typ prüfen.` });
@@ -412,7 +464,7 @@ export function solveProjector(o) {
     R: cam.R, t: cam.t, f: cam.f, cx: cam.cx, cy: cam.cy, mirror: cam.mirror,
     width: W, height: H, center, mount: best.mount,
     throwRatio, rms, errors, sigmaCenter, sigmaF, extent, planarity, coverage,
-    ambiguous, alternative, pointCount: n,
+    ambiguous, alternative, pointCount: n, check,
     solveMs: Date.now() - tStart,
   };
   return { ok: true, solution, warnings, quality: qualityGrade(solution) };
@@ -420,7 +472,10 @@ export function solveProjector(o) {
 
 function qualityGrade(s) {
   if (s.pointCount < 5 || s.ambiguous) return 'vorläufig';
-  if (s.rms < 2 && s.sigmaCenter < 0.03 * s.extent) return 'sehr gut';
+  // Neben Kamera-Punkten zählt der Kontrollfehler an den Punkten von Hand (der RMS ist dort immer klein)
+  const c = s.check?.auto ? s.check.rms : 0;
+  if (c >= 8) return 'unsicher';
+  if (s.rms < 2 && c < 4 && s.sigmaCenter < 0.03 * s.extent) return 'sehr gut';
   if (s.rms < 4 && s.sigmaCenter < 0.08 * s.extent) return 'gut';
   return 'unsicher';
 }

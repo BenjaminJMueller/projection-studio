@@ -243,7 +243,7 @@ export function createCamcal(h) {
     W.global = global;
     W.overlap = overlap;
     W.targetId = global ? null : projectorId || active().id;
-    Object.assign(W, { step: 'setup', sessions: [], result: null, blur: null, message: '', busy: false, progress: null, level: 255, groups: null });
+    Object.assign(W, { step: 'setup', sessions: [], result: null, keepManual: false, blur: null, message: '', busy: false, progress: null, level: 255, groups: null });
     W.start = null;
     if (room3d) room3d.posed = false; // 3D-Ergebnis startet mit dem aktuellen Blick der Hauptansicht
     root().classList.remove('hidden');
@@ -639,6 +639,7 @@ export function createCamcal(h) {
   /** Punkte von Hand, die nicht zur Kamera-Lösung passen, abwählen (sie würden sie nur verziehen). */
   function dropMisfits(p, sol) {
     let off = 0;
+    if (W.keepManual) return 0; // genau gesetzte Punkte bleiben und ziehen die Lösung an den echten Raum
     const lim = Math.max(4, 3 * sol.rms);
     for (const x of p.points) {
       if (!x.enabled || !x.world || !x.image) continue;
@@ -646,6 +647,28 @@ export function createCamcal(h) {
       if (!(q.z > 0) || Math.hypot(q.u - x.image[0], q.v - x.image[1]) > lim) { x.enabled = false; off++; }
     }
     return off;
+  }
+  /**
+   * Kontrolle am Raum: Abweichung der Punkte von Hand von der Kamera-Lösung (Projektorpixel). Die Kamera-Punkte
+   * selbst passen immer gut zur Lösung, aus der sie entstanden sind; nur Punkte von Hand sagen, ob das Bild sitzt.
+   */
+  function handCheck(p, sol) {
+    let se = 0, n = 0, off = 0;
+    const lim = Math.max(4, 3 * sol.rms);
+    for (const x of p.points) {
+      if (!x.enabled || !x.world || !x.image) continue;
+      const q = projectPoint(sol, x.world), e = q.z > 0 ? Math.hypot(q.u - x.image[0], q.v - x.image[1]) : 999;
+      se += e * e; n++;
+      if (e > lim) off++;
+    }
+    return n ? { rms: Math.sqrt(se / n), count: n, off } : null;
+  }
+  const HAND_TIP = 'Punkte von Hand sind die einzige Kontrolle am echten Raum: So weit liegt die Kamera-Lösung an diesen Punkten daneben. Der Fehler oben sagt nur, wie gut die Kamera-Messung in sich passt. Bei grob gesetzten Punkten zeigt der Wert deren Ungenauigkeit.';
+  /** Schalter, nur wenn Punkte von Hand der Kamera-Lösung widersprechen. */
+  function keepRow() {
+    return el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Punkte von Hand behalten'),
+      h.infoBtn('Aus: Punkte von Hand, die nicht zur Kamera-Lösung passen, werden beim Übernehmen abgewählt. Richtig, wenn sie nur grob gesetzt sind. Ein: Alle Punkte bleiben und zählen stärker als die Kamera-Punkte. Richtig, wenn sie genau gesetzt sind. Dann liegt die Kamera-Lösung im Raum daneben, meist weil das 3D-Modell vom Raum abweicht, und die Punkte ziehen sie an die richtige Stelle.')),
+      el('div', { class: 'ctl' }, el('input', { type: 'checkbox', class: 'switch', id: 'swKeepManual', checked: !!W.keepManual, onchange: (e) => { W.keepManual = e.target.checked; } })));
   }
   const storePoints = (p, res) => {
     const pts = thinCells(res.points.map((x) => ({ u: x.image[0], v: x.image[1], x: 0, y: 0, pt: x })), p.resolution[0], p.resolution[1], 400).map((c) => c.pt);
@@ -785,10 +808,13 @@ export function createCamcal(h) {
   }
   function globalResultStep() {
     const res = W.result;
+    let anyOff = false;
     const rows = calibrated().map((p) => {
       const r = res?.results?.[p.id];
       const o = res?.overlap?.ok ? res.overlap.results[p.id] : null;
-      const sub = !r ? 'von keinem Standort gesehen' : !r.ok ? r.message : tr(`um ${nf(r.shift?.rms ?? 0, 1)} px verschoben · ${Math.round(r.report.filled * 100)} % abgedeckt`);
+      const hc = r?.ok ? handCheck(p, r.solution) : null;
+      if (hc?.off) anyOff = true;
+      const sub = !r ? 'von keinem Standort gesehen' : !r.ok ? r.message : tr(`um ${nf(r.shift?.rms ?? 0, 1)} px verschoben · ${Math.round(r.report.filled * 100)} % abgedeckt`) + (hc ? ` · ${tr(`Punkte von Hand ${nf(hc.rms, 1)} px`)}` : '');
       // mitgemessene Überlappung als zweite Zeile rechts (vorher → mit Korrektur)
       return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, displayName(p), el('span', { class: 'sub' }, sub))),
         el('div', { class: 'ctl' }, el('span', { class: 'muted', style: 'text-align:right;white-space:nowrap' }, r?.ok ? tr(`Fehler ${nf(r.solution.rms, 2)} px`) : '–',
@@ -807,7 +833,7 @@ export function createCamcal(h) {
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(res?.ok ? 'check' : 'alert', 16)),
           el('div', {}, el('b', {}, res?.ok ? tr(`${Object.values(res.results).filter((r) => r.ok).length} Projektoren ausgeglichen`) : 'Keine Lösung'),
             el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e) · Kamera ${nf(res.camRms, 2)} px`) : res?.message || '')))),
-      el('div', { class: 'group' }, ...rows),
+      el('div', { class: 'group' }, ...rows, anyOff ? keepRow() : null),
       last ? resultMaps(last, null, res?.ok ? globalRoom(res) : null) : null,
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
     ];
@@ -959,14 +985,19 @@ export function createCamcal(h) {
     if (vals.filter((v) => v < SHARP_LIMIT).length > 0.25 * vals.length) tips.push('Teile des Bilds sind unscharf. Projektorfokus auf die Mitte der Fläche stellen.');
     if (ok && res.joint?.camRms > 1.5) tips.push(tr(`Kamera und Projektor passen nicht gut zusammen (${nf(res.joint.camRms, 1)} px). Stand die Kamera fest? Sonst die groben Punkte prüfen.`));
     for (const t of rep?.tips || []) tips.push(t);
-    const good = ok && res.solution.rms < 3 && !tips.length;
+    const hc = ok ? handCheck(p, res.solution) : null;
+    const good = ok && res.solution.rms < 3 && !tips.length && !hc?.off;
     return [
       el('h1', {}, 'Ergebnis'),
       el('div', { class: `status ${good ? 'ok' : 'warn'}` },
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(ok ? 'check' : 'alert', 16)),
-          el('div', {}, el('b', {}, ok ? tr(`Fehler ${nf(res.solution.rms, 1)} px`) : 'Keine Lösung'),
+          el('div', {}, el('b', {}, ok ? tr(`Passung ${nf(res.solution.rms, 1)} px`) : 'Keine Lösung'),
             el('span', {}, ok ? tr(`${Math.round(rep.filled * 100)} % des Bilds gemessen · ${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
-          ok ? h.infoBtn(tr(`Fehler: mittlere Abweichung zwischen Messung und Lösung im Projektorbild, unter 1 px ist sehr gut. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
+          ok ? h.infoBtn(tr(`Passung: mittlere Abweichung zwischen Kamera-Messung und Lösung im Projektorbild. Sie zeigt, wie gut die Messung in sich passt, nicht, ob das Bild im Raum sitzt. Das zeigen nur Punkte von Hand. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
+      hc ? el('div', { class: 'group' },
+        el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Punkte von Hand'), h.infoBtn(HAND_TIP)),
+          el('div', { class: 'ctl' }, el('span', { class: hc.off ? '' : 'muted', id: 'camHandCheck' }, tr(`${nf(hc.rms, 1)} px Abweichung`)))),
+        hc.off ? keepRow() : null) : null,
       ok ? resultMaps(last, coverageGrid(rep, p), room([coverItem(p, res.solution, rep)], res.joint?.cameras?.map((c) => c.center))) : null,
       // höchstens zwei Hinweise, der wichtigste zuerst
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.slice(0, 2).map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,

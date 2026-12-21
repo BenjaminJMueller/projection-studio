@@ -141,7 +141,7 @@ function runSolve(p) {
     req: {
       points: [
         ...p.points.filter((x) => x.world && x.image).map((x) => ({ id: x.id, world: x.world, image: x.image, enabled: x.enabled, weight: mw })),
-        ...(p.autoPoints || []).map((x, i) => ({ id: `K${i + 1}`, world: x.world, image: x.image, enabled: true })),
+        ...(p.autoPoints || []).map((x, i) => ({ id: `K${i + 1}`, world: x.world, image: x.image, enabled: true, auto: true })),
       ],
       width: p.resolution[0],
       height: p.resolution[1],
@@ -646,7 +646,7 @@ function statusOf(p) {
   const n = enabledPoints(p);
   const q = S.results[p.id]?.quality;
   if (!p.enabled) return { cls: '', node: 'aus' };
-  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: `Kalibriert, Reprojektionsfehler ${nf(p.solution.rms)} px` };
+  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: p.solution.check ? `Kalibriert, Kontrollfehler ${nf(p.solution.check.rms)} px` : `Kalibriert, Reprojektionsfehler ${nf(p.solution.rms)} px` };
   if (p.solution) return { cls: 'warn', node: ic('alert', 16), tip: QUALITY_TEXT[q] || 'Unsicher' };
   return { cls: '', node: n ? `${n} / 4` : '' };
 }
@@ -1345,13 +1345,18 @@ function statusCard(p) {
   const s = p.solution;
   const res = S.results[p.id] || {};
   const n = enabledPoints(p);
-  let cls = '', head, sub, mark;
+  let cls = '', head, sub, mark, headTip = null;
   if (s) {
     const good = isGood(res.quality);
     cls = good ? 'ok' : 'warn';
     mark = ic(good ? 'check' : 'alert', 16);
-    head = `Reprojektionsfehler ${nf(s.rms)} px (RMS)`;
-    sub = `${tr(QUALITY_TEXT[res.quality] || 'Berechnet')} · ${tr(`Projektorposition ± ${nf(s.sigmaCenter * 100, 0)} cm`)}`;
+    // Mit Kontrollfehler (Punkte von Hand, je ohne den Punkt selbst gerechnet) steht der vorn: Er sagt, wie
+    // weit das Bild im Raum danebenliegen kann. Der RMS allein misst nur die Passung an den Punkten.
+    head = s.check ? `Kontrollfehler ${nf(s.check.rms)} px` : s.pointCount > p.points.length ? `Passung ${nf(s.rms)} px` : `Reprojektionsfehler ${nf(s.rms)} px (RMS)`;
+    sub = `${tr(QUALITY_TEXT[res.quality] || 'Berechnet')} · ${s.check ? tr(`Passung ${nf(s.rms)} px`) : tr(`Projektorposition ± ${nf(s.sigmaCenter * 100, 0)} cm`)}`;
+    headTip = s.check
+      ? 'Kontrollfehler: Für jeden Punkt von Hand wird geschätzt, wie weit die Lösung ohne diesen Punkt an seiner Stelle danebenläge. Das zeigt, wie genau das Bild auch zwischen den Punkten sitzt. Passung: mittlere Abweichung an allen verwendeten Punkten. Sie ist immer kleiner, besonders mit wenigen Punkten oder mit Kamera-Punkten, und sagt allein wenig über die Lage im Raum.'
+      : null;
   } else if (n >= 4) {
     mark = String(n); head = 'Rechnet …'; sub = res.message || '';
   } else {
@@ -1361,7 +1366,7 @@ function statusCard(p) {
   }
   const notes = (res.warnings || []).filter((w) => !(w.level === 'info' && /^Vorläufig/.test(w.text)));
   return el('div', { class: `status ${cls}` },
-    el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, mark), el('div', {}, el('b', {}, head), el('span', {}, sub))),
+    el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, mark), el('div', {}, el('b', {}, head), el('span', {}, sub)), headTip ? infoBtn(headTip) : null),
     el('div', { class: 'steps', 'aria-hidden': 'true' }, ...Array.from({ length: 6 }, (_, i) => el('i', { class: i < n ? 'done' : '' }))),
     notes.length ? el('div', { class: 'notes' }, ...notes.map((w) => el('div', {}, w.level === 'warn' ? ic('alert', 14) : null, el('span', {}, w.text), w.detail ? infoBtn(w.detail) : null))) : null);
 }
@@ -1396,7 +1401,8 @@ function renderCalibrate() {
     group(...positionRows(p)),
     more('calDetails', 'Details und Hilfen', more.apart,
       s ? group(
-        r('Mittlerer Fehler', el('span', { class: 'muted' }, `${nf(s.rms, 2)} px`)),
+        r('Mittlerer Fehler', el('span', { class: 'muted' }, `${nf(s.rms, 2)} px`), { tip: 'Passung: mittlere Abweichung zwischen Lösung und allen verwendeten Punkten (RMS).' }),
+        s.check ? r('Kontrollfehler', el('span', { class: 'muted' }, tr(`${nf(s.check.rms, 1)} px, größter ${nf(s.check.worst, 1)} px`)), { tip: 'An den Punkten von Hand, jeweils so, als wäre der Punkt nicht in der Lösung. Zeigt, wie genau das Bild im Raum sitzt.' }) : null,
         r('Positionsgenauigkeit', el('span', { class: 'muted' }, `± ${nf(s.sigmaCenter * 100, 1)} cm`)),
         r('Bildabdeckung', el('span', { class: 'muted' }, `${nf(s.coverage * 100, 0)} %`), { tip: 'Wie weit die Punkte über das Projektorbild verteilt sind. Über 50 % ist gut.' }),
         r('Wurfverhältnis', el('span', { class: 'muted' }, nf(s.throwRatio, 3))),
