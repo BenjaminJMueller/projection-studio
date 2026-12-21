@@ -375,7 +375,12 @@ if (part !== 'einzeln') {
       let n = 0;
       src.read = () => {
         const f = clean();
-        if (src.pattern?.projectors?.length === 1 && src.pattern.projectors[0] === 'P2' && n++ % 2) f.data.fill(255, 0, Math.floor(f.data.length * 0.4));
+        // Jedes Bild anders gestört (wechselndes Drittel, abwechselnd hell und dunkel): so fällt die Störung auf,
+        // egal welche Bilder der Kameratakt einem Muster zuordnet (nur jedes zweite Bild zu stören hing vom Takt ab)
+        if (src.pattern?.projectors?.length === 1 && src.pattern.projectors[0] === 'P2') {
+          const k = n++, third = Math.floor(f.data.length / 3);
+          f.data.fill(k % 2 ? 255 : 0, (k % 3) * third, ((k % 3) + 1) * third);
+        }
         return f;
       };
       // normale Messung und Vorbereitung sehen ungestörte Bilder
