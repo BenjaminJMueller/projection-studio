@@ -674,6 +674,34 @@ details.more[open]:has(+ details.more) > .group:last-child { margin-bottom: 0; }
 .cam-prog.busy i { clip-path: none !important; width: 32%; border-radius: 4px; animation: cam-busy 1.3s ease-in-out infinite; }
 @keyframes cam-busy { from { transform: translateX(-70%); } to { transform: translateX(285%); } }
 @media (prefers-reduced-motion: reduce) { .cam-prog.busy i { animation: none; width: 100%; opacity: 0.5; } }
+.cam-steps, .cs-parts { list-style: none; margin: 0; padding: 0; }
+.cam-steps { max-width: 460px; width: 100%; margin: 0 auto; }
+.cs { display: grid; grid-template-columns: 20px 1fr; gap: 12px; padding: 10px 0; }
+.cs-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 20px; }
+.cs-head b { font-weight: 600; }
+.cs-head span { color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
+.cs.open .cs-head b { font-weight: 400; color: var(--text-3); }
+.cs.done .cs-head b { font-weight: 400; color: var(--text-2); }
+.cs-mark { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px var(--line-strong); color: #fff; }
+.cs-mark.done { background: var(--ok); box-shadow: none; }
+.cs-mark.active { box-shadow: inset 0 0 0 6px var(--accent); }
+.cs .cam-prog { margin: 8px 0 2px; max-width: none; }
+.cs-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.cs-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--text-3); background: var(--bg-field); }
+.cs-chip.done { color: var(--ok); }
+.cs-chip.active { color: #fff; background: var(--accent); }
+.cs-chip.skipped { text-decoration: line-through; }
+.cs-parts { margin-top: 8px; font-size: 12px; line-height: 24px; color: var(--text-3); }
+.cs-parts li { display: flex; align-items: center; gap: 8px; }
+.cs-parts li.active { color: var(--text); }
+.cs-parts li.done { color: var(--text-2); }
+.cs-parts em { font-style: normal; margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cs-parts .cs-mark { width: 14px; height: 14px; }
+.cs-parts .cs-mark svg { width: 10px; height: 10px; }
+.cs-parts .cs-mark.active { box-shadow: inset 0 0 0 4px var(--accent); }
+.cam-nav { display: flex; align-items: center; gap: 12px; margin-right: auto; padding-left: 4px; font-size: 12px; color: var(--text-3); }
+.cam-nav .on { color: var(--text); font-weight: 600; }
+.cam-nav em { font-style: normal; color: var(--text-2); padding-left: 12px; border-left: 0.5px solid var(--line-strong); }
 .cam-notes { max-width: 460px; width: 100%; margin: 8px auto 0; display: grid; gap: 6px; font-size: 12px; line-height: 17px; color: var(--text-2); }
 .cam-notes > div { display: grid; grid-template-columns: 16px 1fr; gap: 8px; align-items: start; }
 .sheet.cam .body > .btn { margin: 10px auto 0; }
