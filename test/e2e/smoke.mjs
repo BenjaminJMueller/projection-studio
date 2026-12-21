@@ -737,11 +737,21 @@ await win.click('#btnCamAnother');
 await win.waitForSelector('#btnCamMeasure:not([disabled])');
 await win.click('#btnCamMeasure');
 await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
-await win.evaluate(() => window.__sim.aimAtImage('P3', 0.5, 0.85));
+// dritter Standort mit nachgebildeter Strecke (Verzögerung, Übergang, Bildtakt): „Schnell messen“
+await win.evaluate(async (simUrl) => {
+  const { withLatency } = await import(simUrl);
+  window.__app.camcal.useSource(withLatency(window.__sim));
+  window.__sim.aimAtImage('P3', 0.5, 0.85);
+}, new URL('./simCamera.js', import.meta.url).href);
 await win.click('#btnCamAnother');
 await win.waitForSelector('#btnCamMeasure:not([disabled])');
+const fastOn = await win.evaluate(() => document.getElementById('swCamFast')?.checked);
+const tFast = Date.now();
 await win.click('#btnCamMeasure');
 await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
+const fastRun = await win.evaluate(() => ({ mode: window.__app.camcal.state.lastMode, timing: window.__app.camcal.state.timing }));
+console.log('Schnell messen (simulierte Strecke):', ((Date.now() - tFast) / 1000).toFixed(1), 's', JSON.stringify(fastRun));
+if (!fastOn || fastRun.mode !== 'fast') errors.push('error: Schnell messen nicht benutzt ' + JSON.stringify({ fastOn, ...fastRun }));
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-erster-3.png') });
 const self2 = await errOf('result');

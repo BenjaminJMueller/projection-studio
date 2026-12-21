@@ -126,7 +126,8 @@ export class Camera {
     return true;
   }
 
-  /** Nächstes neues Kamerabild abwarten. Wirft, wenn die Kamera STALL_MS lang nichts liefert. */
+  /** Nächstes neues Kamerabild abwarten; gibt seine Ankunftszeit zurück (performance.now()).
+   * Wirft, wenn die Kamera STALL_MS lang nichts liefert. */
   async #next() {
     const v = this.video;
     if (!v) throw new Error('Die Kamera ist nicht mehr verbunden.');
@@ -136,10 +137,11 @@ export class Camera {
       let fresh;
       if (v.requestVideoFrameCallback) {
         let h = 0;
-        fresh = await within(new Promise((r) => { h = v.requestVideoFrameCallback(() => r(true)); }), 250, false);
+        fresh = await within(new Promise((r) => { h = v.requestVideoFrameCallback((now) => r(typeof now === 'number' ? now : performance.now())); }), 250, false);
         if (!fresh) v.cancelVideoFrameCallback?.(h);
-      } else { await wait(40); fresh = v.currentTime !== last; }
-      if (fresh || (v.readyState >= 2 && v.currentTime !== last)) return;
+      } else { await wait(40); fresh = v.currentTime !== last && performance.now(); }
+      if (fresh) return fresh;
+      if (v.readyState >= 2 && v.currentTime !== last) return performance.now();
       if (this.track?.readyState === 'ended') throw new Error('Die Kamera ist nicht mehr verbunden.');
       if (performance.now() - t0 > this.stallMs) throw new Error('Die Kamera liefert keine Bilder mehr. Kabel prüfen oder Kamera neu wählen.');
       if (v.paused) v.play().catch(() => {});
@@ -160,9 +162,20 @@ export class Camera {
   }
 
   async frame(small = false) {
-    await this.#next();
-    for (const t0 = performance.now(); !this.#size() && performance.now() - t0 < this.stallMs;) await this.#next();
+    const t = await this.tick();
+    return { ...this.read(small), t };
+  }
+
+  /** Auf das nächste Kamerabild warten, ohne es auszulesen (billig). Rückgabe: Ankunftszeit. */
+  async tick() {
+    let t = await this.#next();
+    for (const t0 = performance.now(); !this.#size() && performance.now() - t0 < this.stallMs;) t = await this.#next();
     if (!this.#size()) throw new Error('Die Kamera liefert noch kein Bild. Kamera neu wählen oder Projection Studio neu starten.');
+    return t;
+  }
+
+  /** Das gerade angekommene Bild als Helligkeit (direkt nach tick() aufrufen). */
+  read(small = false) {
     const [cv, g] = small ? [this.small, this.gs] : [this.canvas, this.g];
     g.drawImage(this.video, 0, 0, cv.width, cv.height);
     const d = g.getImageData(0, 0, cv.width, cv.height).data;
