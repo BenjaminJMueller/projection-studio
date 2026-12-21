@@ -98,7 +98,7 @@ function buildShader(n, atlas, warps = false) {
         vec2 nd = ndc.xy;
         ${warps ? `if (uMode >= 3 && uWarpOn > 0.5) {
           vec2 st = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), 0.0, 1.0);
-          vec2 dw = texture2D(uWarpAtlas, vec2(st.x, (${i}.0 + clamp(st.y, ${(0.5 / 54).toFixed(5)}, ${(1 - 0.5 / 54).toFixed(5)})) / ${n}.0)).rg;
+          vec2 dw = texture2D(uWarpAtlas, vec2(st.x, (${i}.0 + clamp(st.y, ${(0.5 / WARP_TILE[1]).toFixed(5)}, ${(1 - 0.5 / WARP_TILE[1]).toFixed(5)})) / ${n}.0)).rg;
           nd += vec2(2.0 * dw.x, -2.0 * dw.y);
         }` : ''}
         vec2 r = abs(nd) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
@@ -520,6 +520,7 @@ export class BlendGPU {
     // Feinkorrekturen als weitere Textur, falls noch eine Einheit frei ist
     const warps = this.n + 2 <= (r.capabilities?.maxTextures ?? 16);
     if (warps) Object.assign(uniforms, { uWarpAtlas: { value: null }, uWarpOn: { value: 0 } });
+    else console.warn('Schwarzwert-Ausgleich: keine Textureinheit für die Feinkorrektur frei, Bildränder ohne Feinkorrektur');
     this.wKey = '';
     projs.forEach((p, i) => {
       const s = p.solution;
