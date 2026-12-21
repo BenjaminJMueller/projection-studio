@@ -76,6 +76,40 @@ async function onCtl(e) {
     try { await track.applyConstraints({ advanced: [m.adv || {}] }); ok = true; } catch {}
     reply({ type: 'reply', id: m.id, ok, ...info() });
   } else if (m.type === 'get') reply({ type: 'reply', id: m.id, ok: true, ...info() });
+  else if (m.type === 'still') still(m).catch((err) => reply({ type: 'still-error', id: m.id, error: String(err && err.message || err) }));
+}
+// Messbild: n neue Kamerabilder direkt vom Sensor (nicht aus dem komprimierten Videostrom), als Helligkeit
+// gemittelt und als JPEG hoher Qualität in Stücken über den Datenkanal geschickt.
+let cv = null, g = null;
+function nextFrame(v) {
+  return new Promise((r) => {
+    let done = false; const fin = () => { if (!done) { done = true; r(); } };
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(fin);
+    setTimeout(fin, 120);
+  });
+}
+async function still(m) {
+  const v = $('v'), w = v.videoWidth, h = v.videoHeight, n = Math.max(1, Math.min(4, m.n || 1));
+  if (!w || !h) throw new Error('kein Bild');
+  if (!cv || cv.width !== w || cv.height !== h) { cv = document.createElement('canvas'); cv.width = w; cv.height = h; g = cv.getContext('2d', { willReadFrequently: true }); }
+  const acc = n > 1 ? new Uint16Array(w * h) : null;
+  let img = null;
+  for (let k = 0; k < n; k++) {
+    await nextFrame(v);
+    g.drawImage(v, 0, 0, w, h);
+    img = g.getImageData(0, 0, w, h);
+    if (acc) { const d = img.data; for (let i = 0, j = 0; j < acc.length; i += 4, j++) acc[j] += (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; }
+  }
+  if (acc) { const d = img.data; for (let i = 0, j = 0; j < acc.length; i += 4, j++) { const y = Math.round(acc[j] / n); d[i] = d[i + 1] = d[i + 2] = y; } g.putImageData(img, 0, 0); }
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', m.q || 0.95));
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  reply({ type: 'still-begin', id: m.id, size: buf.length, w, h });
+  const CH = 16384;
+  for (let o = 0; o < buf.length; o += CH) {
+    while (dc.bufferedAmount > 1 << 20) await wait(5);
+    dc.send(buf.subarray(o, o + CH));
+  }
+  reply({ type: 'still-end', id: m.id });
 }
 async function post(path, body) {
   const r = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

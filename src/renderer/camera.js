@@ -208,6 +208,18 @@ export class Camera {
 
   /** n Bilder mitteln (weniger Rauschen). */
   async grab(n = 2) {
+    // Handy: Messbild als Einzelbild in voller Qualität (der Videostrom ist komprimiert). Geht das nicht,
+    // weiter mit dem Videostrom.
+    if (this.remote?.still) {
+      const bmp = await this.remote.still(n);
+      if (bmp) {
+        if (!this.#size()) await this.tick();
+        this.g.drawImage(bmp, 0, 0, this.canvas.width, this.canvas.height);
+        bmp.close?.();
+        const d = this.g.getImageData(0, 0, this.canvas.width, this.canvas.height).data;
+        return luma(d, new Uint8Array(this.width * this.height));
+      }
+    }
     if (n <= 1) return (await this.frame()).data;
     const acc = new Uint16Array(this.width * this.height);
     for (let k = 0; k < n; k++) { const f = await this.frame(); for (let i = 0; i < acc.length; i++) acc[i] += f.data[i]; }

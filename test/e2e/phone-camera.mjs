@@ -60,10 +60,18 @@ try {
     if (!cam) return null;
     const f = await cam.frame(true);
     const settings = await cam.lock(); // geht über den Datenkanal, darf nicht hängen
+    // Messbilder kommen als Einzelbild in voller Qualität vom Handy, nicht aus dem Videostrom
+    let stills = 0;
+    const orig = cam.remote.still;
+    cam.remote.still = (n) => { stills++; return orig(n); };
+    const t0 = performance.now();
+    const img = await cam.grab(2);
+    const grabMs = Math.round(performance.now() - t0);
+    let gsum = 0; for (let i = 0; i < img.length; i += 97) gsum += img[i];
     let sum = 0; for (let i = 0; i < f.data.length; i += 97) sum += f.data[i];
-    return { w: cam.width, h: cam.height, small: [f.w, f.h], bright: sum, label: cam.label, alive: cam.alive(), settings };
+    return { w: cam.width, h: cam.height, small: [f.w, f.h], bright: sum, label: cam.label, alive: cam.alive(), settings, stills, grabLen: img.length, grabBright: gsum, grabMs };
   });
-  if (!got || !got.w || !got.alive || !got.bright) errors.push(`error: Handybild ${JSON.stringify(got)}`);
+  if (!got || !got.w || !got.alive || !got.bright || got.stills !== 1 || got.grabLen !== got.w * got.h || !got.grabBright) errors.push(`error: Handybild ${JSON.stringify(got)}`);
   await phone.waitForSelector('.top.ok', { timeout: 5000 }).catch(() => errors.push('error: Handy zeigt nicht „Verbunden“'));
   await win.waitForTimeout(500);
   await win.screenshot({ path: path.join(outDir, 'phone-02-verbunden.png') });

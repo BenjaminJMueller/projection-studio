@@ -152,3 +152,13 @@ test('Neue Texte: Kamera getrennt', async () => {
   assert.equal(tr('Kamera wieder verbunden.'), 'Camera reconnected.');
   setLang('de');
 });
+
+import { withBitrate } from '../src/renderer/phoneCamera.js';
+test('Handy-Kamera: Antwort hebt die Bitrate für Video an, Audio/Datenkanal bleiben', () => {
+  const sdp = ['v=0', 'm=video 9 UDP/TLS/RTP/SAVPF 96 102', 'a=rtpmap:96 VP8/90000', 'a=rtpmap:102 H264/90000', 'a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', ''].join('\r\n');
+  const out = withBitrate(sdp);
+  assert.match(out, /a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;x-google-min-bitrate=3000;x-google-start-bitrate=8000;x-google-max-bitrate=20000/);
+  assert.match(out, /a=rtpmap:96 VP8\/90000\r\na=fmtp:96 x-google-min-bitrate/);
+  assert.equal(withBitrate(out), out); // zweimal anwenden ändert nichts mehr an fmtp-Zeilen mit x-google
+  assert.ok(out.endsWith('\r\n'));
+});

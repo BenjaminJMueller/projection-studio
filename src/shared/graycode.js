@@ -314,6 +314,115 @@ export function whiteChange(w0, w1, black, step = 5) {
   return d / r;
 }
 
+/**
+ * Hat sich die Kamera zwischen zwei Weißbildern (Anfang und Ende einer Musterfolge) bewegt?
+ * Geprüft wird die Lage, nicht die Helligkeit: Handykameras (iPhone) regeln Belichtung und Tonkurve
+ * laufend und auch örtlich nach, das Bild wird heller, dunkler oder kontrastreicher, ohne dass sich etwas
+ * verschiebt. Deshalb 1. Tonkurve angleichen (beliebige steigende Kurve w0 → w1, aus allen Pixeln),
+ * 2. Verschiebung, Drehung und Maßstab (affin, Lucas-Kanade über die Kanten) schätzen.
+ * Rückgabe: { shift: größte Verschiebung am Rand der beleuchteten Fläche in Kamerapixeln,
+ *             change: verbleibende Abweichung relativ zu Weiß − Schwarz (nur grobe Lichtänderung zählt) }.
+ */
+export function cameraShift(w0, w1, black, w, h, step = 2) {
+  // 1. Tonkurve: mittleres w1 je Wert von w0, steigend gemacht (Pool Adjacent Violators)
+  const sum = new Float64Array(256), cnt = new Float64Array(256);
+  for (let i = 0; i < w0.length; i += step) { if (w0[i] >= 250 || w1[i] >= 250) continue; sum[w0[i]] += w1[i]; cnt[w0[i]]++; }
+  const blocks = [];
+  for (let v = 0; v < 256; v++) {
+    if (!cnt[v]) continue;
+    blocks.push({ lo: v, hi: v, s: sum[v], n: cnt[v] });
+    while (blocks.length > 1) {
+      const B = blocks[blocks.length - 1], A = blocks[blocks.length - 2];
+      if (A.s / A.n <= B.s / B.n) break;
+      blocks.splice(-2, 2, { lo: A.lo, hi: B.hi, s: A.s + B.s, n: A.n + B.n });
+    }
+  }
+  if (!blocks.length) return { shift: 0, change: 0, explained: 0 };
+  const lut = new Float32Array(256), ctr = blocks.map((b) => [(b.lo + b.hi) / 2, b.s / b.n]);
+  for (let v = 0, k = 0; v < 256; v++) {
+    while (k < ctr.length - 1 && ctr[k + 1][0] <= v) k++;
+    const [x0, y0] = ctr[k], [x1, y1] = ctr[Math.min(k + 1, ctr.length - 1)];
+    lut[v] = v <= x0 || x1 === x0 ? y0 : v >= x1 ? y1 : y0 + ((v - x0) / (x1 - x0)) * (y1 - y0);
+  }
+  // 2. Verschiebung je Kachel (3 × 3 über die beleuchtete Fläche, Lucas-Kanade mit einigen Gauss-Newton-
+  // Schritten): w1(x + t) ≈ T(x) = lut(w0(x)). Drehung und Maßstab zeigen sich als unterschiedliche
+  // Verschiebung der Kacheln. Gradient aus T (fest), w1 bilinear abgetastet.
+  const T = (i) => lut[w0[i]];
+  let dev = 0, rng = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, n = 0, s0 = 0, q0 = 0, s1 = 0, q1 = 0;
+  for (let i = 0; i < w0.length; i += step) {
+    if (w0[i] >= 250 || w1[i] >= 250 || w0[i] - black[i] < 12) continue;
+    const x = i % w, y = (i / w) | 0;
+    dev += Math.abs(w1[i] - T(i)); rng += w0[i] - black[i]; n++; s0 += w0[i]; q0 += w0[i] * w0[i]; s1 += T(i); q1 += T(i) ** 2;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  // Kontrast fast weg (z. B. Raumlicht an, Bild grau): zählt als Lichtänderung
+  const sd = (a, q) => Math.sqrt(Math.max(0, q / n - (a / n) ** 2));
+  const contrast = n ? sd(s1, q1) / Math.max(1e-6, sd(s0, q0)) : 1;
+  const change = Math.max(rng ? dev / rng : 0, contrast < 0.25 ? 1 : 0);
+  if (x1 <= x0 || y1 <= y0) return { shift: 0, change, explained: 0 };
+  const at = (X, Y) => {
+    if (X < 0) X = 0; if (Y < 0) Y = 0; if (X > w - 1.001) X = w - 1.001; if (Y > h - 1.001) Y = h - 1.001;
+    const xi = X | 0, yi = Y | 0, fx = X - xi, fy = Y - yi, k = yi * w + xi;
+    return (w1[k] * (1 - fx) + w1[k + 1] * fx) * (1 - fy) + (w1[k + w] * (1 - fx) + w1[k + w + 1] * fx) * fy;
+  };
+  const K = 3, tw = (x1 - x0 + 1) / K, th = (y1 - y0 + 1) / K;
+  let shift = 0, explained = 0;
+  for (let ty = 0; ty < K; ty++) for (let tx = 0; tx < K; tx++) {
+    const xa = Math.max(2, Math.floor(x0 + tx * tw)), xb = Math.min(w - 3, Math.floor(x0 + (tx + 1) * tw));
+    const ya = Math.max(2, Math.floor(y0 + ty * th)), yb = Math.min(h - 3, Math.floor(y0 + (ty + 1) * th));
+    const px = [];
+    let a = 0, b = 0, c = 0;
+    for (let y = ya; y < yb; y += step) for (let x = xa; x < xb; x += step) {
+      const i = y * w + x;
+      if (w0[i] >= 250 || w1[i] >= 250) continue;
+      const gx = (T(i + 1) - T(i - 1)) / 2, gy = (T(i + w) - T(i - w)) / 2;
+      if (gx * gx + gy * gy < 4) continue; // flache Stellen tragen nichts bei
+      a += gx * gx; b += gx * gy; c += gy * gy;
+      px.push(x, y, gx, gy);
+    }
+    const det = a * c - b * b;
+    if (px.length < 4 * 30 || det < 1e-6 * (a + c) ** 2) continue; // zu wenig Struktur in dieser Kachel
+    let dx = 0, dy = 0, E0 = 0, E = 0;
+    for (let it = 0; it < 8; it++) {
+      let rx = 0, ry = 0;
+      E = 0;
+      for (let k = 0; k < px.length; k += 4) {
+        const x = px[k], y = px[k + 1], e = T(y * w + x) - at(x + dx, y + dy);
+        E += e * e; rx += px[k + 2] * e; ry += px[k + 3] * e;
+      }
+      if (!it) E0 = E;
+      const ux = (c * rx - b * ry) / det, uy = (a * ry - b * rx) / det;
+      dx += Math.max(-4, Math.min(4, ux)); dy += Math.max(-4, Math.min(4, uy));
+      if (Math.hypot(ux, uy) < 0.01) break;
+    }
+    E = 0;
+    for (let k = 0; k < px.length; k += 4) { const x = px[k], y = px[k + 1]; E += (T(y * w + x) - at(x + dx, y + dy)) ** 2; }
+    const ex = E0 > 0 ? Math.max(0, 1 - E / E0) : 0, sh = Math.hypot(dx, dy);
+    // Nur Verschiebungen zählen, die die Abweichung wirklich erklären (sonst Rauschen, Kompression)
+    if (ex > 0.2 && sh > shift) { shift = sh; explained = ex; }
+  }
+  return { shift, change, explained };
+}
+
+/** Kamera bewegt (ab 1 Pixel) oder Licht grob verändert? Belichtungsautomatik zählt nicht. */
+export function cameraMoved(w0, w1, black, w, h) {
+  const { shift, change, explained } = cameraShift(w0, w1, black, w, h);
+  return shift > 1 || change > 0.25;
+}
+
+function solve6(M, r) {
+  const n = 6, A = Array.from({ length: n }, (_, i) => [...M.slice(i * n, i * n + n), r[i]]);
+  for (let i = 0; i < n; i++) A[i][i] += 1e-9 + A[i][i] * 1e-6;
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let i = c + 1; i < n; i++) if (Math.abs(A[i][c]) > Math.abs(A[p][c])) p = i;
+    if (Math.abs(A[p][c]) < 1e-12) return null;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let i = 0; i < n; i++) if (i !== c) { const f = A[i][c] / A[c][c]; for (let k = c; k <= n; k++) A[i][k] -= f * A[c][k]; }
+  }
+  return A.map((row, i) => row[n] / row[i]);
+}
+
 export function filterCells(cells, maxErr = 2.5) {
   if (cells.length < 8) return cells;
   const key = (c) => `${c.u},${c.v}`;
