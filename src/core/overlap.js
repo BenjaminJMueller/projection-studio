@@ -12,7 +12,7 @@
 // Überlappungen und weich auslaufend. Weil alle Projektoren dieselbe Stelle S der Kamera verwenden,
 // passen sie in der Überlappung zueinander, auch wenn die Kameralage selbst etwas ungenau ist.
 import { projectPoint, cameraCenter, pixelRay, visibleImageRect } from './solver.js';
-import { robustSolve, surfacePoint, cameraLens } from './autocal.js';
+import { solveCamera, surfacePoint } from './autocal.js';
 import { makeWarp, withoutFix, fixOffset } from '../shared/warp.js';
 
 export const FIX_SPACING = 40; // Projektorpixel zwischen zwei Stützstellen der Korrektur
@@ -175,7 +175,7 @@ export function overlapCorrection(o, intersect) {
       }
     }
     if (pts.length < 12) { cameras.push(null); continue; }
-    const cam = robustSolve({ points: pts, width: s.camW, height: s.camH, lens: cameraLens(), mountMode: 'normal', allowMirror: false, pixelSigma: 1 });
+    const cam = solveCamera(pts, s.camW, s.camH); // mit radialer Verzeichnung der Kamera
     if (!cam.ok) { cameras.push(null); continue; }
     cameras.push({ ...cam.solution, center: cameraCenter(cam.solution.R, cam.solution.t), rms: cam.solution.rms });
     // 2) Je Zelle: Stelle S aus dem Kamerastrahl, gewünschter Versatz im Projektorbild
