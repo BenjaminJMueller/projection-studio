@@ -153,7 +153,7 @@ export function createTuning(h) {
     } }, el('div', { class: 'ci', html: h.icon(icon, 26) }), el('b', {}, title), el('span', {}, sub));
     return [
       el('h1', {}, 'Raum einmessen'),
-      el('p', { class: 'lead' }, 'Jeder Lautsprecher spielt nacheinander einen kurzen Ton. Gemessen wird an mehreren Stellen der Liegefläche, die Korrektur gilt für den ganzen Raum, nicht für einen Punkt.'),
+      el('p', { class: 'lead' }, 'Jeder Lautsprecher spielt einen kurzen Ton. Gemessen wird an mehreren Stellen der Liegefläche.'),
       el('div', { class: 'choices' },
         choice('phone', 'phone', 'Smartphone', 'per QR-Code, im selben WLAN'),
         choice('interface', 'mic', 'Messmikrofon', 'an einem Audio-Interface')),
@@ -168,7 +168,7 @@ export function createTuning(h) {
       el('img', { src: s.qr, alt: 'QR-Code', width: 148, height: 148 }),
       el('div', {},
         el('b', {}, connected ? 'Handy verbunden' : 'Mit dem Handy scannen'),
-        el('p', {}, connected ? 'Mikrofon ist freigegeben. Handy an die erste Messstelle legen.' : 'Kamera-App öffnen, Code scannen, die Warnung zum Zertifikat einmal bestätigen und „Mikrofon freigeben“ tippen.'),
+        el('p', {}, connected ? 'Mikrofon ist freigegeben. Handy an die erste Messstelle legen.' : 'Code scannen, Zertifikat bestätigen, „Mikrofon freigeben“ tippen.'),
         connected ? el('div', { class: 'meter big', id: 'tuneLevel' }, el('i')) : el('code', {}, s.url),
         s.addresses?.length > 1 ? el('select', { onchange: (e) => startPhone(e.target.value), 'aria-label': 'Netzwerk' }, ...s.addresses.map((a) => el('option', { value: a.address, selected: a.address === s.ip }, `${a.name} · ${a.address}`))) : null));
   }
@@ -208,7 +208,7 @@ export function createTuning(h) {
     const r = R[W.sel] || R[0];
     return [
       el('h1', {}, 'Ergebnis'),
-      el('p', { class: 'lead' }, `Gemittelt über ${W.measurements.length} Messstellen. Laufzeit und Pegel gleichen die Lautsprecher an, der Klang wird nur dort korrigiert, wo es an allen Stellen gleich ist.`),
+      el('p', { class: 'lead' }, `Gemittelt über ${W.measurements.length} Messstellen.`),
       el('div', { class: 'tune-table' },
         el('div', { class: 'th' }, el('span', {}, 'Nr.'), el('span', {}, 'Laufzeit'), el('span', {}, 'Pegel'), el('span', {}, 'Filter')),
         ...R.map((x, k) => el('button', { class: `tr ${k === W.sel ? 'on' : ''}`, onclick: () => { W.sel = k; render(); } },

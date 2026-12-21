@@ -45,7 +45,7 @@ test('Neue Texte: Zuordnung, Drehen, Maus', () => {
 
 test('Bildmodus-Hinweis mit Zahlen', () => {
   setLang('en');
-  assert.match(tr('So wie im Menü des Projektors unter Seitenverhältnis eingestellt. Panel 1280 × 800, Signal 1920 × 1080. Bei Zoom und Nativ schneidet der Projektor einen Teil des Signals ab, das berücksichtigen Kalibrierung und Überblendung. „Voll“ (gestreckt) wird nicht unterstützt.'), /^As set in the projector menu.*Panel 1280 × 800, signal 1920 × 1080/);
+  assert.match(tr('Wie im Projektormenü unter Seitenverhältnis. Panel 1280 × 800, Signal 1920 × 1080. Zoom und Nativ schneiden einen Teil des Signals ab. „Voll“ (gestreckt) geht nicht.'), /^As in the projector menu.*Panel 1280 × 800, signal 1920 × 1080/);
   assert.equal(tr('± 25 cm'), '± 25 cm');
   setLang('de');
 });
@@ -80,14 +80,14 @@ test('Update-Texte sind übersetzt', () => {
 
 test('Neue Texte: Kamera sieht kein Licht', () => {
   setLang('en');
-  assert.match(tr('Die Kamera sieht kein Licht von Projektor 4. Zeigt die Fläche dieses Projektors gerade Streifen? Wenn nicht: Zuordnung unter „Einrichten“ prüfen. Wenn ja: Kamera so drehen, dass sie mehr von dieser Fläche sieht.'), /^The camera sees no light from Projector 4\. Does/);
+  assert.match(tr('Kein Licht von Projektor 4 zu sehen. Zeigt er Streifen, die Kamera darauf richten. Sonst Zuordnung unter „Einrichten“ prüfen.'), /^No light from Projector 4 visible\. If/);
   setLang('de');
 });
 
 test('Neue Texte: Kamera startet immer mit den Punkten von Hand', () => {
   setLang('en');
   assert.equal(tr('5 Punkte von Hand'), '5 points by hand');
-  assert.match(tr('Start sind die Punkte von Hand dieses Projektors. 4 reichen, auch wenn sie ungenau sind. Projektor und Kamera werden dann gemeinsam gelöst, jeder weitere Kamera-Standort macht das Ergebnis genauer.'), /^The start is the points set by hand/);
+  assert.match(tr('4 grobe Punkte reichen, die Kamera übernimmt die Feinarbeit.'), /^4 rough points are enough/);
   assert.equal(tr('Die Kamera sieht zu wenig vom Projektorbild auf dem Modell. Grobe Punkte prüfen.'), 'The camera sees too little of the projector image on the model. Check the rough points.');
   setLang('de');
 });
@@ -97,5 +97,15 @@ test('Neue Texte: Ergebnisseite Kamera', () => {
   assert.equal(tr('82 % des Bilds gemessen · 3 Kamera-Standort(e)'), '82 % of the image measured · 3 camera position(s)');
   assert.match(tr('Die Bildgröße passt eher zum Bildmodus „Nativ“. Im Projektormenü prüfen und den Bildmodus gleich einstellen.'), /^The image size fits the image mode “Native”/);
   assert.equal(tr('noch nicht gemessen'), 'not measured yet');
+  setLang('de');
+});
+
+test('Schrittliste der Kamera-Messung', () => {
+  setLang('en');
+  for (const t of ['Kamera einstellen', 'Muster aufnehmen', 'Berechnen', 'Jeder Projektor einzeln', 'Kamera-Standorte', 'Alle gemeinsam', 'Ergebnis je Projektor',
+    'Überlappungen', 'Aufstellen', 'An diesem Standort ausgelassen', 'Kamera nicht bewegen, Licht nicht verändern.', 'Aufnahmen fertig, die Kamera darf bewegt werden.']) assert.notEqual(tr(t), t, t);
+  assert.equal(tr('3 von 8'), '3 of 8');
+  assert.equal(tr('Standort 2'), 'Position 2');
+  assert.equal(tr('Projektor 2, Projektor 4 an diesem Standort ausgelassen, schnell messen war nicht sicher genug.'), 'Projector 2, Projector 4 left out at this position, fast measurement was not reliable enough.');
   setLang('de');
 });

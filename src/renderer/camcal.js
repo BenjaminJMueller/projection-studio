@@ -51,12 +51,14 @@ export function createCamcal(h) {
     busy: false, message: '', progress: null, level: 255, settle: 250, live: false, best: 0, focusNow: 0,
     sessions: [], result: null, blur: null, controls: {}, locked: null, abort: false,
     timing: null, fastOff: false, fastFails: 0, steadyOff: false, lastMode: null, computing: false,
+    stage: 'prepare', rounds: null, compute: null, comp: null,
   };
   // Abbrechen muss immer sofort wirken, auch wenn die Kamera gerade nicht antwortet: jeder Schritt der
   // Messung läuft gegen dieses Versprechen, das „Abbrechen“ sofort verwirft.
   let aborted = null, abortNow = () => {};
   function startRun() {
     W.abort = false; W.fastOff = false; W.fastFails = 0; W.steadyOff = false; W.timing = null; W.lastMode = null;
+    W.stage = 'prepare'; W.rounds = null; W.compute = null; W.comp = null;
     aborted = new Promise((_, reject) => { abortNow = () => reject(new Error('abort')); });
     aborted.catch(() => {});
   }
@@ -153,7 +155,7 @@ export function createCamcal(h) {
       W.message = '';
     } catch (e) {
       W.source = null;
-      W.message = e.name === 'NotAllowedError' ? tr('Kein Zugriff auf die Kamera. In den Systemeinstellungen unter Datenschutz die Kamera für Projection Studio erlauben.') : tr(`Kamera: ${e.message}`);
+      W.message = e.name === 'NotAllowedError' ? tr('Kein Zugriff auf die Kamera. In den Systemeinstellungen unter Datenschutz erlauben.') : tr(`Kamera: ${e.message}`);
     }
     render();
   }
@@ -166,7 +168,7 @@ export function createCamcal(h) {
   function cameraLost() {
     if (W.simulated || !sheetOpen()) return;
     W.lost = true;
-    if (!W.busy) { W.message = tr('Kamera getrennt. Sobald sie wieder angesteckt ist, wird sie automatisch verbunden.'); render(); }
+    if (!W.busy) { W.message = tr('Kamera getrennt. Sie verbindet sich nach dem Anstecken von selbst.'); render(); }
     // devicechange kommt nicht auf jedem System zuverlässig: zusätzlich alle 1,5 s nachsehen
     clearTimeout(retryTimer);
     retryTimer = setTimeout(reconnect, 1500);
@@ -175,7 +177,7 @@ export function createCamcal(h) {
     clearTimeout(retryTimer);
     if (W.simulated || !sheetOpen() || reconnecting) return;
     if (usingPhone()) { // das Handy verbindet sich selbst neu, dann kommt phone.onstream
-      if (W.lost && !W.busy) { W.message = tr('Verbindung zum Handy unterbrochen. Seite auf dem Handy geöffnet und Display an lassen, es verbindet sich selbst neu.'); render(); }
+      if (W.lost && !W.busy) { W.message = tr('Verbindung zum Handy unterbrochen. Seite dort offen und Display an lassen.'); render(); }
       return;
     }
     const list = await listCameras();
@@ -292,6 +294,7 @@ export function createCamcal(h) {
   /** Belichtung festlegen (Weiß darf nicht übersteuern) und Verzögerung Projektor → Kamera messen. */
   async function prepare(ids, onWhite = null) {
     const src = W.source;
+    W.stage = 'prepare';
     W.progress = { text: tr('Belichtung wird eingestellt …'), value: 0 }; render();
     // Kamera-Automatik aus: die Kamera ist fest eingestellt, nichts an ihr ändern und nichts einregeln lassen
     const steady = useSteady();
@@ -306,7 +309,7 @@ export function createCamcal(h) {
     // Kamera ohne feste Belichtung (häufig unter macOS): sie regelt selbst nach, die Messung geht trotzdem,
     // weil jedes Streifenmuster gegen sein Gegenbild verglichen wird. Projektorhelligkeit regelt das Übersteuern.
     const fixed = !!W.locked?.exposure;
-    if (!fixed && !steady && !W.simulated) W.message = tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.');
+    if (!fixed && !steady && !W.simulated) W.message = tr('Belichtung bleibt automatisch. Raum möglichst dunkel halten.');
     // Weiß darf nicht übersteuern: je Projektor einzeln prüfen (Überlappungen wären sonst doppelt hell)
     W.progress = { text: tr('Helligkeit wird geprüft …'), value: 0 }; render();
     await g(showOrFail(ids, { kind: 'black' })); await pause(quick() ? 0 : 400);
@@ -359,6 +362,13 @@ export function createCamcal(h) {
     const plan = job ? job.plan(single) : patternPlan(p.resolution[0], p.resolution[1], SHIFT, { single });
     return { ids: job?.ids || [p.id], name: job?.name || displayName(p), plan, dec: job ? job.decoder(single) : new GrayDecoder(W.source.width, W.source.height, plan) };
   };
+  /** Fortschritt beim Messen: der Balken läuft über alle Durchgänge, nicht für jeden Projektor von vorn. */
+  function patternProgress(label, i, n) {
+    const k = Math.max(0, W.rounds?.findIndex((x) => x.state === 'active') ?? 0), all = W.rounds?.length || 1;
+    W.stage = 'measure';
+    W.progress = { text: tr(`${label}: Muster ${Math.min(i + 1, n)} von ${n}`), value: (k + Math.min(1, i / n)) / all };
+    updateProgress();
+  }
   /** Musterfolge aufnehmen und dekodieren. */
   async function capture(p, label, job = null) {
     const src = W.source;
@@ -367,14 +377,13 @@ export function createCamcal(h) {
     for (let i = 0; i < plan.frames.length; i++) {
       if (W.abort) throw new Error('abort');
       const f = plan.frames[i];
-      W.progress = { text: tr(`${label}: Muster ${i + 1} von ${plan.frames.length}`), value: i / plan.frames.length };
-      updateProgress();
+      patternProgress(label, i, plan.frames.length);
       await g(showOrFail(ids, f));
       await pause(W.settle);
       const img = await grab(quick() ? 1 : 2);
       if (f.kind === 'white') white0 = img;
       dec.add(f, img);
-      if (f.kind === 'black' && dec.litFraction < 0.002) throw Object.assign(new Error(tr(`Die Kamera sieht kein Licht von ${name}. Zeigt die Fläche dieses Projektors gerade Streifen? Wenn nicht: Zuordnung unter „Einrichten“ prüfen. Wenn ja: Kamera so drehen, dass sie mehr von dieser Fläche sieht.`)), { noLight: true });
+      if (f.kind === 'black' && dec.litFraction < 0.002) throw Object.assign(new Error(tr(`Kein Licht von ${name} zu sehen. Zeigt er Streifen, die Kamera darauf richten. Sonst Zuordnung unter „Einrichten“ prüfen.`)), { noLight: true });
     }
     // Bewegt? Weiß am Ende mit Weiß am Anfang vergleichen
     await g(showOrFail(ids, { kind: 'white' })); await pause(W.settle);
@@ -399,7 +408,7 @@ export function createCamcal(h) {
       now: () => performance.now(),
       wait: (ms) => wait(ms),
       aborted: () => W.abort,
-      onProgress: (i) => { W.progress = { text: tr(`${label}: Muster ${Math.min(i + 1, n)} von ${n}`), value: Math.min(1, i / n) }; updateProgress(); },
+      onProgress: (i) => patternProgress(label, i, n),
       onImage: (i, img) => {
         if (i === n) { white1 = img; return; }
         if (i === 0) white0 = img;
@@ -418,13 +427,13 @@ export function createCamcal(h) {
   const useSteady = () => steadyEnabled() && !W.steadyOff && fastEnabled() && !W.fastOff && !quick() && !!W.source?.tick && !W.source?.remote;
   function steadyFailed() {
     W.steadyOff = true;
-    W.message = tr('Die Kamera regelt noch selbst nach oder das Bild war nicht sicher genug. Es wird wie ohne „Kamera-Automatik aus“ gemessen.'); render();
+    W.message = tr('Kamera regelt noch selbst nach. Es wird ohne „Kamera-Automatik aus“ gemessen.'); render();
   }
   /** Schnelle Messung war technisch nicht sicher: nur dieser Durchgang wird normal gemessen, der nächste
    * versucht es wieder schnell. Erst nach zwei Fehlschlägen in Folge bleibt es für diese Messung bei normal. */
   function quickFailed(name) {
     W.lastMode = 'fallback';
-    if (++W.fastFails >= 2) { W.fastOff = true; W.message = tr('Schnelle Messung ist hier nicht sicher genug. Es wird normal gemessen.'); } else W.message = tr(`Schnelle Messung war bei ${name} nicht sicher genug, dort wird normal gemessen.`);
+    if (++W.fastFails >= 2) { W.fastOff = true; W.message = tr('Schnell messen ist hier nicht sicher genug. Weiter mit normaler Messung.'); } else W.message = tr(`${name} wird normal gemessen, schnell war nicht sicher genug.`);
     render();
   }
   /** Schärfe-Urteil einer Aufnahme. Beim Ausgleich zählen nur Projektoren, von denen die Kamera genug sieht. */
@@ -442,25 +451,26 @@ export function createCamcal(h) {
   // ------------------------------------------------------------ Anzeige beim Rechnen
   // Die Muster sind durch, die Projektoren werden dunkel, der Balken läuft und die Sekunden zählen:
   // so ist zu sehen, dass gerechnet wird und nichts hängt.
-  let compTimer = 0, compText = '', compT0 = 0;
-  const compShow = () => { W.progress = { text: `${compText}\u00a0${Math.round((performance.now() - compT0) / 1000)}\u00a0s`, value: 1 }; updateProgress(); };
-  function computing(text) {
-    W.message = ''; W.computing = true;
-    compT0 = performance.now(); compText = tr(text);
-    W.progress = { text: compText, value: 1 };
+  let compTimer = 0, compT0 = 0;
+  /** Teile der Rechnung in ihrer Reihenfolge: [Kennung, Text]. */
+  const COMP = [['single', 'Jeder Projektor einzeln'], ['site', 'Kamera-Standorte'], ['joint', 'Alle gemeinsam'], ['result', 'Ergebnis je Projektor'], ['overlap', 'Überlappungen']];
+  const compShow = () => { W.progress = { text: tr(`${Math.round((performance.now() - compT0) / 1000)} s`), value: 1 }; updateProgress(); };
+  function computing() {
+    W.message = ''; W.computing = true; W.stage = 'compute'; W.comp = null;
+    // nur der Gesamtausgleich rechnet in mehreren Teilen
+    W.compute = W.global && !W.overlap ? COMP.filter(([k]) => k !== 'overlap' || W.sessions.some((x) => x.dense)) : null;
+    compT0 = performance.now();
     show([], { kind: 'black' });
+    compShow();
     render();
     clearInterval(compTimer);
     compTimer = setInterval(compShow, 1000);
   }
-  /** Woran der Gesamtausgleich gerade rechnet: vier Schritte, mit Zähler je Projektor und Standort. */
+  /** Woran der Gesamtausgleich gerade rechnet, mit Zähler je Projektor oder Standort. */
   function compStep({ kind, i, n }) {
     if (!W.computing) return;
-    compText = kind === 'single' ? tr(`Schritt 1 von 4: Projektor ${i} von ${n} einzeln`)
-      : kind === 'site' ? tr(`Schritt 2 von 4: Kamera-Standort ${i} von ${n}`)
-        : kind === 'joint' ? tr('Schritt 3 von 4: alle gemeinsam')
-          : kind === 'result' ? tr(`Schritt 4 von 4: Ergebnis für Projektor ${i} von ${n}`) : tr(kind);
-    compShow();
+    W.comp = { kind, i, n };
+    updateProgress();
   }
   function computed() { clearInterval(compTimer); W.computing = false; }
 
@@ -493,7 +503,7 @@ export function createCamcal(h) {
         // „Immer“: einmal wiederholen, dann diesen Durchgang auslassen (Ausgleich) oder mit Hinweis aufhören
         if (tries < 1) continue;
         if (W.global) return null;
-        throw new Error(tr('Schnelle Messung war nicht sicher genug. Kamera fest aufstellen und Raum abdunkeln, oder „Schnell messen“ auf „An“ stellen.'));
+        throw new Error(tr('Schnell messen war nicht sicher genug. Kamera fest aufstellen, Raum abdunkeln oder „Schnell messen“ auf „An“ stellen.'));
       }
       if (W.lastMode !== 'fallback') W.lastMode = 'normal';
       for (;;) {
@@ -506,8 +516,8 @@ export function createCamcal(h) {
           W.settle = Math.max(1200, W.settle * 2);
           continue;
         }
-        if (c.moved && repeats++ < 1) { W.message = tr('Kamera oder Licht hat sich während der Messung verändert. Messung wird wiederholt.'); render(); continue; }
-        if (c.moved) throw new Error(tr('Kamera oder Licht verändert sich während der Messung. Kamera fest aufstellen, Raum abdunkeln.'));
+        if (c.moved && repeats++ < 1) { W.message = tr('Kamera oder Licht hat sich verändert. Messung wird wiederholt.'); render(); continue; }
+        if (c.moved) throw new Error(tr('Kamera oder Licht verändert sich. Kamera fest aufstellen, Raum abdunkeln.'));
         return c;
       }
     };
@@ -574,15 +584,18 @@ export function createCamcal(h) {
       W.progress = { text: tr('Sichtbare Projektoren werden gesucht …'), value: 0 }; updateProgress();
       const ids = maps ? all.filter((id) => maps[id]?.fraction > 0.005) : await visible(all);
       if (!ids.length) throw new Error(tr('Die Kamera sieht keinen kalibrierten Projektor. Kamera auf die Projektionsfläche richten.'));
-      if (W.overlap && ids.length < 2) throw new Error(tr('Die Kamera sieht nur einen Projektor. Kamera auf eine Stelle richten, an der sich zwei Projektorbilder überschneiden.'));
+      if (W.overlap && ids.length < 2) throw new Error(tr('Die Kamera sieht nur einen Projektor. Auf eine Überlappung richten.'));
       const src = W.source, views = [], skipped = [];
       // Schärfeansicht: alle Projektoren des Standorts in einer Karte, darunter das hellste Weißbild je Pixel
       let sharp = 1, white = null;
       const smaps = [];
       // Durchgänge: nacheinander je Projektor einer; gleichzeitig alle zusammen, die sich im Kamerabild nicht berühren
       const rounds = maps ? patternGroups(ids, maps) : ids.map((id) => [id]);
-      if (maps) { W.groups = rounds; render(); }
+      if (maps) W.groups = rounds;
+      W.rounds = rounds.map((x) => ({ ids: x, state: 'open' }));
+      render();
       for (const [k, round] of rounds.entries()) {
+        W.rounds[k].state = 'active';
         const ps = round.map((id) => S.project.projectors.find((x) => x.id === id));
         let t, parts;
         if (ps.length === 1) {
@@ -597,6 +610,7 @@ export function createCamcal(h) {
           parts = t && t.dec.parts.map((x, i) => ({ p: ps[i], dec: x.dec, assess: t.assess.parts[x.id] }));
         }
         // „Schnell messen: Immer“ und hier nicht sicher: an diesem Standort ausgelassen
+        W.rounds[k].state = t ? 'done' : 'skipped';
         if (!t) { skipped.push(...ps.map(displayName)); continue; }
         for (const { p, dec, assess } of parts) {
           // Überlappungen: alle Zellen (dicht), Gesamtausgleich: gleichmäßig ausgedünnt
@@ -609,9 +623,9 @@ export function createCamcal(h) {
         if (!white) white = { data: t.white.slice(), w: src.width, h: src.height };
         else { const d = white.data, n = t.white; for (let i = 0; i < d.length; i++) if (n[i] > d[i]) d[i] = n[i]; }
       }
-      if (!views.length || (W.overlap && skipped.length && views.length < 2)) throw new Error(tr('Schnelle Messung war nicht sicher genug. Kamera fest aufstellen und Raum abdunkeln, oder „Schnell messen“ auf „An“ stellen.'));
+      if (!views.length || (W.overlap && skipped.length && views.length < 2)) throw new Error(tr('Schnell messen war nicht sicher genug. Kamera fest aufstellen, Raum abdunkeln oder „Schnell messen“ auf „An“ stellen.'));
       W.sessions.push({ views, dense, skipped, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}`, sharp, map: mergeSharpness(smaps), white });
-      computing(W.overlap ? 'Überlappungen werden berechnet …' : 'Alle Projektoren und Standorte werden gemeinsam berechnet …');
+      computing();
       const before = W.result;
       await solve();
       if (!W.result?.ok) {
@@ -639,17 +653,20 @@ export function createCamcal(h) {
     render();
     try {
       await ensureMesh();
+      W.rounds = [{ ids: [p.id], state: 'open' }];
       await prepare([p.id]);
       const src = W.source;
+      W.rounds[0].state = 'active';
       const t = await captureChecked(p, displayName(p));
+      W.rounds[0].state = 'done';
       const cells = thinCells(filterCells(t.dec.cells(t.assess.drop)), p.resolution[0], p.resolution[1], 300);
-      if (cells.length < 12) throw new Error(tr(`Die Kamera sieht zu wenig von ${displayName(p)}. Kamera mehr auf diesen Projektor richten.`));
+      if (cells.length < 12) throw new Error(tr(`Die Kamera sieht zu wenig von ${displayName(p)}. Mehr darauf richten.`));
       // Projektor und Kamera werden gemeinsam gelöst, Startwert sind die Punkte von Hand.
       // Die Zellen bleiben roh, jeder weitere Standort rechnet alle zusammen neu.
       W.start ||= p.solution; // Startwert bleibt für alle Standorte derselbe
       W.sessions.push({ sharp: t.assess.sharp, map: t.dec.sharpnessMap(t.assess.probe), white: { data: t.white, w: src.width, h: src.height }, scale: t.assess.scale,
         cells, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}` });
-      computing('Projektor und Kamera werden gemeinsam berechnet …');
+      computing();
       const before = W.result;
       await solve();
       if (!W.result?.ok) {
@@ -724,7 +741,7 @@ export function createCamcal(h) {
       // Überlappungen mitmessen: dieselben Aufnahmen, bezogen auf die ausgeglichenen Lösungen (Vorschau fürs
       // Ergebnis; beim Übernehmen wird mit den endgültigen Lösungen noch einmal gerechnet)
       const ds = denseSessions(), res = W.result;
-      if (res?.ok && ds.length) compStep({ kind: 'Überlappungen werden berechnet …' });
+      if (res?.ok && ds.length) compStep({ kind: 'overlap' });
       if (res?.ok && ds.length) res.overlap = await overlapRun(ds, (p) => (res.results[p.id]?.ok ? res.results[p.id].solution : p.solution)).catch((e) => ({ ok: false, message: e.message }));
       return;
     }
@@ -769,11 +786,11 @@ export function createCamcal(h) {
     }
     return n ? { rms: Math.sqrt(se / n), count: n, off } : null;
   }
-  const HAND_TIP = 'Punkte von Hand sind die einzige Kontrolle am echten Raum: So weit liegt die Kamera-Lösung an diesen Punkten daneben. Der Fehler oben sagt nur, wie gut die Kamera-Messung in sich passt. Bei grob gesetzten Punkten zeigt der Wert deren Ungenauigkeit.';
+  const HAND_TIP = 'Abweichung der Kamera-Lösung an den Punkten von Hand. Nur sie zeigen, ob das Bild im Raum sitzt. Grob gesetzte Punkte weichen immer etwas ab.';
   /** Schalter, nur wenn Punkte von Hand der Kamera-Lösung widersprechen. */
   function keepRow() {
     return el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Punkte von Hand behalten'),
-      h.infoBtn('Aus: Punkte von Hand, die nicht zur Kamera-Lösung passen, werden beim Übernehmen abgewählt. Richtig, wenn sie nur grob gesetzt sind. Ein: Alle Punkte bleiben und zählen stärker als die Kamera-Punkte. Richtig, wenn sie genau gesetzt sind. Dann liegt die Kamera-Lösung im Raum daneben, meist weil das 3D-Modell vom Raum abweicht, und die Punkte ziehen sie an die richtige Stelle.')),
+      h.infoBtn('Aus: Unpassende Punkte werden abgewählt, richtig bei grob gesetzten. Ein: Alle bleiben und zählen stärker als die Kamera, richtig bei genau gesetzten.')),
       el('div', { class: 'ctl' }, el('input', { type: 'checkbox', class: 'switch', id: 'swKeepManual', checked: !!W.keepManual, onchange: (e) => { W.keepManual = e.target.checked; } })));
   }
   const storePoints = (p, res) => {
@@ -872,12 +889,12 @@ export function createCamcal(h) {
       el('img', { src: s.qr, alt: 'QR-Code', width: 148, height: 148 }),
       el('div', {},
         el('b', {}, phone.pc ? 'Handy verbindet …' : 'Mit dem Handy scannen'),
-        el('p', {}, 'Kamera-App öffnen, Code scannen, die Warnung zum Zertifikat einmal bestätigen und „Kamera freigeben“ tippen. Handy und Rechner müssen im selben WLAN sein, Internet ist nicht nötig.'),
+        el('p', {}, 'Code scannen, Zertifikat bestätigen, „Kamera freigeben“ tippen. Handy und Rechner im selben WLAN.'),
         el('code', {}, s.url),
         s.addresses?.length > 1 ? el('select', { onchange: (e) => openPhone(e.target.value), 'aria-label': 'Netzwerk' }, ...s.addresses.map((a) => el('option', { value: a.address, selected: a.address === s.ip }, `${a.name} · ${a.address}`))) : null)));
   }
   function focusBar(label = 'Schärfe') {
-    return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, label), h.infoBtn('Bestwert der letzten Sekunden = voller Balken')),
+    return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, label), h.infoBtn('Voller Balken = bester Wert der letzten Sekunden')),
       el('div', { class: 'ctl' }, el('div', { class: 'meter big cam-focus', id: 'camFocus', style: 'width:100%' }, el('i'))));
   }
   const pname = (id) => displayName(S.project.projectors.find((x) => x.id === id));
@@ -887,24 +904,24 @@ export function createCamcal(h) {
     const camRow = W.simulated ? null : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera')),
       el('div', { class: 'ctl' }, el('select', { onchange: (e) => chooseCamera(e.target.value) }, ...cameraOptions())));
     const notes = [];
-    if (!n) notes.push('Erst Projektoren kalibrieren, von Hand oder mit Kamera. Grobe Lösungen reichen.');
-    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen. Zum Messen müssen die Projektoren Bild bekommen.');
+    if (!n) notes.push('Erst Projektoren kalibrieren, grob reicht.');
+    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen.');
     return [
       el('h1', {}, 'Alle Projektoren ausgleichen'),
       el('p', { class: 'lead' }, W.sessions.length
-        ? 'Kamera an einen neuen Standort stellen, so dass sie andere Projektoren oder deren Überschneidungen sieht.'
-        : 'Kamera fest aufstellen (Stativ), am besten so, dass sie Teile mehrerer Projektoren und ihre Überschneidungen sieht. Alle kalibrierten Projektoren zeigen jetzt ein Schachbrett.'),
+        ? 'Kamera umstellen: auf andere Projektoren oder deren Überlappungen.'
+        : 'Kamera auf ein Stativ stellen. Sie sollte mehrere Projektoren und ihre Überlappungen sehen.'),
       preview(),
       el('div', { class: 'group' }, camRow,
         el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Projektoren'),
-          h.infoBtn('Pro Standort werden alle Projektoren gemessen, die die Kamera sieht. Danach werden alle Projektoren und alle Kamera-Standorte gemeinsam gelöst. Wo sich Bilder überschneiden, passen sie danach genau zueinander, und Fehler wandern nicht mehr von einem Projektor zum nächsten.')),
+          h.infoBtn('Gemessen wird, was die Kamera sieht. Danach werden alle Projektoren und Standorte gemeinsam berechnet.')),
           el('div', { class: 'ctl' }, el('span', { class: 'muted' }, tr(`${n} kalibriert`)))),
         el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Messung'),
-          h.infoBtn('Nacheinander: jeder Projektor, den die Kamera sieht, zeigt seine Streifenmuster einzeln. Gleichzeitig: Die Kamera kann irgendwohin zeigen. Ein kurzer Durchgang ermittelt, welche Projektoren sie wo sieht. Projektoren, deren Bilder sich im Kamerabild nicht berühren, zeigen ihre Muster dann zusammen, sich überschneidende wechseln sich ab, alle anderen bleiben dunkel. Gleich genau und schneller, sobald die Kamera mehr als zwei Projektoren sieht. Gilt für diesen Rechner.')),
+          h.infoBtn('Gleichzeitig: Projektoren, die sich im Kamerabild nicht berühren, messen zusammen. Gleich genau, schneller ab drei sichtbaren Projektoren.')),
           el('div', { class: 'ctl' }, el('div', { class: 'seg', id: 'segCamAll' },
             ...[[false, 'Nacheinander'], [true, 'Gleichzeitig']].map(([v, t]) => el('button', { class: allAtOnce() === v ? 'on' : '', onclick: () => { store(ALL_KEY, v); render(); } }, t))))),
         el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Überlappungen mitmessen'),
-          h.infoBtn('Nutzt dieselben Aufnahmen, um nach dem Ausgleich auch die Überlappungen nachzumessen, wie „Überlappungen nachmessen“ in der Feinkorrektur. Das Ergebnis kommt beim Übernehmen in die Feinkorrektur, nur in den Überlappungen und weich auslaufend. Feinkorrektur von Hand bleibt unverändert. Gilt für diesen Rechner.')),
+          h.infoBtn('Gleicht aus denselben Aufnahmen auch Reste in den Überlappungen aus. Das Ergebnis kommt in die Feinkorrektur, Änderungen von Hand bleiben.')),
           el('div', { class: 'ctl' }, el('input', { type: 'checkbox', class: 'switch', id: 'swCamOverlap', checked: withOverlap(), onchange: (e) => store(OV_KEY, e.target.checked) }))),
         focusBar(), fastRow()),
       notes.length ? el('div', { class: 'notes cam-notes' }, ...notes.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
@@ -928,12 +945,12 @@ export function createCamcal(h) {
     });
     const unseen = calibrated().filter((p) => !res?.results?.[p.id]).length;
     const tips = [];
-    if (unseen) tips.push('Projektoren ohne Messung bleiben, wie sie sind. Für sie einen weiteren Standort hinzufügen.');
-    if (res?.ok && res.camRms > 1.5) tips.push(tr(`Kamera-Bilder passen nicht gut zusammen (${nf(res.camRms, 1)} px). Stand die Kamera bei jeder Messung fest?`));
+    if (unseen) tips.push('Nicht gemessene Projektoren bleiben unverändert. Für sie einen weiteren Standort messen.');
+    if (res?.ok && res.camRms > 1.5) tips.push(tr(`Kamera-Bilder passen nicht gut zusammen (${nf(res.camRms, 1)} px). Stand die Kamera fest?`));
     const left = W.sessions.at(-1)?.skipped;
-    if (left?.length) tips.push(tr(`Schnelle Messung war bei ${left.join(', ')} nicht sicher, an diesem Standort ausgelassen.`));
-    if (res?.ok && W.sessions.length === 1) tips.push('Mit weiteren Standorten wird der Ausgleich genauer, besonders an den Bildrändern.');
-    if (res?.ok && res.overlap && !res.overlap.ok) tips.push('Überlappungen wurden nicht gemessen: An keinem Standort hat die Kamera eine Stelle gesehen, an der sich zwei Projektorbilder überschneiden.');
+    if (left?.length) tips.push(tr(`${left.join(', ')} an diesem Standort ausgelassen, schnell messen war nicht sicher genug.`));
+    if (res?.ok && W.sessions.length === 1) tips.push('Weitere Standorte machen das Ergebnis genauer.');
+    if (res?.ok && res.overlap && !res.overlap.ok) tips.push('Keine Überlappung gemessen, die Kamera hat keine gesehen.');
     const last = W.sessions.at(-1);
     return [
       el('h1', {}, 'Ergebnis'),
@@ -954,20 +971,20 @@ export function createCamcal(h) {
   function steadySwitch() {
     if (usingPhone()) return null; // Handy: Einzelbilder, Automatik lässt sich dort nicht abschalten
     return el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera-Automatik aus'),
-      h.infoBtn('Einschalten, wenn Belichtung, Fokus und Weißabgleich an der Kamera fest eingestellt sind, z. B. Spiegelreflexkamera im manuellen Modus. Projection Studio stellt dann nichts an der Kamera ein, misst die Verzögerung kürzer und zeigt die feinen Streifenmuster ohne Umkehrung, also etwa ein Drittel weniger Muster mit je einem Kamerabild. Etwa doppelt so schnell wie „Schnell messen“ allein, das dafür eingeschaltet sein muss. Regelt die Kamera doch nach oder ist das Bild nicht sicher genug, wird automatisch wie gewohnt gemessen. Gilt für diesen Rechner.')),
+      h.infoBtn('Nur für Kameras mit fest eingestellter Belichtung, Schärfe und Weißabgleich. Etwa doppelt so schnell, braucht „Schnell messen“. Klappt es nicht, wird normal gemessen.')),
       el('div', { class: 'ctl' }, el('input', { type: 'checkbox', class: 'switch', id: 'swCamSteady', checked: steadyEnabled(), onchange: (e) => setSteadyEnabled(e.target.checked) })));
   }
   function fastSwitch() {
     const mode = fastMode();
     return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Schnell messen'),
-      h.infoBtn('Zeigt die Streifenmuster im Takt der Kamera, statt nach jedem Muster die ganze Verzögerung von Ausgang, Controller, Projektor und Kamera abzuwarten. Etwa doppelt bis dreimal so schnell, gleich genau. An: Ist die schnelle Messung bei einem Projektor nicht sicher, wird nur dieser normal gemessen, der nächste wieder schnell. Immer: Es wird nie normal nachgemessen. Ein Projektor, bei dem die schnelle Messung zweimal nicht sicher war, wird beim Ausgleich an diesem Standort ausgelassen. Gilt für diesen Rechner.')),
+      h.infoBtn('Zwei- bis dreimal so schnell, gleich genau. An: Unsichere Projektoren werden normal nachgemessen. Immer: Sie werden beim Ausgleich ausgelassen.')),
       el('div', { class: 'ctl' }, el('div', { class: 'seg', id: 'segCamFast' },
         ...[['0', 'Aus'], ['1', 'An'], ['2', 'Immer']].map(([v, t]) => el('button', { class: mode === v ? 'on' : '', 'data-fast': v, onclick: () => { setFastMode(v); render(); } }, t)))));
   }
   function startRow(p) {
     const n = p.points.filter((x) => x.enabled !== false && x.world && x.image).length;
     return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Start'),
-      h.infoBtn('Start sind die Punkte von Hand dieses Projektors. 4 reichen, auch wenn sie ungenau sind. Projektor und Kamera werden dann gemeinsam gelöst, jeder weitere Kamera-Standort macht das Ergebnis genauer.')),
+      h.infoBtn('4 grobe Punkte reichen, die Kamera übernimmt die Feinarbeit.')),
       el('div', { class: 'ctl' }, el('span', { class: 'muted' }, tr(`${n} Punkte von Hand`))));
   }
   function overlapSetupStep() {
@@ -976,16 +993,16 @@ export function createCamcal(h) {
       el('div', { class: 'ctl' }, el('select', { onchange: (e) => chooseCamera(e.target.value) }, ...cameraOptions())));
     const notes = [];
     if (n < 2) notes.push('Erst mindestens zwei Projektoren kalibrieren.');
-    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen. Zum Messen müssen die Projektoren Bild bekommen.');
+    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen.');
     return [
       el('h1', {}, 'Überlappungen nachmessen'),
       el('p', { class: 'lead' }, W.sessions.length
-        ? 'Kamera auf die nächste Überlappung richten. Jede Überlappung, die die Kamera sieht, wird genauer.'
-        : 'Kamera fest aufstellen und auf eine Stelle richten, an der sich zwei oder mehr Projektorbilder überschneiden. Je näher und schärfer, desto genauer.'),
+        ? 'Kamera auf die nächste Überlappung richten.'
+        : 'Kamera auf ein Stativ stellen und auf eine Überlappung richten. Je näher, desto genauer.'),
       preview(),
       el('div', { class: 'group' }, camRow,
         el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Projektoren'),
-          h.infoBtn('Misst, wo jeder Projektor in den Überlappungen wirklich auftrifft, und gleicht die Reste aus, die die Kalibrierung nicht erfasst (Linse, Spiegel, Modell). Das Ergebnis kommt in die Feinkorrektur, nur in den Überlappungen und weich auslaufend. Kalibrierung und Feinkorrektur von Hand bleiben unverändert.')),
+          h.infoBtn('Gleicht in den Überlappungen aus, was die Kalibrierung nicht erfasst (Linse, Spiegel, Modell). Kalibrierung und Feinkorrektur von Hand bleiben unverändert.')),
           el('div', { class: 'ctl' }, el('span', { class: 'muted' }, tr(`${n} kalibriert`)))),
         focusBar(), fastRow()),
       notes.length ? el('div', { class: 'notes cam-notes' }, ...notes.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
@@ -1005,8 +1022,8 @@ export function createCamcal(h) {
     }).filter(Boolean);
     const okN = res?.ok ? Object.values(res.results).filter((r) => r.ok).length : 0;
     const tips = [];
-    if (res?.ok && Object.values(res.results).some((r) => r.ok && r.measured < 0.6)) tips.push('Teile der Überlappungen hat die Kamera nicht gesehen, dort bleibt es wie bisher. Für sie einen weiteren Standort hinzufügen.');
-    if (res?.ok && Object.values(res.results).some((r) => !r.ok && r.big)) tips.push('Ein Projektor weicht stark ab. Erst „Alle ausgleichen …“ (Gesamtausgleich), dann die Überlappungen nachmessen.');
+    if (res?.ok && Object.values(res.results).some((r) => r.ok && r.measured < 0.6)) tips.push('Teile der Überlappungen fehlen. Weiteren Standort messen.');
+    if (res?.ok && Object.values(res.results).some((r) => !r.ok && r.big)) tips.push('Ein Projektor weicht stark ab. Erst „Alle ausgleichen …“ ausführen.');
     const last = W.sessions.at(-1);
     return [
       el('h1', {}, 'Ergebnis'),
@@ -1014,7 +1031,7 @@ export function createCamcal(h) {
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(res?.ok ? 'check' : 'alert', 16)),
           el('div', {}, el('b', {}, res?.ok ? tr(`${okN} Projektoren in den Überlappungen angepasst`) : 'Keine Lösung'),
             el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
-          res?.ok ? h.infoBtn('Mittlere Abweichung in den Überlappungen zwischen Bildinhalt und gemessener Stelle, vorher und mit Korrektur, in Projektorpixeln. Unter 1 px ist sehr gut.') : null)),
+          res?.ok ? h.infoBtn('Mittlere Abweichung vorher und mit Korrektur, in Projektorpixeln. Unter 1 px ist sehr gut.') : null)),
       el('div', { class: 'group' }, ...rows),
       last ? resultMaps(last, null, null) : null,
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
@@ -1029,14 +1046,14 @@ export function createCamcal(h) {
       el('div', { class: 'ctl' }, el('select', { onchange: (e) => chooseCamera(e.target.value) }, ...cameraOptions())));
     const ctl = W.controls;
     const notes = [];
-    if (!hasStart()) notes.push('Erst 4 grobe Punkte von Hand setzen. Sie müssen nicht genau sein, die Kamera übernimmt die Feinarbeit.');
-    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen. Zum Messen müssen die Projektoren Bild bekommen.');
-    if (W.source && !W.simulated && !ctl.exposure) notes.push('Die Belichtung dieser Kamera lässt sich nicht feststellen. Raum abdunkeln, dann ist das Ergebnis trotzdem gut.');
+    if (!hasStart()) notes.push('Erst 4 grobe Punkte von Hand setzen.');
+    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen.');
+    if (W.source && !W.simulated && !ctl.exposure) notes.push('Belichtung lässt sich nicht feststellen. Raum abdunkeln.');
     return [
       el('h1', {}, tr(`${displayName(p)} mit Kamera kalibrieren`)),
       el('p', { class: 'lead' }, W.sessions.length
-        ? 'Kamera an einen neuen Standort stellen, so dass sie den fehlenden Teil des Projektorbilds sieht. Etwas Überschneidung mit dem vorigen Standort ist gut.'
-        : 'Kamera fest aufstellen (Stativ), so dass sie möglichst viel von diesem Projektor sieht. Er zeigt jetzt ein Schachbrett. Sieht die Kamera nicht alles, kommen danach weitere Standorte dazu.'),
+        ? 'Kamera umstellen, so dass sie den fehlenden Teil des Bilds sieht.'
+        : 'Kamera auf ein Stativ stellen. Sie sollte möglichst viel vom Schachbrett sehen.'),
       preview(),
       el('div', { class: 'group' }, camRow, startRow(p), focusBar(), fastRow(),
         ctl.autofocus ? el('div', { class: 'r' }, el('div', { class: 'lbl' }), el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: async () => { await W.source.autofocus(); W.best = 0; } }, 'Kamera scharfstellen'))) : null),
@@ -1045,28 +1062,48 @@ export function createCamcal(h) {
       W.message ? el('p', { class: 'lead tune-msg bad' }, W.message) : null,
     ];
   }
+  /** Text und Balken nachführen; die Schrittliste nur neu bauen, wenn sich an ihr etwas geändert hat. */
+  let stepsKey = '';
   function updateProgress() {
-    const pr = W.progress, t = document.getElementById('camProgText'), b = document.getElementById('camProg');
+    const pr = W.progress, list = document.getElementById('camSteps');
+    if (list && stepsKey !== stepsState()) list.replaceWith(stepList());
+    const t = document.getElementById('camProgText'), b = document.getElementById('camProg');
     if (t && pr) t.textContent = pr.text;
     if (b && pr) b.firstChild.style.clipPath = `inset(0 ${(100 - pr.value * 100).toFixed(1)}% 0 0)`;
   }
+  const stepsState = () => JSON.stringify([W.stage, W.rounds, W.compute?.length, W.comp]);
+  /** Ein Messlauf in drei Schritten: was fertig ist, was gerade läuft und was noch kommt. */
+  function stepList() {
+    stepsKey = stepsState();
+    const order = ['prepare', 'measure', 'compute'], now = order.indexOf(W.stage);
+    const mark = (st) => el('i', { class: `cs-mark ${st}` }, st === 'done' ? ic('check', 12) : null);
+    const part = (st, text, extra = null) => el('li', { class: st }, mark(st), el('span', {}, text), extra);
+    // Projektoren mit Haken; „Gleichzeitig“ gemessene stehen zusammen in einem Feld
+    const chips = W.rounds && (W.rounds.length > 1 || W.rounds[0].ids.length > 1)
+      ? el('div', { class: 'cs-chips' }, ...W.rounds.map((x) => el('span', { class: `cs-chip ${x.state}`, 'data-tip': x.state === 'skipped' ? 'An diesem Standort ausgelassen' : null },
+        x.ids.join(' + '), x.state === 'done' ? ic('check', 11) : null))) : null;
+    const at = W.compute ? Math.max(0, W.compute.findIndex(([k]) => k === W.comp?.kind)) : 0;
+    const parts = W.compute && W.stage === 'compute'
+      ? el('ul', { class: 'cs-parts' }, ...W.compute.map(([, text], i) => part(i < at ? 'done' : i === at ? 'active' : 'open', text,
+        i === at && W.comp?.n ? el('em', {}, tr(`${W.comp.i} von ${W.comp.n}`)) : null))) : null;
+    const rows = [['Kamera einstellen', null], ['Muster aufnehmen', chips], ['Berechnen', parts]];
+    return el('ol', { class: 'cam-steps', id: 'camSteps' }, ...rows.map(([title, extra], i) => {
+      const st = i < now ? 'done' : i === now ? 'active' : 'open';
+      return el('li', { class: `cs ${st}`, 'aria-current': st === 'active' ? 'step' : null }, mark(st),
+        el('div', { class: 'cs-main' },
+          el('div', { class: 'cs-head' }, el('b', {}, title), st === 'active' ? el('span', { id: 'camProgText' }, W.progress?.text || '') : null),
+          st === 'active' ? el('div', { class: `meter cam-prog${W.stage === 'measure' ? '' : ' busy'}`, id: 'camProg', role: 'progressbar', 'aria-label': title }, el('i')) : null,
+          extra));
+    }));
+  }
   function measureStep() {
     if (W.blur) return blurStep();
-    if (W.computing) return [
-      el('h1', {}, 'Rechnet …'),
-      el('p', { class: 'lead' }, 'Die Aufnahmen sind fertig, die Projektoren sind wieder dunkel. Jetzt wird gerechnet. Je nach Zahl der Projektoren und Standorte dauert das einige Sekunden bis etwa eine Minute.'),
-      el('div', { class: 'meter big cam-prog busy', id: 'camProg', role: 'progressbar', 'aria-label': 'Rechnet' }, el('i')),
-      el('p', { class: 'lead tune-msg', id: 'camProgText' }, W.progress?.text || ''),
-    ];
     return [
-      el('h1', {}, 'Misst …'),
-      el('p', { class: 'lead' }, W.groups
-        ? tr(`Die Kamera sieht ${W.groups.flat().length} Projektoren. Was sich im Kamerabild nicht berührt, zeigt seine Streifenmuster gleichzeitig: ${W.groups.length} Durchgänge. Kamera nicht bewegen, Licht nicht verändern.`)
-        : 'Die Projektoren zeigen nacheinander Streifenmuster. Kamera nicht bewegen, Licht nicht verändern.'),
+      el('h1', {}, W.computing ? 'Rechnet …' : 'Misst …'),
+      el('p', { class: 'lead' }, W.computing ? 'Aufnahmen fertig, die Kamera darf bewegt werden.' : 'Kamera nicht bewegen, Licht nicht verändern.'),
       // Live-Bild der Kamera auch beim Messen: eigenes Video am selben Stream, kostet keine Rechenzeit
-      W.source?.video ? preview() : null,
-      el('div', { class: 'meter big cam-prog', id: 'camProg' }, el('i')),
-      el('p', { class: 'lead tune-msg', id: 'camProgText' }, W.progress?.text || ''),
+      !W.computing && W.source?.video ? preview() : null,
+      stepList(),
       W.message ? el('p', { class: 'lead tune-msg' }, W.message) : null,
     ];
   }
@@ -1076,10 +1113,10 @@ export function createCamcal(h) {
     return [
       el('h1', {}, 'Bild ist unscharf'),
       el('p', { class: 'lead' }, cam
-        ? tr(`Die Kamera hat neu scharfgestellt, das hat nicht geholfen. Wahrscheinlich ist ${name} unscharf: Fokusring am Projektor drehen, bis der Balken ganz voll ist.`)
+        ? tr(`Wahrscheinlich ist ${name} unscharf. Fokusring am Projektor drehen, bis der Balken voll ist.`)
         : W.controls.focus || W.controls.autofocus
-          ? tr(`${name} oder die Kamera ist unscharf. Erst den Fokusring am Projektor drehen, bis der Balken voll ist. Hilft das nicht, „Kamera scharfstellen“.`)
-          : tr(`${name} oder die Kamera ist unscharf. Fokusring am Projektor drehen, bis der Balken voll ist. Hilft das nicht, die Kamera näher heran oder an ihrem Objektiv scharfstellen.`)),
+          ? tr(`Fokusring an ${name} drehen, bis der Balken voll ist. Hilft das nicht, „Kamera scharfstellen“.`)
+          : tr(`Fokusring an ${name} drehen, bis der Balken voll ist. Hilft das nicht, Kamera näher heran oder am Objektiv scharfstellen.`)),
       preview(),
       el('div', { class: 'group' }, focusBar(),
         el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Gemessen')), el('div', { class: 'ctl' }, el('span', { class: 'muted' }, tr(`Kontrast feiner Streifen ${Math.round(b.sharp * 100)} % (gut ab ${Math.round(SHARP_LIMIT * 100)} %)`)))),
@@ -1098,7 +1135,7 @@ export function createCamcal(h) {
     const mode = ok ? suggestImageMode(p, S.project, res.solution.f / p.resolution[0]) : null;
     if (mode) tips.push(tr(`Die Bildgröße passt eher zum Bildmodus „${IMAGE_MODES.find(([m]) => m === mode)[1].split(' ')[0]}“. Im Projektormenü prüfen und den Bildmodus gleich einstellen.`));
     const vals = last.map.values.filter((v) => v !== null);
-    if (vals.filter((v) => v < SHARP_LIMIT).length > 0.25 * vals.length) tips.push('Teile des Bilds sind unscharf. Projektorfokus auf die Mitte der Fläche stellen.');
+    if (vals.filter((v) => v < SHARP_LIMIT).length > 0.25 * vals.length) tips.push('Teile des Bilds sind unscharf. Projektor auf die Mitte der Fläche scharfstellen.');
     if (ok && res.joint?.camRms > 1.5) tips.push(tr(`Kamera und Projektor passen nicht gut zusammen (${nf(res.joint.camRms, 1)} px). Stand die Kamera fest? Sonst die groben Punkte prüfen.`));
     for (const t of rep?.tips || []) tips.push(t);
     const hc = ok ? handCheck(p, res.solution) : null;
@@ -1109,7 +1146,7 @@ export function createCamcal(h) {
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(ok ? 'check' : 'alert', 16)),
           el('div', {}, el('b', {}, ok ? tr(`Passung ${nf(res.solution.rms, 1)} px`) : 'Keine Lösung'),
             el('span', {}, ok ? tr(`${Math.round(rep.filled * 100)} % des Bilds gemessen · ${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
-          ok ? h.infoBtn(tr(`Passung: mittlere Abweichung zwischen Kamera-Messung und Lösung im Projektorbild. Sie zeigt, wie gut die Messung in sich passt, nicht, ob das Bild im Raum sitzt. Das zeigen nur Punkte von Hand. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
+          ok ? h.infoBtn(tr(`Passung: wie gut die Messung in sich passt. Ob das Bild im Raum sitzt, zeigen nur Punkte von Hand. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
       hc ? el('div', { class: 'group' },
         el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Punkte von Hand'), h.infoBtn(HAND_TIP)),
           el('div', { class: 'ctl' }, el('span', { class: hc.off ? '' : 'muted', id: 'camHandCheck' }, tr(`${nf(hc.rms, 1)} px Abweichung`)))),
@@ -1133,10 +1170,10 @@ export function createCamcal(h) {
           hasCov ? el('button', { class: sharp ? '' : 'on', onclick: () => { W.mapView = 'cov'; render(); } }, 'Gemessen') : null,
           last ? el('button', { class: sharp ? 'on' : '', onclick: () => { W.mapView = 'sharp'; render(); } }, 'Schärfe') : null),
         h.infoBtn(sharp
-          ? 'Kamerabild vom letzten Standort. Grün: scharf. Orange: noch brauchbar. Rot: unscharf, dort wird gröber gemessen. Meist hilft der Fokusring am Projektor. Stellen ohne Projektorlicht bleiben ohne Farbe.'
+          ? 'Kamerabild vom letzten Standort. Rot ist zu unscharf, meist hilft der Fokusring am Projektor.'
           : cov
-            ? 'Oben das ganze Projektorbild, darunter dieselben Kacheln auf dem 3D-Modell. Grün: hier hat die Kamera gemessen. Grau: noch keine Messung, dort wird die Lösung nur hochgerechnet. Für graue Stellen einen weiteren Kamera-Standort hinzufügen. Die Zahlen zeigen die Kamera-Standorte. Ziehen dreht das Modell, Doppelklick stellt die Ansicht zurück.'
-            : 'Gemessene Flächen aller Projektoren auf dem 3D-Modell, Rand in Projektorfarbe. Grün: hier hat die Kamera gemessen. Grau: noch keine Messung. Die Zahlen zeigen die Kamera-Standorte. Ziehen dreht das Modell, Doppelklick stellt die Ansicht zurück.')),
+            ? 'Oben das Projektorbild, unten dieselben Kacheln im 3D-Modell. Für graue Stellen einen weiteren Standort messen. Ziehen dreht, Doppelklick setzt zurück.'
+            : 'Gemessene Flächen im 3D-Modell, Rand in Projektorfarbe. Ziehen dreht, Doppelklick setzt zurück.')),
       sharp ? sharpMap(last) : el('div', { class: 'cam-cov-wrap' }, cov, roomEl),
       sharp ? legend([['ok', 'scharf'], ['mid', 'brauchbar'], ['bad', 'unscharf']])
         : legend([['ok', 'gemessen'], ['off', 'noch nicht gemessen'], ...(roomEl ? [['cam', 'Kamera-Standort']] : [])]));
@@ -1198,7 +1235,8 @@ export function createCamcal(h) {
             el('button', { class: 'btn primary', onclick: apply, id: 'btnCamApply', disabled: !W.result?.ok || W.busy }, W.busy ? 'Wird übernommen …' : 'Übernehmen')];
     r.replaceChildren(el('div', { class: 'sheet tune cam' },
       el('div', { class: 'body' }, ...body),
-      el('div', { class: 'foot' }, el('div', { class: 'dots' }, ...['setup', 'measure', 'result'].map((s) => el('i', { class: s === W.step ? 'on' : '' }))), ...foot.filter(Boolean))));
+      el('div', { class: 'foot' }, el('div', { class: 'cam-nav' }, ...[['setup', 'Aufstellen'], ['measure', 'Messen'], ['result', 'Ergebnis']].map(([k, t]) => el('span', { class: k === W.step ? 'on' : '' }, t)),
+        W.sessions.length || W.step === 'measure' ? el('em', {}, tr(`Standort ${W.step === 'result' ? W.sessions.length : W.sessions.length + (W.computing ? 0 : 1)}`)) : null), ...foot.filter(Boolean))));
     updateProgress();
   }
 

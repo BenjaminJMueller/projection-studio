@@ -59,11 +59,11 @@ test('Ereignisse außerhalb des Zeitfensters zählen nicht', () => {
 
 test('Hinweistexte sind kurz und übersetzt', () => {
   setLang('en');
-  assert.equal(tr('Signal instabil, Ausgabe angehalten'), 'Signal unstable, output paused');
-  assert.equal(tr('Auf 30 Hz stellen, dann erneut versuchen.'), 'Set to 30 Hz, then try again.');
-  assert.equal(tr('Kabel und Controller prüfen, dann erneut versuchen.'), 'Check cable and controller, then try again.');
+  assert.equal(tr('Signal instabil'), 'Signal unstable');
+  assert.equal(tr('Ausgabe angehalten. Bildschirm auf 30 Hz stellen.'), 'Output paused. Set the display to 30 Hz.');
+  assert.equal(tr('Ausgabe angehalten. Kabel und Controller prüfen.'), 'Output paused. Check cable and controller.');
   assert.equal(tr('Erneut versuchen'), 'Try again');
-  assert.equal(tr('Signal instabil. Auf 30 Hz stellen und gleich erneut versuchen.'), 'Signal unstable. Set to 30 Hz and try again in a moment.');
+  assert.equal(tr('Signal instabil. Auf 30 Hz stellen.'), 'Signal unstable. Set to 30 Hz.');
   setLang('de');
 });
 

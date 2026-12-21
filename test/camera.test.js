@@ -102,7 +102,7 @@ test('Neue Texte: Kamera hängt', async () => {
   setLang('en');
   assert.equal(tr('Helligkeit wird geprüft …'), 'Checking brightness …');
   assert.match(tr('Die Kamera liefert keine Bilder mehr. Kabel prüfen oder Kamera neu wählen.'), /stopped delivering/);
-  assert.match(tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.'), /^Exposure stays automatic/);
+  assert.match(tr('Belichtung bleibt automatisch. Raum möglichst dunkel halten.'), /^Exposure stays automatic/);
   setLang('de');
 });
 
@@ -148,7 +148,7 @@ test('Kamera nach dem Neuanstecken wiederfinden: ID, sonst Name, sonst keine', (
 test('Neue Texte: Kamera getrennt', async () => {
   const { tr, setLang } = await import('../src/shared/i18n.js');
   setLang('en');
-  assert.match(tr('Kamera getrennt. Sobald sie wieder angesteckt ist, wird sie automatisch verbunden.'), /reconnect automatically/);
+  assert.match(tr('Kamera getrennt. Sie verbindet sich nach dem Anstecken von selbst.'), /reconnects by itself/);
   assert.equal(tr('Kamera wieder verbunden.'), 'Camera reconnected.');
   setLang('de');
 });

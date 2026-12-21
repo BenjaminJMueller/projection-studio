@@ -200,7 +200,7 @@ export function createLights(h) {
       lt.fixtures.push(fx);
     }
     W.sel = lt.fixtures[first].id;
-    if (over) toast('Die Adressen reichen über 512 hinaus. Für weitere Leuchten ein zweites Universum nutzen (zweiter Ausgang am Interface, zweites Connect).');
+    if (over) toast('Die Adressen reichen über 512 hinaus. Weitere Leuchten brauchen ein zweites Universum.');
     suggestNext();
     markDirty();
     render();
@@ -504,7 +504,7 @@ export function createLights(h) {
     statusNode = el('span', { class: 'sub', id: 'lightsStatus' }, statusText());
     const tests = [['', 'Bild'], ['white', 'Weiß'], ['red', 'Rot'], ['green', 'Grün'], ['blue', 'Blau'], ['off', 'Aus']];
     return [
-      gtitle('Licht', infoBtn('Steuert Leuchten per DMX passend zum Video: Jede Leuchte nimmt die Farbe aus einem Bereich des Bilds, Tube PIX je Pixel entlang einer Linie. Gesendet wird per Art-Net oder sACN an ein Netzwerk-Interface wie den ENTTEC ODE, dessen DMX-Ausgang an das Ape Labs Connect geht.')),
+      gtitle('Licht', infoBtn('Leuchten nehmen per DMX die Farbe aus dem Video. Ausgabe über Art-Net oder sACN, z. B. an ENTTEC ODE und Ape Labs Connect.')),
       group(
         el('div', { class: 'r sw' },
           el('div', { class: 'lbl' }, el('span', {}, 'Licht ausgeben', statusNode)),
@@ -525,14 +525,14 @@ export function createLights(h) {
           r('Trägheit', rangeCtl(lt.smoothing ?? 0.4, 0, 1, 0.05, (v) => (v <= 0 ? 'Aus' : `${Math.round(v * 100)} %`), (v) => { lt.smoothing = v; }, () => markDirty()),
             { tip: 'Glättet schnelle Wechsel im Video, damit das Licht ruhig bleibt.' }),
           r('Helligkeit aus dem Bild', switchCtl(lt.brightnessFromImage !== false, (on) => { lt.brightnessFromImage = on; markDirty(); }),
-            { tip: 'An: dunkle Bildbereiche machen die Leuchte dunkler. Aus: nur der Farbton kommt aus dem Bild, die Helligkeit allein von den Reglern.' }),
+            { tip: 'An: Dunkle Bildbereiche dimmen die Leuchte. Aus: nur der Farbton kommt aus dem Bild.' }),
         )),
       more('lightsNet', 'DMX-Netzwerk',
         group(
           r('Protokoll', select([['artnet', 'Art-Net'], ['sacn', 'sACN (E1.31)']], lt.protocol, (v) => {
             if (v !== lt.protocol) lt.universe = v === 'sacn' ? Math.max(1, (lt.universe || 0) + 1) : Math.max(0, (lt.universe || 1) - 1);
             lt.protocol = v; markDirty(); refresh();
-          }, { id: 'selDmxProto' }), { tip: 'Beide versteht z. B. der ENTTEC ODE Mk3. In dessen Weboberfläche den Port auf Ausgang stellen und dasselbe Protokoll und Universum wählen.' }),
+          }, { id: 'selDmxProto' }), { tip: 'Am ENTTEC ODE Mk3 dasselbe Protokoll und Universum wählen und den Port auf Ausgang stellen.' }),
           r('Ziel', input(lt.host || '', (v) => { lt.host = v.trim(); markDirty(); refresh(); }, 'text', { placeholder: lt.protocol === 'sacn' ? 'leer = Multicast' : 'leer = Broadcast', 'aria-label': 'IP-Adresse des Interfaces', id: 'inpDmxHost' }),
             { tip: 'IP-Adresse des Interfaces, z. B. 192.168.0.10. Leer lassen, um an alle Geräte im Netz zu senden.' }),
           r('Universum', input(lt.universe ?? 0, (v) => { lt.universe = Math.max(lt.protocol === 'sacn' ? 1 : 0, Math.round(v) || 0); markDirty(); refresh(); }, 'number', { min: lt.protocol === 'sacn' ? 1 : 0, step: 1, style: 'width:76px', 'aria-label': 'Universum' }),

@@ -393,10 +393,15 @@ if (part !== 'einzeln') {
     await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
     await win.screenshot({ path: path.join(outDir, '19-schnell-1.png') });
     await win.click('#btnCamMeasure');
+    await win.waitForFunction(() => document.querySelectorAll('#camSteps .cs-chip.done').length === 1, null, { timeout: 120000 }).catch(() => errors.push('error: Schrittliste zeigt fertige Projektoren nicht'));
+    await win.screenshot({ path: path.join(outDir, '19-schnell-1b-misst.png') });
     await win.waitForFunction(() => window.__app.camcal.state.computing, null, { timeout: 300000 });
     await win.waitForTimeout(1200);
     const busy = await win.evaluate(() => ({ bar: !!document.querySelector('#camProg.busy'), title: document.querySelector('#camSheet h1')?.textContent, text: document.getElementById('camProgText')?.textContent, msg: window.__app.camcal.state.message }));
     await win.screenshot({ path: path.join(outDir, '19-schnell-2-rechnet.png') });
+    // Schrittliste: Kamera einstellen und Muster aufnehmen fertig, Berechnen läuft und zeigt seine Teile
+    const steps = await win.evaluate(() => ({ rows: [...document.querySelectorAll('#camSteps > .cs')].map((x) => x.classList[1]).join(), parts: document.querySelectorAll('#camSteps .cs-parts li').length, chips: [...document.querySelectorAll('#camSteps .cs-chip')].map((x) => x.className).join() }));
+    if (steps.rows !== 'done,done,active' || steps.parts < 4 || !/done/.test(steps.chips)) errors.push('error: Schrittliste beim Rechnen ' + JSON.stringify(steps));
     if (!busy.bar || !/Rechnet|Computing/.test(busy.title) || busy.msg) errors.push('error: Anzeige beim Rechnen ' + JSON.stringify(busy));
     await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
     const one = await win.evaluate(() => { const W = window.__app.camcal.state; return { mode: W.lastMode, off: W.fastOff, fails: W.fastFails, views: W.sessions.at(-1).views.map((v) => v.id).join(), ok: W.result?.ok, cores: W.cores, cpu: navigator.hardwareConcurrency }; });
