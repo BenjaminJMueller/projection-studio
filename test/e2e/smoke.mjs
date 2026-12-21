@@ -511,11 +511,24 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   if (!existing) errors.push('error: kein vorhandener Punkt im 3D-Modell anklickbar');
   else {
     await win.waitForTimeout(200);
+    const c0 = await app.evaluate(() => globalThis.__cur.length);
     await win.mouse.click(existing.x, existing.y);
-    await win.waitForTimeout(400);
+    for (const t0 = Date.now(); Date.now() - t0 < 5000;) { if (await app.evaluate((n) => globalThis.__cur.length > n, c0)) break; await win.waitForTimeout(100); }
     const r = await win.evaluate(() => ({ sel: window.__app.S.activePointId, n: window.__app.S.project.projectors[0].points.length }));
     if (r.sel !== existing.id || r.n !== existing.n) errors.push(`error: Klick auf Punkt ${existing.id} im Modell: gewählt ${r.sel}, Punkte ${existing.n} -> ${r.n}`);
+    if (await app.evaluate(() => globalThis.__cur.length) === c0) errors.push('error: Maus springt beim Klick auf einen Punkt im 3D-Modell nicht mit');
     await win.screenshot({ path: path.join(outDir, '02f-punkt-im-modell-gewaehlt.png') });
+    // Klick auf einen Punkt in der Liste rechts wählt ihn nur aus, die Maus bleibt stehen
+    {
+      await win.evaluate(() => { const { S, refresh } = window.__app; S.activePointId = null; refresh(); });
+      const c1 = await app.evaluate(() => globalThis.__cur.length);
+      await win.locator('.r:has(> .pid)').first().click();
+      await win.waitForTimeout(800);
+      const sel = await win.evaluate(() => window.__app.S.activePointId);
+      const c2 = await app.evaluate(() => globalThis.__cur.length);
+      if (sel == null) errors.push('error: Klick in der Punktliste wählt keinen Punkt');
+      if (c2 !== c1) errors.push(`error: Maus springt beim Klick in der Punktliste (${c2 - c1}×)`);
+    }
     await win.evaluate(() => { const { S, refresh } = window.__app; S.activePointId = null; refresh(); });
   }
 }
