@@ -1055,6 +1055,17 @@ await outWin.waitForFunction(() => /testvideo\.mp4/.test(window.__out.video.curr
 await win.waitForTimeout(300);
 await win.evaluate(() => document.getElementById('timeline')?.closest('.group')?.scrollIntoView({ block: 'center' }));
 await win.locator('#timeline').locator('xpath=ancestor::div[contains(@class,"group")][1]').screenshot({ path: path.join(outDir, '08d-zeitleiste.png') }).catch(() => {});
+// Endlosschleife für ein Video der Liste: erstes Video wiederholt sich statt zum zweiten zu wechseln
+await win.click('#playlist .pl-row:first-child .pl-loop');
+const loopSet = await win.evaluate(() => window.__app.S.project.playback.items[0].loop === true && document.querySelector('#playlist .pl-row:first-child .pl-loop').getAttribute('aria-pressed') === 'true');
+if (!loopSet) errors.push('error: Endlosschleife lässt sich nicht einschalten');
+const d0 = await win.evaluate(() => { const { S, jumpTo, refresh } = window.__app; jumpTo(0); S.play = { ...S.play, startedAt: Date.now() - (S.project.playback.items[0].duration - 0.8) * 1000 }; refresh(); return S.project.playback.items[0].duration; });
+await win.waitForTimeout(2500);
+const loopState = await outWin.evaluate(() => ({ src: window.__out.video.currentSrc, t: window.__out.video.currentTime }));
+console.log('Endlosschleife:', { dauer: d0, ...loopState });
+if (!/testvideo\.mp4/.test(loopState.src) || !(loopState.t < 2.5)) errors.push(`error: Video in Endlosschleife läuft nicht von vorn (${loopState.src} ${loopState.t})`);
+await win.click('#playlist .pl-row:first-child .pl-loop');
+if (await win.evaluate(() => 'loop' in window.__app.S.project.playback.items[0])) errors.push('error: Endlosschleife lässt sich nicht ausschalten');
 // Bildrate begrenzen
 await win.evaluate(() => { window.__app.S.project.playback.fps = 12; window.__app.refresh(); });
 await win.waitForTimeout(4500);

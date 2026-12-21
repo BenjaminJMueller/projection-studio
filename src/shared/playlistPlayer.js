@@ -1,7 +1,7 @@
 // Spielt eine Playlist synchron zur gemeinsamen Uhr ab (Bild in den Ausgabefenstern, Ton im Hauptfenster).
 // Zwei Medienelemente: eines spielt, das andere hält den nächsten Eintrag bereit (geladen, auf 0).
 // Beim Wechsel wird nur getauscht, dadurch fast ohne Lücke.
-import { fileUrl, targetTime, syncCorrection, playlistOf, totalDuration, locate } from './playback.js';
+import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt } from './playback.js';
 
 export class PlaylistPlayer {
   /** make(): neues HTMLMediaElement. onSwap(element, index): aktives Element hat gewechselt. */
@@ -48,18 +48,19 @@ export class PlaylistPlayer {
     const items = playlistOf(pb);
     const single = items.length === 1;
     const wall = Date.now() - performance.now() + meta.expectedDisplayTime - delayMs;
-    let target;
+    let target, lp = single && !!play.loop;
     if (single) target = targetTime(play, dur, wall);
     else {
-      const loc = locate(items, targetTime(play, totalDuration(items), wall));
+      const loc = clockAt(items, play, wall);
       if (fileUrl(items[loc.index].src) !== this.players[this.cur].url) return; // Wechsel macht sync()
       target = loc.local;
+      lp = loc.looping;
     }
     // Bildmitte gegen Sollzeit: >0 = Bild zu früh. Nahe der Schleifengrenze nicht messen (Sprung).
     const fd = this.frameDur || 1 / 30;
-    if (single && play.loop && (meta.mediaTime < 0.15 || meta.mediaTime > dur - 0.15)) return;
+    if (lp && (meta.mediaTime < 0.15 || meta.mediaTime > dur - 0.15)) return;
     let err = meta.mediaTime + fd / 2 - target;
-    if (single && play.loop) { if (err > dur / 2) err -= dur; if (err < -dur / 2) err += dur; }
+    if (lp) { if (err > dur / 2) err -= dur; if (err < -dur / 2) err += dur; }
     this.precise = performance.now();
     if (Math.abs(err) > 0.3) { this.errs = []; el.currentTime = Math.min(target, dur); return; }
     // Median der letzten 7 Bilder (robust gegen einzelne verspätete Bilder), nur alle 4 Bilder nachregeln
@@ -77,7 +78,7 @@ export class PlaylistPlayer {
       this.errs = [];
       const now = single ? targetTime(play, dur, Date.now() - delayMs) : target + (Date.now() - wall - delayMs) / 1000;
       const to = now + this.jumpLag;
-      el.currentTime = single && play.loop ? to % dur : Math.min(Math.max(0, to), dur);
+      el.currentTime = lp ? to % dur : Math.min(Math.max(0, to), dur);
       return;
     }
     // wie syncCorrection, aber mit gemessener statt geschätzter Zeit; Schritte von 0,25 %
@@ -90,8 +91,7 @@ export class PlaylistPlayer {
     const now = Date.now() + lead * 1000 - delayMs;
     const items = playlistOf(pb);
     if (!items.length || !play) return this.stop();
-    const total = totalDuration(items);
-    const { index, local } = total > 0 ? locate(items, targetTime(play, total, now)) : { index: 0, local: 0 };
+    const { index, local, looping } = clockAt(items, play, now);
     const url = fileUrl(items[index].src);
     const found = this.players.findIndex((pl) => pl.url === url);
     if (found >= 0) this.activate(found); else this.setSrc(this.players[this.cur], url);
@@ -106,17 +106,18 @@ export class PlaylistPlayer {
     const m = this.el, dur = m.duration;
     if (!(dur > 0)) return;
     const single = items.length === 1;
-    m.loop = single && !!play.loop;
+    const lp = single ? !!play.loop : looping;
+    m.loop = lp;
     const target = Math.min(single ? targetTime(play, dur, now) : local, dur);
     if (!play.playing) {
       if (!m.paused) m.pause();
       if (Math.abs(m.currentTime - target) > 0.04) m.currentTime = target;
       return;
     }
-    const c = syncCorrection(m.currentTime, target, dur, single && play.loop);
+    const c = syncCorrection(m.currentTime, target, dur, lp);
     if (c.seek != null) m.currentTime = c.seek;
     // bei präziser Synchronisierung regelt frameSync() die Geschwindigkeit
     if (!(pb.precise && performance.now() - (this.precise || 0) < 500)) m.playbackRate = c.rate;
-    if (m.paused && target < dur - 0.02) m.play().catch(() => {});
+    if (m.paused && (lp || target < dur - 0.02)) m.play().catch(() => {});
   }
 }

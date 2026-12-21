@@ -12,7 +12,7 @@ import { geometryKey, paramKey, masksKey } from '../shared/blendgpu.js';
 import { paintMask, maskActive } from '../shared/masks.js';
 import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
-import { fileUrl, targetTime, playState, totalDuration, locate, startOf, seekState } from '../shared/playback.js';
+import { fileUrl, playState, totalDuration, startOf, seekState, clockAt } from '../shared/playback.js';
 import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediainfo.js';
 import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
@@ -1795,6 +1795,8 @@ const fmtTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padSt
 const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
 const items = () => S.project.playback.items;
 const total = () => totalDuration(items());
+/** Aktuelle Position auf der gemeinsamen Uhr (beachtet Videos in Endlosschleife). */
+const clock = () => clockAt(items(), S.play);
 const audio = new AudioEngine();
 
 // Länge und Größe der Einträge nacheinander bestimmen (ein Element, nur Metadaten)
@@ -1902,7 +1904,7 @@ function renderMediaHud() {
   clearInterval(hudTimer); hudTimer = 0;
   if (!show) return;
   hudTimer = setInterval(renderMediaHud, 1000);
-  const tt = total(), t = targetTime(S.play, tt), ci = Math.max(0, currentIndex()), it = list[ci], m = mediaOf(it);
+  const tt = total(), t = clock().t, ci = Math.max(0, currentIndex()), it = list[ci], m = mediaOf(it);
   const now = Date.now();
   const outs = Object.values(S.outStats).filter((x) => now - x.at < 5000 && outputsOn()).sort((a, b) => String(a.outputId).localeCompare(String(b.outputId)));
   const k = m?.verdict?.kind || '';
@@ -1941,8 +1943,8 @@ function setVideo(file) {
 }
 /** Position halten, wenn sich die Liste ändert (Eintrag bleibt derselbe). */
 function editPlaylist(fn) {
-  const before = items(), cur = before.length ? before[locate(before, targetTime(S.play, total())).index] : null;
-  const local = cur ? locate(before, targetTime(S.play, total())).local : 0;
+  const before = items(), loc = clock(), cur = before.length ? before[loc.index] : null;
+  const local = cur ? loc.local : 0;
   fn();
   const i = cur ? items().indexOf(cur) : -1;
   S.play = seekState(S.play, i >= 0 ? startOf(items(), i) + local : 0);
@@ -1953,7 +1955,7 @@ function editPlaylist(fn) {
 function removeVideo(i) { editPlaylist(() => items().splice(i, 1)); }
 function moveVideo(from, to) { if (from !== to) editPlaylist(() => items().splice(to, 0, items().splice(from, 1)[0])); }
 
-function currentIndex() { return items().length ? locate(items(), targetTime(S.play, total())).index : -1; }
+function currentIndex() { return items().length ? clock().index : -1; }
 function jumpTo(i) {
   if (!items()[i]) return;
   S.play = seekState(S.play, startOf(items(), i));
@@ -1962,7 +1964,7 @@ function jumpTo(i) {
 function step(d) {
   const n = items().length;
   if (!n) return;
-  const loc = locate(items(), targetTime(S.play, total()));
+  const loc = clock();
   // „Zurück“ springt erst an den Anfang des Eintrags, nach 2 s an den vorigen
   if (d < 0 && loc.local > 2) return jumpTo(loc.index);
   jumpTo((loc.index + d + n) % n);
@@ -1971,7 +1973,7 @@ function step(d) {
 function setPlay(action) {
   const pb = S.project.playback;
   if (!items().length) return toast('Erst ein Video wählen.');
-  S.play = playState({ ...S.play, loop: pb.loop }, action, total());
+  S.play = playState({ ...S.play, loop: pb.loop }, action, total(), Date.now(), clock().t);
   if (action === 'play') S.project.view.outputMode = 'video';
   if (action === 'play' && !outputsOn()) toggleOutputs(true);
   refresh();
@@ -1992,7 +1994,7 @@ function renderTransport() {
 
 let playTicker = null;
 function tickPlayPos() {
-  showTimeline(targetTime(S.play, total()));
+  showTimeline(clock().t);
   const ci = currentIndex();
   document.querySelectorAll('#playlist .pl-row').forEach((r, i) => r.classList.toggle('cur', i === ci));
 }
@@ -2023,7 +2025,7 @@ function seekTo(t, final) {
   else scrub.timer = setTimeout(send, SCRUB_MS);
 }
 function timeline() {
-  const tt = total(), t = targetTime(S.play, tt);
+  const tt = total(), t = clock().t;
   const rg = el('input', { type: 'range', id: 'timeline', min: 0, max: tt || 1, step: 'any', value: t, disabled: !(tt > 0),
     style: `--p:${tt > 0 ? (t / tt) * 100 : 0}%`, 'aria-label': 'Zeitleiste',
     oninput: (e) => { const v = Number(e.target.value); scrub.on = true; e.target.style.setProperty('--p', `${(v / tt) * 100}%`); seekTo(v, false); },
@@ -2036,7 +2038,7 @@ function timeline() {
     const d = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[e.key];
     if (!d) return;
     e.preventDefault(); e.stopPropagation();
-    seekTo(targetTime(S.play, tt) + d * (e.shiftKey ? 30 : 5), true);
+    seekTo(clock().t + d * (e.shiftKey ? 30 : 5), true);
   });
   const list = items();
   const marks = [];
@@ -2047,7 +2049,14 @@ function timeline() {
     el('span', { class: 'tl-time', id: 'tlLeft' }, `−${fmtTime(Math.max(0, tt - t))}`));
 }
 
-function playlistRow(it, i, ci) {
+/** Wiederholen-Knopf je Eintrag: Video läuft in Endlosschleife, bis ein anderes gewählt wird. */
+function loopBtn(it, single) {
+  if (single) return el('span');
+  const tip = it.loop ? 'Endlosschleife aus' : 'Dieses Video in Endlosschleife';
+  return el('button', { class: `icon-btn pl-loop ${it.loop ? 'on' : ''}`, 'data-tip': tip, 'aria-label': tip, 'aria-pressed': String(!!it.loop),
+    onclick: () => { S.play = seekState(S.play, clock().t); if (it.loop) delete it.loop; else it.loop = true; markDirty(); refresh(); }, html: icon('repeat', 14) });
+}
+function playlistRow(it, i, ci, single) {
   const m = mediaOf(it), codec = m?.info?.video?.name;
   const sub = it.error ? (codec && m.verdict.kind === 'no' ? `${codec} · ${tr('Lässt sich nicht abspielen')}` : 'Lässt sich nicht abspielen')
     : it.duration == null ? 'Lädt …' : [codec, `${it.width} × ${it.height}`, fmtTime(it.duration)].filter(Boolean).join(' · ');
@@ -2056,6 +2065,7 @@ function playlistRow(it, i, ci) {
     el('span', { class: 'pl-n' }, String(i + 1)),
     el('button', { class: 'pl-name', 'data-tip': it.src, onclick: () => jumpTo(i) }, el('b', {}, it.name), el('span', { class: 'sub' }, sub)),
     decodeTag(m) || el('span'),
+    loopBtn(it, single),
     el('button', { class: 'icon-btn', 'data-tip': 'Aus der Liste entfernen', 'aria-label': 'Aus der Liste entfernen', onclick: () => removeVideo(i), html: icon('close', 14) }));
   row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-pl', String(i)); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
   row.addEventListener('dragend', () => row.classList.remove('dragging'));
@@ -2083,7 +2093,7 @@ function playbackGroup() {
   clearInterval(playTicker);
   if (S.play.playing && S.mode === 'output') playTicker = setInterval(tickPlayPos, 250);
   const ci = currentIndex();
-  const pl = el('div', { id: 'playlist', class: 'playlist' }, ...list.map((it, i) => playlistRow(it, i, ci)));
+  const pl = el('div', { id: 'playlist', class: 'playlist' }, ...list.map((it, i) => playlistRow(it, i, ci, list.length < 2)));
   // Dateien aus dem Finder/Explorer in die Liste ziehen
   pl.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
   pl.addEventListener('drop', (e) => {
@@ -2108,7 +2118,8 @@ function playbackGroup() {
         { tip: 'Draufsicht legt das Video wie von oben gesehen über den Grundriss, Norden oben. Modell-UV nutzt die Texturkoordinaten aus dem 3D-Modell.' }),
       r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
         { tip: 'Dreht das Video auf allen Ausgängen, z. B. wenn es nach dem Umstecken oder durch die Lage des Modells auf dem Kopf steht. Die Kalibrierung bleibt unverändert.' }),
-      r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { pb.loop = v; S.play = { ...S.play, loop: v }; markDirty(); refresh(); })),
+      r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { S.play = { ...seekState(S.play, clock().t), loop: v }; pb.loop = v; markDirty(); refresh(); }, { id: 'swLoop' }),
+        list.length > 1 ? { tip: 'Spielt nach dem letzten Video wieder das erste. Einzelne Videos in Endlosschleife: in der Liste auf das Wiederholen-Symbol klicken. Ein anderes Video wählen oder „Nächstes Video“ beendet die Schleife.' } : undefined),
       r('Bildrate', select(FPS_CHOICES.map((f) => [f, f ? `${f} fps` : 'Wie Video']), pb.fps || 0, (v) => { pb.fps = Number(v); markDirty(); refresh(); }),
         { tip: 'Höchstens so viele Bilder pro Sekunde ausgeben. „Wie Video“ zeichnet jedes Videobild. Eine niedrigere Rate entlastet die Grafikkarte, z. B. 25 fps für Material mit 50 fps.' }),
       r('Medien-Infos einblenden', switchCtl(mediaHudOn, (v) => setMediaHud(v), { id: 'swMediaHud' }),

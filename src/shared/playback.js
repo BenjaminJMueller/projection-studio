@@ -42,9 +42,8 @@ export function syncCorrection(current, target, duration, loop) {
 }
 
 /** Neuer Wiedergabezustand nach Play/Pause/Neustart. */
-export function playState(prev, action, duration, now = Date.now()) {
+export function playState(prev, action, duration, now = Date.now(), pos = targetTime(prev, duration, now)) {
   const loop = prev?.loop ?? true;
-  const pos = targetTime(prev, duration, now);
   if (action === 'play') return { playing: true, startedAt: now - pos * 1000, pausedAt: pos, loop };
   if (action === 'pause') return { playing: false, startedAt: prev?.startedAt ?? now, pausedAt: pos, loop };
   if (action === 'restart') return { playing: prev?.playing ?? false, startedAt: now, pausedAt: 0, loop };
@@ -54,6 +53,8 @@ export function playState(prev, action, duration, now = Date.now()) {
 // ---------------------------------------------------------------- Playlist
 // playback.items = [{ src, name, duration?, width?, height?, error? }]. Die gemeinsame Uhr läuft über
 // die ganze Liste; „Schleife“ wiederholt die Liste. Ein einzelnes Video verhält sich wie bisher.
+// Einträge mit loop: true laufen in Endlosschleife, sobald die Wiedergabe ihr Ende erreicht, bis der
+// Bediener ein anderes Video wählt (siehe clockAt).
 
 /** Einträge der Playlist; ältere Projekte mit nur playback.src werden als Liste mit einem Eintrag gelesen. */
 export function playlistOf(pb) {
@@ -93,4 +94,35 @@ export function startOf(items, i) {
 /** Wiedergabe an Position t (Sekunden) setzen, Zustand play/pause bleibt. */
 export function seekState(prev, t, now = Date.now()) {
   return { ...prev, startedAt: now - t * 1000, pausedAt: t };
+}
+
+/**
+ * Position auf der gemeinsamen Uhr unter Beachtung von Einträgen in Endlosschleife (it.loop).
+ * play.pausedAt ist die Listenposition beim letzten Start/Sprung (Ursprung). Erreicht die Uhr ab dort
+ * das Ende des ersten Schleifen-Eintrags, bleibt sie in diesem Eintrag und wiederholt ihn.
+ * Ein einzelnes Video richtet sich nur nach play.loop (Schalter „Schleife“).
+ * Rückgabe: { t (Listenposition), index, local, start, looping (aktueller Eintrag wiederholt sich) }.
+ */
+export function clockAt(items, play, now = Date.now()) {
+  const total = totalDuration(items);
+  if (!(total > 0) || !play) return { t: 0, index: 0, local: 0, start: 0, looping: false };
+  const ok = (it) => it.duration > 0 && !it.error;
+  const single = items.filter(ok).length === 1;
+  if (!single && items.some((it) => it.loop && ok(it))) {
+    const raw = play.playing ? (now - play.startedAt) / 1000 : play.pausedAt || 0;
+    const o = Math.min(Math.max(0, play.pausedAt || 0), total);
+    const oi = locate(items, Math.min(o, total - 1e-6)).index;
+    let j = items.findIndex((it, k) => k >= oi && it.loop && ok(it)), wrap = 0;
+    if (j < 0 && play.loop) { j = items.findIndex((it) => it.loop && ok(it)); wrap = total; }
+    if (j >= 0) {
+      const d = items[j].duration, start = startOf(items, j), end = wrap + start + d;
+      if (raw >= end - 1e-9) {
+        const local = (((raw - end) % d) + d) % d;
+        return { t: start + local, index: j, local, start, looping: true };
+      }
+    }
+  }
+  const t = targetTime(play, total, now);
+  const loc = locate(items, t);
+  return { t, ...loc, looping: single ? !!play.loop : !!items[loc.index]?.loop };
 }

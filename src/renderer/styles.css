@@ -588,7 +588,7 @@ details.more[open]:has(+ details.more) > .group:last-child { margin-bottom: 0; }
 
 /* ---------- Playlist */
 .playlist { display: flex; flex-direction: column; }
-.pl-row { display: grid; grid-template-columns: 14px 18px 1fr auto auto; align-items: center; gap: 6px; padding: 5px 8px 5px 6px; border-bottom: 0.5px solid var(--line); position: relative; }
+.pl-row { display: grid; grid-template-columns: 14px 18px 1fr auto auto auto; align-items: center; gap: 6px; padding: 5px 8px 5px 6px; border-bottom: 0.5px solid var(--line); position: relative; }
 .pl-row .grip { color: var(--text-3); cursor: grab; display: flex; }
 .pl-row .pl-n { font-size: 11px; color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
 .pl-row .pl-name { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; text-align: left; padding: 2px 0; }
