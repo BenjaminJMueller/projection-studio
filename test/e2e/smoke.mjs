@@ -380,6 +380,42 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await setB({ blend: { black: true, blackValue: 0.01, blackSoft: 0.3, blackLevel: 0 } });
   await outWin.waitForTimeout(1200);
   const soft = await stat('07k-ausgang-A-schwarzwert.png');
+  // Feinkorrektur der Nachbarn verschiebt deren Bildrand: Die Anhebung im Bild von P1 (Feld oben links) muss folgen
+  {
+    const quadSum = async () => {
+      const png = await outWin.screenshot();
+      return outWin.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+        const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width >> 1, c.height >> 1).data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += d[i];
+        return sum;
+      }, png.toString('base64'));
+    };
+    const q0 = await quadSum();
+    const prevWarps = await win.evaluate(() => {
+      const { S, refresh } = window.__app;
+      const prev = {};
+      for (const p of S.project.projectors) if (['P2', 'P3', 'P4'].includes(p.id)) {
+        prev[p.id] = p.warp;
+        p.warp = { cols: 2, rows: 2, offsets: [[0.04, 0.04], [0.04, 0.04], [0.04, 0.04], [0.04, 0.04]], pins: [], radius: 0.25, aspect: 16 / 9 };
+      }
+      refresh();
+      return prev;
+    });
+    await outWin.waitForTimeout(1200);
+    const q1 = await quadSum();
+    await win.evaluate((prev) => { const { S, refresh } = window.__app; for (const p of S.project.projectors) if (p.id in prev) p.warp = prev[p.id]; refresh(); }, prevWarps);
+    await outWin.waitForTimeout(1200);
+    const q2 = await quadSum();
+    console.log('Schwarzwert-Ausgleich, Feinkorrektur der Nachbarn (ohne / mit / ohne):', q0, q1, q2);
+    if (!(Math.abs(q1 - q0) > q0 * 0.005)) errors.push(`error: Schwarzwert-Ausgleich folgt der Feinkorrektur der Nachbarn nicht (${q0} -> ${q1})`);
+    if (!(Math.abs(q2 - q0) < q0 * 0.005)) errors.push(`error: Schwarzwert-Ausgleich kehrt nach Zurücknehmen der Feinkorrektur nicht zurück (${q0} -> ${q2})`);
+  }
   await setB({ blend: { blackLevel: 1 } });
   await outWin.waitForTimeout(1200);
   const level = await stat('07l-ausgang-A-schwarzwert-angleichen.png');

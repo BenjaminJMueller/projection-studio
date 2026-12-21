@@ -140,3 +140,19 @@ test('Schwarzwert-Ausgleich: Fläche von Hand ersetzt die Erkennung', () => {
   assert.notEqual(blackKey(b), k);
   assert.equal(migrateProject({}).blend.blackPanel, null);
 });
+
+import { warpTile, WARP_TILE } from '../src/shared/blendgpu.js';
+import { defaultWarp } from '../src/shared/warp.js';
+
+test('Schwarzwert-Ausgleich: Feinkorrektur der Nachbarn als Verschiebungsfeld', () => {
+  const [tw, th] = WARP_TILE;
+  assert.ok(warpTile(null).every((x) => x === 0));
+  const w = defaultWarp(3, 3);
+  assert.ok(warpTile(w).every((x) => x === 0), 'unverändertes Gitter verschiebt nichts');
+  w.offsets[0] = [0.02, -0.01]; // Ecke oben links
+  const t = warpTile(w);
+  // nahe der Ecke fast die volle Verschiebung, gegenüber nichts
+  assert.ok(Math.abs(t[0] - 0.02) < 0.004 && Math.abs(t[1] + 0.01) < 0.003, `${t[0]}, ${t[1]}`);
+  const last = ((th - 1) * tw + tw - 1) * 2;
+  assert.ok(Math.abs(t[last]) < 1e-3 && Math.abs(t[last + 1]) < 1e-3);
+});

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { applySolutionToCamera, viewProjMatrix, wallMaterial } from './scene.js';
 import { lensFor, panelRect } from '../core/lenses.js';
 import { renderMaskCanvas, maskActive } from './masks.js';
+import { makeWarp, isIdentity } from './warp.js';
 
 // Ein Tiefenbild je Projektor belegt eine Textureinheit; 16 haben alle üblichen GPUs.
 export const MAX_BLEND = 16;
@@ -64,8 +65,26 @@ const WALL = {
   viz: new THREE.MeshBasicMaterial({ color: 0x24272d, side: THREE.DoubleSide }),
 };
 
-function buildShader(n, atlas) {
+// Feinkorrektur aller Projektoren als Verschiebungsfeld in einer Textur (RG, je Projektor eine Kachel).
+// Der Schwarzwert-Ausgleich braucht die Bildränder der Nachbarn dort, wo sie wirklich liegen: Das Panel
+// endet am letzten Pixel, und welches Pixel eine Stelle am Gewölbe trifft, bestimmt erst die Feinkorrektur.
+export const WARP_TILE = [96, 54];
+/** Verschiebung Bildpunkt → Pixel (forward − Identität) als Kachel, Zeile 0 = oberer Bildrand. */
+export function warpTile(warp, [tw, th] = WARP_TILE) {
+  const out = new Float32Array(tw * th * 2);
+  if (!warp || isIdentity(warp)) return out;
+  const w = makeWarp(warp);
+  for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
+    const u = (x + 0.5) / tw, v = (y + 0.5) / th;
+    const [fu, fv] = w.forward(u, v);
+    out[(y * tw + x) * 2] = fu - u; out[(y * tw + x) * 2 + 1] = fv - v;
+  }
+  return out;
+}
+
+function buildShader(n, atlas, warps = false) {
   let decl = atlas ? 'uniform sampler2D uMaskAtlas; uniform float uMaskOn;\n' : '';
+  if (warps) decl += 'uniform sampler2D uWarpAtlas; uniform float uWarpOn;\n';
   let body = '';
   for (let i = 0; i < n; i++) {
     decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec4 uPan${i}; uniform vec3 uCol${i};\n`;
@@ -75,10 +94,17 @@ function buildShader(n, atlas) {
       float wq = 0.0; float eq = 0.0; float dq = 0.0; float cm = 1.0;
       if (c.w > 0.0) {
         vec3 ndc = c.xyz / c.w;
-        vec2 r = abs(ndc.xy) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
+        // Schwarzwert-Ausgleich: Bildränder in Pixeln des Projektors, also nach seiner Feinkorrektur
+        vec2 nd = ndc.xy;
+        ${warps ? `if (uMode >= 3 && uWarpOn > 0.5) {
+          vec2 st = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), 0.0, 1.0);
+          vec2 dw = texture2D(uWarpAtlas, vec2(st.x, (${i}.0 + clamp(st.y, ${(0.5 / 54).toFixed(5)}, ${(1 - 0.5 / 54).toFixed(5)})) / ${n}.0)).rg;
+          nd += vec2(2.0 * dw.x, -2.0 * dw.y);
+        }` : ''}
+        vec2 r = abs(nd) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
         // Schwarzwert-Ausgleich: Restlicht kommt vom ganzen Panel, auch aus Balken neben dem Signal (Bildmodus
         // Normal). Knapp außerhalb des Panels läuft es rechnerisch weich aus.
-        float rm = max(abs(ndc.x - uPan${i}.z) / uPan${i}.x, abs(ndc.y - uPan${i}.w) / uPan${i}.y);
+        float rm = max(abs(nd.x - uPan${i}.z) / uPan${i}.x, abs(nd.y - uPan${i}.w) / uPan${i}.y);
         if (uMode >= 3 && !(r.x < 1.0 && r.y < 1.0) && rm < 1.0 + uSoft) {
           bool seen = true;
           if (max(abs(ndc.x), abs(ndc.y)) < 1.0) seen = linZ(ndc.z * 0.5 + 0.5) <= linZ(texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r) * 1.01 + uBias;
@@ -348,6 +374,7 @@ export class BlendGPU {
       // Übergang zwischen gleich weit entfernten Projektoren, folgt der Breite der Überblendung
       u.uNearTau.value = 0.015 + 0.1 * Math.max(0.01, b.width ?? 0.3);
       this._updateMasks(project);
+      this._updateWarps(project, blackOn(b));
       this.projs.forEach((p, i) => {
         const q = project.projectors.find((x) => x.id === p.id);
         if (q) u[`uCol${i}`].value.set(q.color);
@@ -368,6 +395,32 @@ export class BlendGPU {
       });
     }
     return this.projs;
+  }
+
+  /** Feinkorrekturen in die gemeinsame Textur schreiben, nur wenn der Schwarzwert-Ausgleich läuft und sich etwas geändert hat. */
+  _updateWarps(project, on) {
+    const u = this.mat?.uniforms;
+    if (!u?.uWarpAtlas) { this.wKey = ''; return; }
+    if (!on) { u.uWarpOn.value = 0; this.wKey = ''; return; }
+    const ps = this.projs.map((x) => project.projectors.find((q) => q.id === x.id));
+    const key = JSON.stringify(ps.map((p) => (p?.warp && !isIdentity(p.warp) ? p.warp : 0)));
+    if (key === this.wKey) return;
+    this.wKey = key;
+    this.wRev = (this.wRev || 0) + 1; // für den Schlüssel der Aufrufer (kurz statt der ganzen Feinkorrektur)
+    if (!ps.some((p) => p?.warp && !isIdentity(p.warp))) { u.uWarpOn.value = 0; return; }
+    const [tw, th] = WARP_TILE;
+    const data = new Uint16Array(tw * th * this.n * 2);
+    ps.forEach((p, i) => {
+      const t = warpTile(p?.warp);
+      for (let k = 0; k < t.length; k++) data[i * tw * th * 2 + k] = THREE.DataUtils.toHalfFloat(t[k]);
+    });
+    this.warpTex?.dispose();
+    const tex = (this.warpTex = new THREE.DataTexture(data, tw, th * this.n, THREE.RGFormat, THREE.HalfFloatType));
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    u.uWarpAtlas.value = tex;
+    u.uWarpOn.value = 1;
   }
 
   /** Eigene Masken in die gemeinsame Textur zeichnen, nur wenn sie sich geändert haben. */
@@ -464,6 +517,10 @@ export class BlendGPU {
     // Eigene Masken als zusätzliche Textur, falls neben den Tiefenbildern noch eine Einheit frei ist
     const atlas = this.n + 1 <= (r.capabilities?.maxTextures ?? 16);
     if (atlas) Object.assign(uniforms, { uMaskAtlas: { value: null }, uMaskOn: { value: 0 } });
+    // Feinkorrekturen als weitere Textur, falls noch eine Einheit frei ist
+    const warps = this.n + 2 <= (r.capabilities?.maxTextures ?? 16);
+    if (warps) Object.assign(uniforms, { uWarpAtlas: { value: null }, uWarpOn: { value: 0 } });
+    this.wKey = '';
     projs.forEach((p, i) => {
       const s = p.solution;
       uniforms[`uVP${i}`] = { value: viewProjMatrix(s, near, far) };
@@ -480,7 +537,7 @@ export class BlendGPU {
       uniforms[`uAx${i}`] = { value: new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize() };
       uniforms[`uCol${i}`] = { value: new THREE.Color(p.color || '#ffffff') };
     });
-    this.mat = new THREE.ShaderMaterial({ ...buildShader(this.n, atlas), uniforms, side: THREE.DoubleSide });
+    this.mat = new THREE.ShaderMaterial({ ...buildShader(this.n, atlas, warps), uniforms, side: THREE.DoubleSide });
     this.mesh = new THREE.Mesh(model.geometry, this.mat);
     this.scene.add(this.mesh);
   }
@@ -611,6 +668,7 @@ export class BlendGPU {
   dispose() {
     this._dispose();
     this.atlas?.tex.dispose(); this.atlas = null;
+    this.warpTex?.dispose(); this.warpTex = null;
     this.raw?.dispose(); this.raw = null;
     this.mid?.dispose(); this.mid = null;
     if (this.pass) { this.pass.fill.dispose(); this.pass.edge.dispose(); this.pass.mesh.geometry.dispose(); this.pass = null; }
