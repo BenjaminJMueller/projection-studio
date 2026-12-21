@@ -222,8 +222,10 @@ export function panelRect(p, project, axisY = null) {
   let digital = false;
   if (spec.zoom === 'digital' && s?.f > 0 && spec.throw?.[0] > 0) {
     const z = s.f / W / spec.throw[0] / base[0];
-    // unter 3 %: kein Zoom (dann liegt das Panel genau mittig); mehr als das Datenblatt hergibt: gedeckelt
-    if (z > 1.03) { hx = base[0] * Math.min(z, (spec.throw[1] / spec.throw[0]) * 1.1); digital = true; }
+    // Unter 6 % gilt: kein Zoom, Panel genau mittig (die Kalibrierung bestimmt f auf wenige Prozent).
+    // Darüber ist das Bild kleiner als das Panel: digitaler Zoom, oder der Projektor zeigt das ganze Signal,
+    // obwohl in der App ein beschneidender Bildmodus eingestellt ist. Gedeckelt auf das 1,6-Fache.
+    if (z > 1.06) { hx = base[0] * Math.min(z, 1.6); digital = true; }
   }
   const hy = Math.max((hx * W * ph) / (H * pw), vis[1]);
   let cy = 0;
