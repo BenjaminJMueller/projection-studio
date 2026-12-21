@@ -6,6 +6,7 @@
 import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, whiteChange, SHARP_LIMIT } from '../shared/graycode.js';
 import { stepEdge, fastTiming, captureFast } from '../shared/fastcapture.js';
 import { Camera, listCameras, findCamera } from './camera.js';
+import { PhoneLink, PHONE_ID } from './phoneCamera.js';
 import { projectPoint } from '../core/solver.js';
 import { suggestImageMode, IMAGE_MODES } from '../core/lenses.js';
 import { Coverage3D } from './coverage3d.js';
@@ -89,8 +90,32 @@ export function createCamcal(h) {
   }
 
   // ------------------------------------------------------------ Kamera
+  // Handy als Kamera (WLAN, per QR-Code). Kommt sein Bild, wird es wie eine angesteckte Kamera geöffnet.
+  const phone = new PhoneLink(api);
+  const usingPhone = () => W.cameraId === PHONE_ID;
+  phone.onstream = () => { if (usingPhone() && sheetOpen() && !W.busy) openCamera(PHONE_ID).then(() => { if (W.cam) showAim(); }); };
+  phone.onlost = () => { if (W.cam?.remote) cameraLost(); };
+  phone.onchange = () => { if (usingPhone() && sheetOpen() && !W.busy && !W.cam) render(); };
+  async function openPhone(address) {
+    W.cam?.close(); W.cam = null; W.source = null;
+    try { await phone.start(address); W.message = ''; } catch (e) { W.message = tr(e.message); render(); return; }
+    if (!phone.connected) { W.controls = {}; render(); return; }
+    W.cam = await new Camera().openStream(phone.stream, phone.remote(), PHONE_ID);
+    W.source = W.cam;
+    W.cameraLabel = W.cam.label; W.cameraIndex = 0;
+    W.lost = false;
+    const cam = W.cam;
+    cam.onended = () => { if (W.cam === cam) cameraLost(); };
+    W.controls = W.cam.controls();
+    W.locked = null;
+    await W.cam.auto();
+    W.message = '';
+    render();
+  }
+
   async function openCamera(id = W.cameraId) {
     if (W.simulated) return;
+    if (id === PHONE_ID) return openPhone();
     try {
       W.cam?.close();
       W.cam = await new Camera().open(id);
@@ -116,7 +141,7 @@ export function createCamcal(h) {
   // Die gewählte Kamera wird beim Wiederanstecken automatisch neu verbunden (auch wenn sie dabei eine neue
   // Geräte-ID bekommt), ohne dass man erst eine andere wählen muss. Gemerkt werden ID und Name.
   const sheetOpen = () => !root()?.classList.contains('hidden');
-  const camAlive = () => W.cam?.track?.readyState === 'live';
+  const camAlive = () => !!W.cam?.alive();
   let retryTimer = 0, reconnecting = false;
   function cameraLost() {
     if (W.simulated || !sheetOpen()) return;
@@ -129,6 +154,10 @@ export function createCamcal(h) {
   async function reconnect() {
     clearTimeout(retryTimer);
     if (W.simulated || !sheetOpen() || reconnecting) return;
+    if (usingPhone()) { // das Handy verbindet sich selbst neu, dann kommt phone.onstream
+      if (W.lost && !W.busy) { W.message = tr('Verbindung zum Handy unterbrochen. Seite auf dem Handy geöffnet und Display an lassen, es verbindet sich selbst neu.'); render(); }
+      return;
+    }
     const list = await listCameras();
     if (!sheetOpen()) return;
     if (camAlive() && !W.lost) { if (list.length !== W.cameras.length || list.some((c, i) => c.deviceId !== W.cameras[i]?.deviceId)) { W.cameras = list; render(); } return; }
@@ -144,10 +173,12 @@ export function createCamcal(h) {
   /** Kameraliste fürs Auswahlfeld; eine gerade getrennte Kamera bleibt als „(getrennt)“ darin stehen. */
   function cameraOptions() {
     const list = W.cameras.length ? [...W.cameras] : [{ deviceId: '', label: 'Standardkamera' }];
-    if (W.lost && W.cameraId && !W.cameras.some((c) => c.deviceId === W.cameraId)) list.unshift({ deviceId: W.cameraId, label: `${W.cameraLabel || tr('Kamera')} (${tr('getrennt')})` });
+    if (phone.available) list.push({ deviceId: PHONE_ID, label: tr('Handy oder iPhone (WLAN)') });
+    if (W.lost && W.cameraId && !list.some((c) => c.deviceId === W.cameraId)) list.unshift({ deviceId: W.cameraId, label: `${W.cameraLabel || tr('Kamera')} (${tr('getrennt')})` });
     return list.map((c) => el('option', { value: c.deviceId, selected: c.deviceId === W.cameraId }, c.label || 'Kamera'));
   }
   function chooseCamera(id) {
+    if (id !== PHONE_ID) phone.stop();
     W.cameraId = id; W.cameraLabel = W.cameras.find((c) => c.deviceId === id)?.label || ''; W.cameraIndex = 0;
     openCamera(id).then(showAim);
   }
@@ -207,7 +238,7 @@ export function createCamcal(h) {
       W.cameras = await listCameras();
       // zuletzt gewählte Kamera wiederfinden, auch wenn sie nach dem Neuanstecken eine neue ID hat
       const again = findCamera(W.cameras, { id: W.cameraId, label: W.cameraLabel, index: W.cameraIndex });
-      W.cameraId = again?.deviceId || W.cameras.find((c) => /streamcam|logitech|usb/i.test(c.label))?.deviceId || '';
+      if (!usingPhone()) W.cameraId = again?.deviceId || W.cameras.find((c) => /streamcam|logitech|usb/i.test(c.label))?.deviceId || '';
       await openCamera();
     } else render();
     showAim();
@@ -224,7 +255,7 @@ export function createCamcal(h) {
     cancel();
     clearPattern();
     clearTimeout(retryTimer);
-    if (!W.simulated) { W.cam?.close(); W.cam = null; W.source = null; W.lost = false; }
+    if (!W.simulated) { W.cam?.close(); W.cam = null; W.source = null; W.lost = false; phone.stop(); }
     root().classList.add('hidden');
   }
 
@@ -599,9 +630,22 @@ export function createCamcal(h) {
 
   // ------------------------------------------------------------ Oberfläche
   function preview() {
+    if (usingPhone() && !W.cam && !W.simulated) return phoneBox();
     const v = W.source?.video;
     if (v) { const pv = W.source.preview?.() || v; pv.className = 'cam-video'; return el('div', { class: 'cam-view' }, pv); }
     return el('div', { class: 'cam-view' }, el('canvas', { id: 'camPreview', class: 'cam-video' }));
+  }
+  /** QR-Code für das Handy, bis sein Bild da ist. */
+  function phoneBox() {
+    const s = phone.server;
+    if (!s) return el('div', { class: 'cam-view cam-phone' }, el('p', { class: 'lead tune-msg' }, W.message || 'Startet …'));
+    return el('div', { class: 'cam-view cam-phone' }, el('div', { class: 'tune-qr' },
+      el('img', { src: s.qr, alt: 'QR-Code', width: 148, height: 148 }),
+      el('div', {},
+        el('b', {}, phone.pc ? 'Handy verbindet …' : 'Mit dem Handy scannen'),
+        el('p', {}, 'Kamera-App öffnen, Code scannen, die Warnung zum Zertifikat einmal bestätigen und „Kamera freigeben“ tippen. Handy und Rechner müssen im selben WLAN sein, Internet ist nicht nötig.'),
+        el('code', {}, s.url),
+        s.addresses?.length > 1 ? el('select', { onchange: (e) => openPhone(e.target.value), 'aria-label': 'Netzwerk' }, ...s.addresses.map((a) => el('option', { value: a.address, selected: a.address === s.ip }, `${a.name} · ${a.address}`))) : null)));
   }
   function focusBar(label = 'Schärfe') {
     return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, label), h.infoBtn('Bestwert der letzten Sekunden = voller Balken')),

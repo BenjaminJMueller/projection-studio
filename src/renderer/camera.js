@@ -30,18 +30,36 @@ export function findCamera(list, { id = '', label = '', index = 0 } = {}) {
 }
 
 export class Camera {
-  constructor() { this.stream = null; this.track = null; this.video = null; this.host = null; this.width = 0; this.height = 0; this.caps = {}; this.stallMs = STALL_MS; this.constraintMs = CONSTRAINT_MS; }
+  constructor() { this.remote = null; this.stream = null; this.track = null; this.video = null; this.host = null; this.width = 0; this.height = 0; this.caps = {}; this.stallMs = STALL_MS; this.constraintMs = CONSTRAINT_MS; }
 
   async open(deviceId = '') {
     this.close();
     const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
     if (deviceId) video.deviceId = { exact: deviceId };
-    this.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+    const stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+    return this.#attach(stream, deviceId);
+  }
+
+  /**
+   * Fremdes Kamerabild, z. B. vom Handy per WLAN (phoneCamera.js). remote: { label, caps, alive(),
+   * settings() → Promise, apply(adv) → Promise<bool> } stellt Belichtung usw. auf dem Gerät ein.
+   */
+  async openStream(stream, remote, id = 'remote') {
+    this.close();
+    this.remote = remote;
+    return this.#attach(stream, id);
+  }
+
+  /** Läuft die Kamera noch? */
+  alive() { return this.remote ? !!this.remote.alive() : this.track?.readyState === 'live'; }
+
+  async #attach(stream, deviceId) {
+    this.stream = stream;
     this.track = this.stream.getVideoTracks()[0];
-    this.label = this.track.label;
+    this.label = this.remote?.label || this.track.label;
     // Abgesteckt: der Assistent verbindet sie wieder, sobald sie zurück ist
     this.track.addEventListener?.('ended', () => this.onended?.());
-    this.deviceId = this.track.getSettings?.().deviceId || deviceId;
+    this.deviceId = this.remote ? deviceId : this.track.getSettings?.().deviceId || deviceId;
     this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: this.stream });
     // Das Aufnahme-Video bleibt immer im Dokument: ein Video, das aus dem Dokument genommen wird, hält der
     // Browser an, dann kommen keine Bilder mehr und die Messung bliebe stehen. Die Vorschau ist ein eigenes
@@ -57,7 +75,7 @@ export class Camera {
     for (let i = 0; i < 250 && !this.video.videoWidth; i++) await wait(20);
     this.width = 0; this.height = 0;
     this.#size();
-    this.caps = this.track.getCapabilities?.() || {};
+    this.caps = (this.remote ? this.remote.caps : this.track.getCapabilities?.()) || {};
     return this;
   }
 
@@ -80,8 +98,14 @@ export class Camera {
     return v;
   }
 
+  async #settings() {
+    if (this.remote) return within(this.remote.settings(), this.constraintMs, {});
+    return this.track?.getSettings?.() || {};
+  }
+
   async #apply(adv) {
     if (!this.track || !Object.keys(adv).length) return false;
+    if (this.remote) return within(this.remote.apply(adv), this.constraintMs, false);
     // Manche Kameras (macOS) beantworten applyConstraints nie: nach CONSTRAINT_MS gilt es als nicht möglich
     try { return await within(this.track.applyConstraints({ advanced: [adv] }).then(() => true), this.constraintMs, false); } catch { return false; }
   }
@@ -97,7 +121,7 @@ export class Camera {
 
   /** Aktuelle automatische Werte übernehmen und festhalten. Rückgabe: was festgestellt wurde. */
   async lock({ exposure = true, focus = true, whiteBalance = true } = {}) {
-    const ctl = this.controls(), s = this.track.getSettings?.() || {}, adv = {};
+    const ctl = this.controls(), s = await this.#settings(), adv = {};
     if (exposure && ctl.exposure) { adv.exposureMode = 'manual'; if (s.exposureTime) adv.exposureTime = s.exposureTime; }
     if (focus && ctl.focus) { adv.focusMode = 'manual'; if (s.focusDistance != null) adv.focusDistance = s.focusDistance; }
     if (whiteBalance && ctl.whiteBalance) { adv.whiteBalanceMode = 'manual'; if (s.colorTemperature) adv.colorTemperature = s.colorTemperature; }
@@ -107,7 +131,7 @@ export class Camera {
 
   /** Belichtung verkürzen (Faktor < 1), falls Weiß übersteuert. */
   async darker(factor = 0.6) {
-    const ctl = this.controls(), s = this.track.getSettings?.() || {};
+    const ctl = this.controls(), s = await this.#settings();
     if (!ctl.exposure || !s.exposureTime) return false;
     const min = ctl.exposureTime?.min ?? 0;
     const t = Math.max(min, s.exposureTime * factor);
@@ -193,7 +217,8 @@ export class Camera {
   }
 
   close() {
-    this.stream?.getTracks().forEach((t) => t.stop());
+    if (!this.remote) this.stream?.getTracks().forEach((t) => t.stop()); // fremdes Bild gehört der Verbindung
+    this.remote = null;
     this.stream = null; this.track = null;
     if (this.video) this.video.srcObject = null;
     this.host?.remove(); this.host = null;

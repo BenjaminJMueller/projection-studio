@@ -644,6 +644,8 @@ details.more[open]:has(+ details.more) > .group:last-child { margin-bottom: 0; }
 .sheet.cam { width: 680px; }
 .cam-view { max-width: 460px; width: 100%; margin: 0 auto 12px; border-radius: 10px; overflow: hidden; background: #000; aspect-ratio: 16 / 9; box-shadow: inset 0 0 0 0.5px var(--line-strong); }
 .cam-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-view.cam-phone { background: var(--bg-group); aspect-ratio: auto; min-height: 0; padding: 4px 16px; display: flex; align-items: center; }
+.cam-phone .tune-qr { margin: 8px auto; }
 .cam-focus i { background: var(--text-3); transition: background-color 200ms var(--ease); }
 .cam-focus[data-state="ok"] i { background: var(--ok); }
 .cam-focus[data-state="mid"] i { background: #e3b341; }

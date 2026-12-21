@@ -41,3 +41,36 @@ test('Handy-Messserver: Seite, Verbindung, Aufnahme hochladen', { skip: !lanAddr
     assert.deepEqual([...r.samples].map((v) => +v.toFixed(3)), [0.1, -0.2, 0.3]);
   } finally { stopMeasureServer(); }
 });
+
+test('Handy als Kamera: Angebot/Antwort, gemeinsamer Server, gleiche Adresse nach Neustart', { skip: !lanAddresses().length && 'kein Netzwerk' }, async () => {
+  const { startPhoneCamera, phoneCameraAnswer } = await import('../src/main/measureServer.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-'));
+  const events = [];
+  const cam = await startPhoneCamera(dir, (e) => events.push(e));
+  try {
+    assert.match(cam.url, /^https:\/\/[\d.]+:\d+\/m\/[\w-]+\/cam$/);
+    const page = await req(cam.url);
+    assert.equal(page.status, 200);
+    assert.match(page.body, /RTCPeerConnection/);
+    assert.equal((await req(`${cam.url}/offer`, 'POST', '{"sdp":"kein sdp"}')).status, 400);
+    const { id } = JSON.parse((await req(`${cam.url}/offer`, 'POST', JSON.stringify({ sdp: 'v=0\r\n' }))).body);
+    assert.equal(events.at(-1).type, 'cam-offer');
+    assert.equal(events.at(-1).id, id);
+    assert.deepEqual(JSON.parse((await req(`${cam.url}/answer?id=${id}`)).body), { wait: true });
+    assert.equal(phoneCameraAnswer('falsch', 'v=1'), false);
+    assert.equal(phoneCameraAnswer(id, 'v=0\r\nantwort'), true);
+    assert.equal(JSON.parse((await req(`${cam.url}/answer?id=${id}`)).body).sdp, 'v=0\r\nantwort');
+    // Raum-EQ läuft parallel auf demselben Server; sein Ende stoppt die Kamera nicht
+    const mic = await startMeasureServer(dir, () => {});
+    assert.equal(mic.url, cam.url.replace(/\/cam$/, ''));
+    stopMeasureServer('mic');
+    assert.equal((await req(cam.url)).status, 200);
+  } finally { stopMeasureServer('cam'); }
+  await assert.rejects(req(cam.url)); // Server aus
+  // Neustart: gleiche Kennung und gleicher Port, eine offene Handy-Seite findet ihn wieder
+  const again = await startPhoneCamera(dir, () => {});
+  try {
+    assert.equal(again.url, cam.url);
+    assert.equal((await req(`${again.url}/answer?id=alt`)).status, 410);
+  } finally { stopMeasureServer('cam'); }
+});
