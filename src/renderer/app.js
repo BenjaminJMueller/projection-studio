@@ -1712,6 +1712,13 @@ function renderBlend() {
       r('Angleichen', switchCtl(b.brightness, (v) => set('brightness', v)), { tip: 'Weiter entfernte oder schräg getroffene Flächen sind dunkler. Hellere Bereiche werden auf ein gemeinsames Niveau gedimmt.' }),
       r('Stärke', rangeCtl(b.brightnessStrength, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('brightnessStrength'), (v) => set('brightnessStrength', v), 5), { cls: b.brightness ? '' : 'dim', tip: '100 % gleicht vollständig an und kostet am meisten Gesamthelligkeit.' }),
     ),
+    gtitle('Schwarzwert', infoBtn('Ein Projektor gibt auch bei Schwarz etwas Licht ab. Wo sich Bilder überlappen, addiert es sich: Im dunklen Bild sieht man Rechtecke. Der Ausgleich hebt Schwarz neben den Überlappungen leicht an, damit die Kanten verschwinden. Das kostet dort etwas Kontrast, helle Bilder bleiben gleich. Einstellen im abgedunkelten Raum mit dem Testbild Schwarz. Wirkt bei der Wiedergabe und im Schwarzbild.')),
+    group(
+      r('Schwarz ausgleichen', switchCtl(!!b.black, (v) => set('black', v), { id: 'chkBlack' }), { tip: 'Macht die Kanten der Überlappungen in dunklen Bildern unauffällig.' }),
+      r('Schwarzwert', rangeCtl(Math.round((b.blackValue ?? 0.003) * 10000) / 100, 0, 2, 0.02, (v) => `${nf(v, 2)} %`, (v) => { b.blackValue = v / 100; refresh(true); }, (v) => set('blackValue', v / 100), 5), { cls: b.black ? '' : 'dim', tip: 'Restlicht eines Projektors bei Schwarz, als Anteil seines Weiß. So weit erhöhen, bis die Kanten im Schwarzbild verschwinden. Zu hoch: Die Kanten kehren sich um.' }),
+      r('Übergang', rangeCtl(b.blackSoft ?? 0.3, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackSoft'), (v) => set('blackSoft', v), 5), { cls: b.black ? '' : 'dim', tip: 'Wie breit das Restlicht am Bildrand eines Projektors ausläuft, als Anteil der halben Bildbreite. Breiter ist unauffälliger und hebt mehr Fläche an.' }),
+      r('Angleichen', rangeCtl(b.blackLevel ?? 0, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackLevel'), (v) => set('blackLevel', v), 5), { cls: b.black ? '' : 'dim', tip: 'Hebt Schwarz zusätzlich überall bis zu diesem Anteil der hellsten Überlappung an. 100 %: überall dasselbe Grau, auch Schatten von Bögen verschwinden. Kostet am meisten Kontrast.' }),
+    ),
     gtitle(`Maske · ${displayName(p)}`, infoBtn('Im Projektorbild malen, wo dieser Projektor kein Bild zeigen soll. Ein anderer Projektor, der die Stelle erreicht, übernimmt sie automatisch in voller Helligkeit. Rot markiert: ausgeblendet. Mit dem Radierer wieder zurückholen.')),
     group(
       el('div', { class: 'r wide' }, el('button', { class: 'btn paint-start', id: 'btnPaint', onclick: () => setPaintTool(S.paintTool ? null : 'paint') },
@@ -1758,7 +1765,7 @@ function deleteMask() {
 }
 
 // ---------- 4 Ausgabe
-const TEST_MODES = [['video', 'Video', 'Gewähltes Video auf dem Modell'], ['edges', 'Kanten', 'Kanten des Modells'], ['grid', 'Raster', 'Gleichmäßiges Raster über das Modell'], ['white', 'Weiß', 'Weiße Fläche, zeigt Überblendung und Helligkeit'], ['ident', 'Nummer', 'Projektornummer groß']];
+const TEST_MODES = [['video', 'Video', 'Gewähltes Video auf dem Modell'], ['edges', 'Kanten', 'Kanten des Modells'], ['grid', 'Raster', 'Gleichmäßiges Raster über das Modell'], ['white', 'Weiß', 'Weiße Fläche, zeigt Überblendung und Helligkeit'], ['black', 'Schwarz', 'Schwarzes Bild, zeigt den Schwarzwert-Ausgleich'], ['ident', 'Nummer', 'Projektornummer groß']];
 function renderOutput() {
   const v = S.project.view;
   const td = S.project.td;

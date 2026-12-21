@@ -29,6 +29,26 @@ export function paramKey(b, view = {}) {
   return JSON.stringify([b.auto, b.priority, b.width, b.gamma, b.brightness, b.brightnessStrength, b.tiltFilter, b.maxTilt, b.incFilter, b.maxIncidence, !!view?.hideWalls]);
 }
 
+// Schwarzwert-Ausgleich. Ein Projektor gibt auch bei Schwarz etwas Licht ab, über sein ganzes Bild.
+// Wo sich Bilder überlappen, addiert sich dieses Restlicht: sichtbare Rechtecke im dunklen Bild.
+// Jeder Projektor hebt deshalb sein Schwarz dort an, wo weniger Restlicht ankommt als nebenan:
+//  * Übergang (blackSoft): Am Bildrand eines Nachbarn läuft dessen Restlicht rechnerisch weich aus
+//    (über diesen Anteil seiner halben Bildbreite). Die harte Kante wird zum Verlauf, Schwarz wird nur
+//    in der Nähe der Kanten heller.
+//  * Angleichen (blackLevel): zusätzlich alles bis zu diesem Anteil des hellsten Restlichts anheben
+//    (1 = überall dasselbe Grau, kostet am meisten Kontrast).
+// blackValue ist das Restlicht eines Projektors als Anteil seines Weiß (linear), nach Augenmaß eingestellt.
+export const BLACK_CAP = 4;
+export const BLACK_DEFAULTS = { black: false, blackValue: 0.003, blackSoft: 0.3, blackLevel: 0 };
+/** Wirkt der Schwarzwert-Ausgleich? */
+export const blackOn = (b) => !!b?.black && (b.blackValue ?? BLACK_DEFAULTS.blackValue) > 0;
+/** Schlüssel für die Regler des Schwarzwert-Ausgleichs (die Überblendmaske hängt nicht daran). */
+export function blackKey(b = {}) {
+  return blackOn(b) ? JSON.stringify([b.blackValue ?? BLACK_DEFAULTS.blackValue, b.blackSoft ?? BLACK_DEFAULTS.blackSoft, b.blackLevel ?? BLACK_DEFAULTS.blackLevel, b.auto, b.priority, b.width]) : '';
+}
+/** Anhebung (linear, 0..1) aus Restlicht-Anteil k und fehlendem Restlicht relativ zum eigenen: k / (1 − k) · Anteil. */
+export const blackGain = (k) => { const v = Math.min(0.2, Math.max(0, k)); return v / (1 - v); };
+
 /** Schlüssel für die eigenen Masken aller beteiligten Projektoren (gemalt oder Vieleck). */
 export function masksKey(project) {
   return JSON.stringify(blendProjectors(project).map((p) => [p.id, p.resolution, (p.masks || []).filter(maskActive)]));
@@ -56,6 +76,17 @@ function buildShader(n, atlas) {
       if (c.w > 0.0) {
         vec3 ndc = c.xyz / c.w;
         vec2 r = abs(ndc.xy) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
+        // Schwarzwert-Ausgleich: knapp außerhalb des Bildes läuft das Restlicht rechnerisch weich aus
+        float rm = max(r.x, r.y);
+        if (uMode >= 3 && rm >= 1.0 && rm < 1.0 + uSoft) {
+          bool seen = true;
+          if (max(abs(ndc.x), abs(ndc.y)) < 1.0) seen = linZ(ndc.z * 0.5 + 0.5) <= linZ(texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r) * 1.01 + uBias;
+          if (seen) {
+            vec3 toP = uC${i} - vWorld; float dist = length(toP); vec3 dir = toP / dist;
+            float t = 1.0 - (rm - 1.0) / uSoft;
+            bHalo += max(abs(dot(n, dir)), 0.05) / (dist * dist * pow(max(dot(uAx${i}, -dir), 0.05), 3.0)) * t * t * (3.0 - 2.0 * t);
+          }
+        }
         if (r.x < 1.0 && r.y < 1.0) {
           float d = texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r;
           float zf = linZ(ndc.z * 0.5 + 0.5), zd = linZ(d);
@@ -84,7 +115,7 @@ function buildShader(n, atlas) {
       // Eigene Masken: wo ein Projektor ausgeblendet ist, übernehmen die anderen (Gewicht × Maske)
       if (wq > 0.0) { cMax = max(cMax, cm); wRaw += wq; if (dMin < 0.0 || dq < dMin) dMin = dq; }
       if (${i} == uSelf) { wSelfRaw = wq; cSelf = cm; eSelf = eq; }
-      W[${i}] = wq * cm; D[${i}] = dq; E[${i}] = eq;
+      W[${i}] = wq * cm; D[${i}] = dq; E[${i}] = eq; bSum += eq;
     }`;
   }
   // Darstellung in der 3D-Ansicht: Projektorfarben nach Anteil gemischt, Überblendzonen schraffiert
@@ -104,7 +135,8 @@ function buildShader(n, atlas) {
       varying vec3 vWorld; varying vec3 vNormal;
       uniform int uSelf; uniform float uWidth; uniform float uBias; uniform float uNear; uniform float uFar;
       uniform float uAuto; uniform float uBright; uniform float uStrength; uniform float uEref; uniform float uGamma;
-      uniform int uMode; // 0 = Maske, 1 = log(E) kodiert, 2 = Darstellung in der 3D-Ansicht
+      uniform int uMode; // 0 = Maske, 1 = log(E) kodiert, 2 = Darstellung in der 3D-Ansicht, 3 = Schwarzwert-Anhebung, 4 = log(Restlicht) kodiert
+      uniform float uSoft; uniform float uBlackRef; uniform float uBlackGain;
       uniform float uDither; uniform vec3 uLightDir;
       uniform float uTiltOn; uniform float uTiltCos; uniform float uIncOn; uniform float uIncCos;
       uniform float uNearOn; uniform float uNearTau;
@@ -120,6 +152,7 @@ function buildShader(n, atlas) {
         float W[${n}]; float E[${n}]; float D[${n}];
         float wSelfRaw = 0.0, wRaw = 0.0, cMax = 0.0, cSelf = 1.0, dMin = -1.0;
         float fMax = 0.0; // stärkster Filterfaktor aller Projektoren, die die Stelle sehen (1 = kein Filter)
+        float bSum = 0.0, bHalo = 0.0; // Restlicht aller Projektoren an dieser Stelle (in Einheiten von E), auslaufender Rand
         ${body}
         // Näherer Projektor zuerst: Gewicht fällt mit dem Mehrabstand gegenüber dem nächsten Projektor.
         // Gleich weit: weich gemischt; ein paar Prozent weiter: praktisch aus.
@@ -141,7 +174,18 @@ function buildShader(n, atlas) {
           if (cnt == 0.0) { float seen = 0.0; ${Array.from({ length: n }, (_, i) => `seen = max(seen, E[${i}]);`).join(' ')} if (seen > 0.0) col *= 0.45; }
           gl_FragColor = vec4(col, 1.0); return;
         }
-        if (uMode == 1) {
+        if (uMode == 3) {
+          // Fehlendes Restlicht gegenüber dem Ziel, verteilt wie das Bild (Anteile der Überblendung).
+          // Wo die Filter kein Bild zulassen, teilen sich die Projektoren nach ihrer Helligkeit.
+          float share = wRaw > 1e-5 ? (wSum > 0.0 ? wSelf / wSum * cMax : 0.0) : (bSum > 0.0 ? eSelf / bSum : 0.0);
+          float lack = max(max(bSum + bHalo, uBlackRef) - bSum, 0.0);
+          // Höchstens das ${BLACK_CAP}-Fache des eigenen Restlichts: Ein weit entfernter, dunkler Projektor soll
+          // nicht versuchen, das Restlicht eines nahen, hellen ganz nachzubilden.
+          float v = selfIn > 0.5 && eSelf > 0.0 ? uBlackGain * min(share * lack / eSelf, ${BLACK_CAP}.0) : 0.0;
+          gl_FragColor = vec4(v, v, v, 1.0); return;
+        }
+        if (uMode == 1 || uMode == 4) {
+          if (uMode == 4) eSelf = eSelf > 0.0 ? bSum : 0.0;
           float v = clamp((log(max(eSelf, 1e-12)) + 12.0) / 24.0, 0.0, 1.0);
           if (eSelf <= 0.0) { gl_FragColor = vec4(0.0); return; }
           float hi = floor(v * 255.0) / 255.0; float lo = fract(v * 255.0);
@@ -261,6 +305,7 @@ export class BlendGPU {
     this.scene = new THREE.Scene();
     this.cam = new THREE.PerspectiveCamera();
     this.eref = null; // Referenzhelligkeit, null = noch nicht bestimmt
+    this.bref = null; // hellstes Restlicht (Schwarzwert-Ausgleich), null = noch nicht bestimmt
     this.hideWalls = false;
     this.atlas = null; // { canvas, tex } eigene Masken aller Projektoren
     this.mKey = '';
@@ -306,6 +351,11 @@ export class BlendGPU {
       });
       if (eref && b.brightness && this.eref == null) this._computeEref();
       u.uEref.value = this.eref ?? 1;
+      const level = Math.min(1, Math.max(0, b.blackLevel ?? BLACK_DEFAULTS.blackLevel));
+      if (eref && blackOn(b) && level > 0 && this.bref == null) this.bref = this._percentile(4, 0.98, 'mask');
+      u.uSoft.value = Math.min(1, Math.max(0, b.blackSoft ?? BLACK_DEFAULTS.blackSoft));
+      u.uBlackRef.value = level * (this.bref ?? 0);
+      u.uBlackGain.value = blackGain(b.blackValue ?? BLACK_DEFAULTS.blackValue);
     }
     return this.projs;
   }
@@ -361,6 +411,7 @@ export class BlendGPU {
   _rebuild(project) {
     this._dispose();
     this.eref = null;
+    this.bref = null;
     const model = this.model;
     const projs = model ? blendProjectors(project) : [];
     this.projs = projs.map((p) => ({ id: p.id, solution: p.solution }));
@@ -397,6 +448,7 @@ export class BlendGPU {
       uLightDir: { value: new THREE.Vector3(0.3, -1, 0.2).normalize() },
       uTiltOn: { value: 0 }, uTiltCos: { value: 0 }, uIncOn: { value: 0 }, uIncCos: { value: 0 },
       uNearOn: { value: 1 }, uNearTau: { value: 0.05 },
+      uSoft: { value: 0 }, uBlackRef: { value: 0 }, uBlackGain: { value: 0 },
     };
     // Eigene Masken als zusätzliche Textur, falls neben den Tiefenbildern noch eine Einheit frei ist
     const atlas = this.n + 1 <= (r.capabilities?.maxTextures ?? 16);
@@ -419,12 +471,15 @@ export class BlendGPU {
   }
 
   /** Referenzhelligkeit: 5 %-Perzentil der Bestrahlungsstärke über alle Projektoren. */
-  _computeEref() {
+  _computeEref() { this.eref = this._percentile(1, 0.05, 'depth'); }
+
+  /** Perzentil der kodierten Größe (uMode 1: eigene Bestrahlungsstärke, 4: Restlicht aller) über alle Projektorbilder. */
+  _percentile(mode, q, wall) {
     const r = this.r, u = this.mat.uniforms;
     const prevRT = r.getRenderTarget();
     const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
-    u.uMode.value = 1;
-    this._wall('depth');
+    u.uMode.value = mode;
+    if (wall === 'depth') this._wall('depth'); else this.mesh.material = this.mat;
     const vals = [];
     this.projs.forEach((p, i) => {
       u.uSelf.value = i;
@@ -444,10 +499,35 @@ export class BlendGPU {
       rt.dispose();
     });
     vals.sort((a, c) => a - c);
-    this.eref = vals.length ? Math.exp(vals[Math.floor(vals.length * 0.05)]) : 1;
     u.uMode.value = 0;
     r.setRenderTarget(prevRT);
     r.setClearColor(prevClear, prevAlpha);
+    return vals.length ? Math.exp(vals[Math.min(vals.length - 1, Math.floor(vals.length * q))]) : 1;
+  }
+
+  /**
+   * Schwarzwert-Anhebung eines Projektors in ein Render-Target zeichnen (linear: Anteil von Weiß, der zum
+   * Bild addiert wird). Das Ziel sollte mehrfach abgetastet sein (weiche Kanten). false, wenn er nicht teilnimmt.
+   */
+  renderBlack(id, target) {
+    const i = this.projs.findIndex((p) => p.id === id);
+    if (i < 0 || !this.mat) return false;
+    const r = this.r, u = this.mat.uniforms;
+    u.uMode.value = 3;
+    // Wände bekommen das Restlicht genauso ab, also auch dort ausgleichen
+    this.mesh.material = this.mat;
+    u.uSelf.value = i;
+    applySolutionToCamera(this.cam, this.projs[i].solution, this.near, this.far);
+    const prevRT = r.getRenderTarget();
+    const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
+    r.setRenderTarget(target);
+    r.setClearColor(0x000000, 1);
+    r.clear();
+    r.render(this.scene, this.cam);
+    u.uMode.value = 0;
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+    return true;
   }
 
   /** Maske eines Projektors in ein Render-Target zeichnen (weiß = volle Helligkeit). false, wenn er nicht teilnimmt. */

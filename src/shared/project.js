@@ -145,6 +145,8 @@ export function newProject() {
       maxTilt: 65, // Grad Neigung gegenüber der Waagerechten, ab der ausgeblendet wird
       incFilter: true, // Streiflicht ausblenden
       maxIncidence: 80,
+      // Schwarzwert-Ausgleich (siehe shared/blendgpu.js), Standard aus
+      black: false, blackValue: 0.003, blackSoft: 0.3, blackLevel: 0,
     },
     view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false },
     td: { live: false, host: '127.0.0.1', port: 7000 },
