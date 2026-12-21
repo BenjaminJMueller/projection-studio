@@ -14,10 +14,12 @@ on:
 # Tags v* haben einen eigenen Ref und werden nie von main-Pushes abgebrochen.
 
 jobs:
-  test:
+  # Tests in getrennten Jobs, die gleichzeitig auf eigenen Rechnern laufen. Die Wartezeit ist so die des
+  # längsten Teils statt der Summe. Geprüft wird dasselbe wie vorher, nur aufgeteilt.
+  unit:
     runs-on: ubuntu-latest
     concurrency:
-      group: test-${{ github.event.pull_request.number || github.ref }}
+      group: unit-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
@@ -26,20 +28,45 @@ jobs:
       - run: npm ci
       - name: Unit-Tests (Solver, Export, TD-Skript, OSC)
         run: npm test
+
+  # E2E in drei Teilen: Klickpfad der App (mit Projektdatei und Handy-Kamera) und die Kamera-Kalibrierung
+  # mit simulierter Kamera, die allein gut die Hälfte der Zeit braucht, in zwei Teilen.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, kamera-einzeln, kamera-gesamt]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: e2e-${{ matrix.part }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
       - name: App-Smoke-Test (Electron, Klickpfad, Screenshots)
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e
+        if: matrix.part == 'app'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/smoke.mjs test-output
       - name: Projektdatei per Doppelklick öffnen (.psproj, alte .json)
+        if: matrix.part == 'app'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/open-file.mjs
       - name: Handy als Kamera (WebRTC im lokalen Netz)
+        if: matrix.part == 'app'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/phone-camera.mjs test-output
+      - name: Kamera-Kalibrierung mit simulierter Kamera
+        if: startsWith(matrix.part, 'kamera-')
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/camera.mjs test-output ${{ matrix.part == 'kamera-einzeln' && 'einzeln' || 'gesamt' }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: screenshots, path: test-output/ }
+        with:
+          name: screenshots-${{ matrix.part }}
+          path: test-output/
 
   # DMG/EXE nur für Releases bauen (Push auf main, Tag, von Hand). Im PR prüft der Mac-Job das Verpacken
   # schon mit einem App-Ordner, die fertigen Installer würden dort nur weggeworfen.
+  # Baut gleichzeitig mit den Tests; veröffentlicht wird erst, wenn alle Tests grün sind (release braucht beide).
   build:
-    needs: test
     if: github.event_name != 'pull_request'
     concurrency:
       group: build-${{ github.ref }}-${{ matrix.os }}
@@ -80,9 +107,8 @@ jobs:
 
   # Mehrrechner-Verbund und Update auf echtem macOS: eigene Programm-UUID, Signatur, Firewall, LAN; App ersetzen.
   # Blockiert das Release nicht, das Ergebnis steht in der Zusammenfassung des Laufs.
-  # Läuft im PR (und von Hand); nach dem Merge auf main nicht noch einmal.
+  # Läuft im PR (und von Hand); nach dem Merge auf main nicht noch einmal. Wartet nicht auf die anderen Tests.
   mac-network:
-    needs: test
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     concurrency:
       group: mac-network-${{ github.event.pull_request.number || github.ref }}
@@ -112,7 +138,7 @@ jobs:
   # mit allen Dateien angelegt und dann in einem Schritt gegen das alte getauscht, sodass „latest“ und
   # latest.json nie halb aktualisiert sind (die App sieht höchstens wenige Sekunden lang gar kein Update).
   release:
-    needs: build
+    needs: [build, unit, e2e]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     concurrency:
       group: release-${{ github.ref }}

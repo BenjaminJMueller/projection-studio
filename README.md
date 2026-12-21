@@ -276,7 +276,7 @@ npm run test:e2e   # einmal komplett durch die App klicken, Screenshots landen i
 npm run dist       # Installer für das eigene System bauen
 ```
 
-Auf Linux ohne Bildschirm läuft der E2E-Test mit `xvfb-run -a npm run test:e2e`.
+Auf Linux ohne Bildschirm läuft der E2E-Test mit `xvfb-run -a npm run test:e2e`. Er besteht aus zwei Teilen, `test/e2e/smoke.mjs` (Klickpfad) und `test/e2e/camera.mjs` (Kamera-Kalibrierung mit simulierter Kamera, Teile `einzeln` und `gesamt`), die sich auch einzeln starten lassen. In der CI laufen Unit-Tests und die E2E-Teile gleichzeitig auf getrennten Rechnern.
 
 Die wichtigsten Ordner:
 
