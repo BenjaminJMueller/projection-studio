@@ -66,3 +66,38 @@ test('Abbildung: neue Projekte Modell-UV, bestehende behalten ihre Wahl und Kali
   assert.equal(migrateProject(old).playback.mapping, 'top');
   assert.equal(migrateProject({ ...newProject(), playback: undefined }).playback.mapping, 'top');
 });
+
+test('clockAt: einzelnes Video der Liste in Endlosschleife', async () => {
+  const { clockAt, playState, seekState } = await import('../src/shared/playback.js');
+  const items = [{ src: 'a', duration: 10 }, { src: 'b', duration: 5, loop: true }, { src: 'c', duration: 20 }];
+  // von vorn gestartet: a läuft, dann b, b wiederholt sich statt c zu spielen
+  const play = { playing: true, startedAt: 0, pausedAt: 0, loop: true };
+  assert.deepEqual(clockAt(items, play, 3000), { t: 3, index: 0, local: 3, start: 0, looping: false });
+  assert.equal(clockAt(items, play, 12000).index, 1);
+  assert.equal(clockAt(items, play, 12000).looping, true);
+  let c = clockAt(items, play, 17000);
+  assert.equal(c.index, 1); assert.ok(Math.abs(c.local - 2) < 1e-9); assert.ok(Math.abs(c.t - 12) < 1e-9);
+  c = clockAt(items, play, 1000000);
+  assert.equal(c.index, 1);
+  // Pause mitten in der Schleife hält die Position, Play setzt dort fort
+  let s = playState(play, 'pause', 35, 17000, clockAt(items, play, 17000).t);
+  assert.ok(Math.abs(clockAt(items, s, 99999).local - 2) < 1e-9);
+  s = playState(s, 'play', 35, 50000, clockAt(items, s, 50000).t);
+  assert.equal(clockAt(items, s, 54000).index, 1);
+  assert.ok(Math.abs(clockAt(items, s, 54000).local - 1) < 1e-9);
+  // „Nächstes Video“ (Sprung auf c) beendet die Schleife; danach Liste wiederholen bis zurück zu b
+  s = seekState(s, 15, 60000);
+  assert.equal(clockAt(items, s, 65000).index, 2);
+  assert.equal(clockAt(items, s, 82000).index, 0); // 15 + 22 = 37 -> nach c wieder a
+  assert.equal(clockAt(items, s, 92000).index, 1);
+  assert.equal(clockAt(items, s, 200000).index, 1); // bleibt in b
+  // ohne Liste wiederholen: nach c Schluss, b nicht mehr erreicht
+  const noLoop = { ...s, loop: false };
+  assert.deepEqual([clockAt(items, noLoop, 200000).index, clockAt(items, noLoop, 200000).local], [2, 20]);
+  // ohne Schleifen-Eintrag unverändert wie bisher
+  const plain = items.map(({ loop, ...it }) => it);
+  assert.equal(clockAt(plain, play, 17000).index, 2);
+  // einzelnes Video: nur der Schalter „Schleife“ zählt
+  assert.equal(clockAt([{ src: 'a', duration: 10, loop: true }], { ...play, loop: false }, 25000).t, 10);
+  assert.equal(clockAt([{ src: 'a', duration: 10 }], play, 25000).t, 5);
+});
