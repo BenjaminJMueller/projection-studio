@@ -430,6 +430,48 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   await outWin.waitForTimeout(800);
 }
 
+// Schwarzwert-Ausgleich: im Schwarzbild hebt jeder Projektor Schwarz neben den Überlappungen an, sonst bleibt alles schwarz
+{
+  const stat = async (file) => {
+    const png = await outWin.screenshot({ path: path.join(outDir, file) });
+    return outWin.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let n = 0, max = 0, sum = 0;
+      for (let i = 0; i < d.length; i += 4) { if (d[i] > 2) n++; if (d[i] > max) max = d[i]; sum += d[i]; }
+      return { n, max, sum, share: n / (d.length / 4) };
+    }, png.toString('base64'));
+  };
+  const setB = (o) => win.evaluate((o) => { const { S, refresh } = window.__app; Object.assign(S.project.blend, o.blend || {}); if (o.mode) S.project.view.outputMode = o.mode; refresh(); }, o);
+  await setB({ mode: 'black' });
+  await outWin.waitForTimeout(1000);
+  const off = await stat('07j-ausgang-A-schwarz.png');
+  await setB({ blend: { black: true, blackValue: 0.01, blackSoft: 0.3, blackLevel: 0 } });
+  await outWin.waitForTimeout(1200);
+  const soft = await stat('07k-ausgang-A-schwarzwert.png');
+  await setB({ blend: { blackLevel: 1 } });
+  await outWin.waitForTimeout(1200);
+  const level = await stat('07l-ausgang-A-schwarzwert-angleichen.png');
+  // Video ohne Datei ist schwarz: dort wirkt der Ausgleich genauso, in Testbildern nicht
+  await setB({ mode: 'white' });
+  await outWin.waitForTimeout(800);
+  const white = await stat('07m-ausgang-A-weiss-schwarzwert.png');
+  await setB({ mode: 'black', blend: { black: false } });
+  await outWin.waitForTimeout(1000);
+  const again = await stat('07n-ausgang-A-schwarz.png');
+  console.log('Schwarzwert-Ausgleich (aus / Übergang / Angleichen / wieder aus):', JSON.stringify([off, soft, level, again]));
+  if (off.max > 2 || again.max > 2) errors.push(`error: Schwarzbild ist ohne Schwarzwert-Ausgleich nicht schwarz (${off.max}, ${again.max})`);
+  if (!(soft.share > 0.02 && soft.max < 140)) errors.push(`error: Schwarzwert-Ausgleich hebt nichts oder zu viel an (${JSON.stringify(soft)})`);
+  if (!(level.sum > soft.sum * 1.3 && level.max < 160)) errors.push(`error: „Angleichen“ hebt Schwarz nicht weiter an (${soft.sum} -> ${level.sum})`);
+  if (!(white.max > 250)) errors.push('error: Weißbild mit Schwarzwert-Ausgleich ist nicht mehr weiß');
+  await setB({ mode: 'grid', blend: { blackLevel: 0 } });
+  await outWin.waitForTimeout(800);
+}
+
 // Kalibrierpunkte am Ausgang: auch wenn als Testbild noch „Video“ gewählt ist (Fehler aus dem Praxistest),
 // alle Punkte sichtbar, der bearbeitete blau wie im 3D-Modell.
 {
