@@ -821,6 +821,27 @@ const EN = {
   'Mittlere Abweichung in den Überlappungen zwischen Bildinhalt und gemessener Stelle, vorher und mit Korrektur, in Projektorpixeln. Unter 1 px ist sehr gut.': 'Mean offset in the overlaps between image content and measured position, before and with correction, in projector pixels. Below 1 px is very good.',
   'Die Projektorbilder überlappen sich nicht.': 'The projector images do not overlap.',
   'Die Kamera sieht keine Überlappung. Kamera auf eine Stelle richten, an der sich zwei Projektorbilder überschneiden.': 'The camera sees no overlap. Point the camera at a spot where two projector images overlap.',
+  // ---- Kalibriergenauigkeit: Kontrollfehler, Kamera-Verzeichnung
+  'Kontrollfehler {0} px': 'Check error {0} px', 'Passung {0} px': 'Fit {0} px', 'Kalibriert, Kontrollfehler {0} px': 'Calibrated, check error {0} px',
+  'Kontrollfehler': 'Check error', '{0} px, größter {1} px': '{0} px, largest {1} px',
+  'Kontrollfehler: Für jeden Punkt von Hand wird geschätzt, wie weit die Lösung ohne diesen Punkt an seiner Stelle danebenläge. Das zeigt, wie genau das Bild auch zwischen den Punkten sitzt. Passung: mittlere Abweichung an allen verwendeten Punkten. Sie ist immer kleiner, besonders mit wenigen Punkten oder mit Kamera-Punkten, und sagt allein wenig über die Lage im Raum.':
+    'Check error: for every hand-set point, an estimate of how far off the solution would be at that spot without the point. It shows how well the image sits between the points too. Fit: mean deviation at all points used. It is always smaller, especially with few points or with camera points, and on its own says little about the position in the room.',
+  'Passung: mittlere Abweichung zwischen Lösung und allen verwendeten Punkten (RMS).': 'Fit: mean deviation between the solution and all points used (RMS).',
+  'An den Punkten von Hand, jeweils so, als wäre der Punkt nicht in der Lösung. Zeigt, wie genau das Bild im Raum sitzt.': 'At the hand-set points, each as if the point were not part of the solution. Shows how accurately the image sits in the room.',
+  'Punkte von Hand weichen ab ({0} px)': 'Hand-set points deviate ({0} px)',
+  'Die Lösung passt zu den Kamera-Punkten, aber nicht zu den Punkten von Hand. Sind die Punkte genau gesetzt, liegt das Bild dort um diesen Betrag daneben. Häufige Ursache: Das 3D-Modell weicht vom Raum ab. Weitere Punkte von Hand an markanten Ecken setzen, sie ziehen die Lösung an die richtige Stelle. Was bleibt, gleicht die Feinkorrektur aus.':
+    'The solution fits the camera points but not the hand-set points. If the points are set accurately, the image is off by this amount there. Common cause: the 3D model differs from the room. Set more points by hand at distinctive corners, they pull the solution to the right place. The fine correction takes care of what remains.',
+  'Noch nicht am Raum geprüft': 'Not yet checked against the room',
+  'Der Fehler sagt nur, wie gut die Kamera-Punkte zur Lösung passen, nicht, ob das Bild im Raum sitzt. Zur Kontrolle 3 bis 4 Punkte von Hand an markanten Ecken setzen: Ihre Abweichung zeigt den tatsächlichen Fehler, und sie ziehen die Lösung an die richtige Stelle.':
+    'The error only says how well the camera points fit the solution, not whether the image sits right in the room. To check, set 3 to 4 points by hand at distinctive corners: their deviation shows the actual error, and they pull the solution to the right place.',
+  'Punkte von Hand': 'Hand-set points', '{0} px Abweichung': '{0} px off', 'Punkte von Hand {0} px': 'hand-set points {0} px',
+  'Passung: mittlere Abweichung zwischen Kamera-Messung und Lösung im Projektorbild. Sie zeigt, wie gut die Messung in sich passt, nicht, ob das Bild im Raum sitzt. Das zeigen nur Punkte von Hand. {0} Punkte verwendet, {1} Ausreißer verworfen.':
+    'Fit: mean deviation between camera measurement and solution in the projector image. It shows how consistent the measurement is in itself, not whether the image sits right in the room. Only hand-set points show that. {0} points used, {1} outliers discarded.',
+  'Punkte von Hand sind die einzige Kontrolle am echten Raum: So weit liegt die Kamera-Lösung an diesen Punkten daneben. Der Fehler oben sagt nur, wie gut die Kamera-Messung in sich passt. Bei grob gesetzten Punkten zeigt der Wert deren Ungenauigkeit.':
+    'Hand-set points are the only check against the real room: this is how far off the camera solution is at these points. The error above only says how consistent the camera measurement is in itself. With roughly set points, the value shows their inaccuracy.',
+  'Punkte von Hand behalten': 'Keep hand-set points',
+  'Aus: Punkte von Hand, die nicht zur Kamera-Lösung passen, werden beim Übernehmen abgewählt. Richtig, wenn sie nur grob gesetzt sind. Ein: Alle Punkte bleiben und zählen stärker als die Kamera-Punkte. Richtig, wenn sie genau gesetzt sind. Dann liegt die Kamera-Lösung im Raum daneben, meist weil das 3D-Modell vom Raum abweicht, und die Punkte ziehen sie an die richtige Stelle.':
+    'Off: hand-set points that do not fit the camera solution are deselected on apply. Right if they were only set roughly. On: all points stay and count more than the camera points. Right if they were set accurately. Then the camera solution is off in the room, usually because the 3D model differs from the room, and the points pull it to the right place.',
 };
 
 // Muster mit Namen statt Zahlen
