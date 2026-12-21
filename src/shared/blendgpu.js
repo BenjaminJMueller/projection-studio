@@ -8,7 +8,7 @@
 // Kalibrierung und wird zwischengespeichert. Die Regler wirken direkt auf Uniforms, also in Echtzeit.
 import * as THREE from 'three';
 import { applySolutionToCamera, viewProjMatrix, wallMaterial } from './scene.js';
-import { lensFor } from '../core/lenses.js';
+import { lensFor, panelRect } from '../core/lenses.js';
 import { renderMaskCanvas, maskActive } from './masks.js';
 
 // Ein Tiefenbild je Projektor belegt eine Textureinheit; 16 haben alle üblichen GPUs.
@@ -68,7 +68,7 @@ function buildShader(n, atlas) {
   let decl = atlas ? 'uniform sampler2D uMaskAtlas; uniform float uMaskOn;\n' : '';
   let body = '';
   for (let i = 0; i < n; i++) {
-    decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec2 uPan${i}; uniform vec3 uCol${i};\n`;
+    decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec4 uPan${i}; uniform vec3 uCol${i};\n`;
     body += `
     {
       vec4 c = uVP${i} * vec4(vWorld, 1.0);
@@ -78,7 +78,7 @@ function buildShader(n, atlas) {
         vec2 r = abs(ndc.xy) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
         // Schwarzwert-Ausgleich: Restlicht kommt vom ganzen Panel, auch aus Balken neben dem Signal (Bildmodus
         // Normal). Knapp außerhalb des Panels läuft es rechnerisch weich aus.
-        float rm = max(abs(ndc.x) / uPan${i}.x, abs(ndc.y) / uPan${i}.y);
+        float rm = max(abs(ndc.x - uPan${i}.z) / uPan${i}.x, abs(ndc.y - uPan${i}.w) / uPan${i}.y);
         if (uMode >= 3 && !(r.x < 1.0 && r.y < 1.0) && rm < 1.0 + uSoft) {
           bool seen = true;
           if (max(abs(ndc.x), abs(ndc.y)) < 1.0) seen = linZ(ndc.z * 0.5 + 0.5) <= linZ(texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r) * 1.01 + uBias;
@@ -463,8 +463,10 @@ export class BlendGPU {
       // Bildmodus mit Beschnitt: nur der sichtbare Teil des Signals zählt als bespielt
       const vis = lensFor(p, project).visible || [1, 1];
       uniforms[`uVis${i}`] = { value: new THREE.Vector2(vis[0], vis[1]) };
-      const pan = lensFor(p, project).panel || vis;
-      uniforms[`uPan${i}`] = { value: new THREE.Vector2(Math.max(pan[0], vis[0]), Math.max(pan[1], vis[1])) };
+      // Panel (Restlicht bei Schwarz): halbe Größe und Mitte, siehe panelRect
+      const ax = new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize().add(new THREE.Vector3(...s.center)).applyMatrix4(uniforms[`uVP${i}`].value);
+      const pan = panelRect(p, project, ax.y);
+      uniforms[`uPan${i}`] = { value: new THREE.Vector4(pan.half[0], pan.half[1], pan.center[0], pan.center[1]) };
       // optische Achse in Welt = 3. Zeile von R
       uniforms[`uAx${i}`] = { value: new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize() };
       uniforms[`uCol${i}`] = { value: new THREE.Color(p.color || '#ffffff') };
