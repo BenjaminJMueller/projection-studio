@@ -72,6 +72,7 @@ function buildShader(n, atlas) {
             // Streiflicht: zu flach getroffene Flächen nicht bespielen
             float inc = uIncOn > 0.5 ? smoothstep(uIncCos - 0.06, uIncCos + 0.06, cosRaw) : 1.0;
             wq = (smoothstep(0.0, uWidth, e) + 1e-6) * inc * faceOk;
+            fMax = max(fMax, inc * faceOk);
             ${atlas ? `if (uMaskOn > 0.5) cm = texture2D(uMaskAtlas, vec2(ndc.x * 0.5 + 0.5, (${n - 1 - i}.0 + clamp(ndc.y * 0.5 + 0.5, 0.002, 0.998)) / ${n}.0)).r;` : ''}
             dq = dist;
             float cosT = max(cosRaw, 0.05);
@@ -118,6 +119,7 @@ function buildShader(n, atlas) {
         float selfIn = 0.0; // 1 = im sichtbaren Teil des eigenen Bildes (Bildmodus Zoom/Nativ schneidet ab)
         float W[${n}]; float E[${n}]; float D[${n}];
         float wSelfRaw = 0.0, wRaw = 0.0, cMax = 0.0, cSelf = 1.0, dMin = -1.0;
+        float fMax = 0.0; // stärkster Filterfaktor aller Projektoren, die die Stelle sehen (1 = kein Filter)
         ${body}
         // Näherer Projektor zuerst: Gewicht fällt mit dem Mehrabstand gegenüber dem nächsten Projektor.
         // Gleich weit: weich gemischt; ein paar Prozent weiter: praktisch aus.
@@ -151,60 +153,93 @@ function buildShader(n, atlas) {
         if (wSelfRaw <= 0.0 && eSelf <= 0.0) a = cSelf; // verdeckter oder abgeschnittener Teil: nur eigene Maske
         if (uAuto < 0.5) a = (wSelfRaw > 0.0 ? 1.0 : (eSelf > 0.0 ? 0.0 : 1.0)) * cSelf;
         if (eSelf > 0.0 && wSelfRaw <= 1e-5) a = 0.0; // vom Filter ausgeschlossen
+        // Weich zum Filterrand hin auslaufen. Die Anteile w / Σw allein bleiben bis zuletzt voll, dann
+        // fiele die Maske pro Pixel hart auf null: sichtbare Treppen an Bogenseiten und Wänden.
+        if (eSelf > 0.0) a *= fMax;
         float g = 1.0;
         if (uBright > 0.5 && eSelf > 0.0) g = mix(1.0, min(1.0, uEref / eSelf), uStrength);
         // Außerhalb des sichtbaren Teils zeigt der Projektor nichts: schwarz statt unverändert,
         // damit Vorschau und Export dort nichts vortäuschen.
         if (selfIn < 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-        // Kein Projektor darf die Stelle bespielen (Flächenfilter): markieren (G = 0.5). Ist sie nur ein
+        // Kein Projektor darf die Stelle bespielen (Flächenfilter): markieren (B = 1). Ist sie nur ein
         // schmaler Streifen, etwa eine steile Fläche an einem Grat, die der Projektor fast von der Kante
         // sieht, füllt FILL_SHADER sie aus der Umgebung. Sonst bliebe dort eine schwarze Strichellinie.
-        if (eSelf > 0.0 && wRaw <= 1e-5) { gl_FragColor = vec4(0.0, 0.5, 0.0, 1.0); return; }
+        if (eSelf > 0.0 && wRaw <= 1e-5) { gl_FragColor = vec4(0.0, 0.0, 1.0, 1.0); return; }
         float o = pow(clamp(a * g, 0.0, 1.0), 1.0 / uGamma);
         o += uDither * (hash(gl_FragCoord.xy) - 0.5) / 255.0;
         gl_FragColor = vec4(o, 1.0, 0.0, 1.0); // G = 1: gültiger Wert
+        // Das Zwischenbild ist mehrfach abgetastet (MSAA): an Kanten stehen in G und B die Anteile.
       }`,
   };
 }
 
-// Zweiter Schritt der Maske: ausgefilterte Stellen (G = 0.5), die als schmaler Streifen zwischen
-// gültigen Werten liegen, bekommen den Wert der Nachbarn (linear über die schmalste Richtung).
-// Ein Streifen wird ganz oder gar nicht gefüllt (Kriterium ist seine Breite, nicht der Abstand zum Rand).
-// Breitere ausgefilterte Flächen (z. B. Seiten der Bögen) und der Hintergrund (G = 0) bleiben schwarz.
+// Zweiter Schritt der Maske. Das Zwischenbild ist mehrfach abgetastet, damit Kanten zu Wänden und
+// ausgefilterten Flächen weich verlaufen statt als Treppe (R = Wert × Anteil gültig, G = Anteil gültig,
+// B = Anteil ausgefiltert). Ausgefilterte Stellen, die als schmaler Streifen zwischen gültigen Werten
+// liegen, bekommen den Wert der Nachbarn (linear über die schmalste Richtung). Ein Streifen wird ganz oder
+// gar nicht gefüllt (Kriterium ist seine Breite, nicht der Abstand zum Rand). Breitere ausgefilterte
+// Flächen (z. B. Seiten der Bögen) und der Hintergrund bleiben schwarz.
 // Höchstens FILL_MAX Pixel bei 1920 Pixel Bildbreite, bei kleineren Masken entsprechend weniger.
 export const FILL_MAX = 6;
 export const fillSpan = (width) => Math.max(2, Math.round((FILL_MAX * width) / 1920)) + 1;
+export const MASK_SAMPLES = 4;
 const FILL_SHADER = {
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: /* glsl */ `
     varying vec2 vUv;
     uniform sampler2D tRaw; uniform vec2 uPx; uniform float uSpan;
+    // gültiger Wert eines Nachbarn (überwiegend gültig), sonst -1
+    float val(vec2 p){ vec4 q = texture2D(tRaw, p); return q.g > 0.5 ? q.r / q.g : -1.0; }
     void main(){
       vec4 c = texture2D(tRaw, vUv);
-      float o = c.r;
-      if (c.g > 0.25 && c.g < 0.75) {
-        o = 0.0;
-        float best = 1e9;
+      float o = c.r, lit = c.g;
+      if (c.b > 0.0) {
+        float f = 0.0, best = 1e9;
         for (int k = 0; k < 4; k++) {
           vec2 d = k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(0.0, 1.0) : k == 2 ? vec2(1.0, 1.0) : vec2(1.0, -1.0);
           float a = 0.0, b = 0.0, va = 0.0, vb = 0.0;
           for (int s = 1; s < ${FILL_MAX + 1}; s++) {
             if (float(s) >= uSpan) break;
-            if (a == 0.0) { vec4 q = texture2D(tRaw, vUv - d * uPx * float(s)); if (q.g > 0.75) { a = float(s); va = q.r; } }
-            if (b == 0.0) { vec4 q = texture2D(tRaw, vUv + d * uPx * float(s)); if (q.g > 0.75) { b = float(s); vb = q.r; } }
+            if (a == 0.0) { float v = val(vUv - d * uPx * float(s)); if (v >= 0.0) { a = float(s); va = v; } }
+            if (b == 0.0) { float v = val(vUv + d * uPx * float(s)); if (v >= 0.0) { b = float(s); vb = v; } }
           }
-          if (a > 0.0 && b > 0.0 && a + b <= uSpan && a + b < best) { best = a + b; o = (va * b + vb * a) / (a + b); }
+          if (a > 0.0 && b > 0.0 && a + b <= uSpan && a + b < best) { best = a + b; f = (va * b + vb * a) / (a + b); }
         }
         // einzelne Reste (z. B. an Spitzen der Streifen): Mittel der gültigen direkten Nachbarn
         if (best > 1e8) {
           float sum = 0.0, cnt = 0.0;
           for (int k = 0; k < 9; k++) {
-            vec4 q = texture2D(tRaw, vUv + vec2(float(k - 3 * (k / 3)) - 1.0, float(k / 3) - 1.0) * uPx);
-            if (q.g > 0.75) { sum += q.r; cnt += 1.0; }
+            float v = val(vUv + vec2(float(k - 3 * (k / 3)) - 1.0, float(k / 3) - 1.0) * uPx);
+            if (v >= 0.0) { sum += v; cnt += 1.0; }
           }
-          if (cnt >= 5.0) o = sum / cnt;
+          if (cnt >= 5.0) f = sum / cnt;
         }
+        o += f * c.b;
+        lit = max(lit, f > 0.0 ? c.b : 0.0);
       }
+      // G: Stelle gilt als bespielt (gültig oder gefüllt). Daraus findet EDGE_SHADER die Ränder.
+      gl_FragColor = vec4(o, lit > 0.5 ? 1.0 : 0.0, 0.0, 1.0);
+    }`,
+};
+
+// Dritter Schritt: Ränder zu dunkel bleibenden Flächen (ausgefiltert, Wände, Modellrand) weich zeichnen.
+// Die Maske hat nur halbe Auflösung; eine harte Kante wird am Projektor zur sichtbaren Treppe.
+// Nur Pixel mit Rand in der Nähe werden gemittelt (Zelt 5 × 5), Überblendverläufe bleiben unberührt.
+const EDGE_SHADER = {
+  vertexShader: FILL_SHADER.vertexShader,
+  fragmentShader: /* glsl */ `
+    varying vec2 vUv;
+    uniform sampler2D tMid; uniform vec2 uPx;
+    void main(){
+      vec4 c = texture2D(tMid, vUv);
+      float sum = 0.0, wsum = 0.0, lo = 1.0, hi = 0.0;
+      for (int k = 0; k < 25; k++) {
+        float x = float(k - 5 * (k / 5)) - 2.0, y = float(k / 5) - 2.0;
+        vec4 q = texture2D(tMid, vUv + vec2(x, y) * uPx);
+        float w = (3.0 - abs(x)) * (3.0 - abs(y));
+        sum += q.r * w; wsum += w; lo = min(lo, q.g); hi = max(hi, q.g);
+      }
+      float o = hi > lo ? sum / wsum : c.r;
       gl_FragColor = vec4(vec3(o), 1.0);
     }`,
 };
@@ -232,8 +267,9 @@ export class BlendGPU {
     // true: eigene Masken stecken schon in renderMask() (andere Projektoren übernehmen ausgeblendete Stellen).
     // Dann darf der Aufrufer sie nicht noch einmal aufmultiplizieren.
     this.masksInside = false;
-    this.raw = null; // Zwischenbild der Maske vor dem Füllen schmaler ausgefilterter Streifen
-    this.fill = null;
+    this.raw = null; // Zwischenbilder der Maske (mehrfach abgetastet, gefüllt) vor dem Weichzeichnen der Ränder
+    this.mid = null;
+    this.pass = null;
   }
 
   _wall(kind) { if (this.mesh) this.mesh.material = wallMaterial(this.mat, WALL[kind], this.model, this.hideWalls); }
@@ -427,28 +463,44 @@ export class BlendGPU {
     const prevRT = r.getRenderTarget();
     const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
     const W = target.width, H = target.height;
-    if (!this.raw) {
-      this.raw = new THREE.WebGLRenderTarget(W, H, { type: target.texture.type, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-      this.raw.texture.colorSpace = THREE.NoColorSpace;
-    } else if (this.raw.width !== W || this.raw.height !== H) this.raw.setSize(W, H);
-    if (!this.fill) {
-      const mat = new THREE.ShaderMaterial({ ...FILL_SHADER, uniforms: { tRaw: { value: null }, uPx: { value: new THREE.Vector2() }, uSpan: { value: 3 } }, depthTest: false, depthWrite: false });
+    const rt = (key, samples) => {
+      let t = this[key];
+      if (!t) {
+        t = this[key] = new THREE.WebGLRenderTarget(W, H, { type: target.texture.type, samples, depthBuffer: !!samples, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+        t.texture.colorSpace = THREE.NoColorSpace;
+      } else if (t.width !== W || t.height !== H) t.setSize(W, H);
+      return t;
+    };
+    const raw = rt('raw', MASK_SAMPLES), mid = rt('mid', 0);
+    if (!this.pass) {
+      const fill = new THREE.ShaderMaterial({ ...FILL_SHADER, uniforms: { tRaw: { value: null }, uPx: { value: new THREE.Vector2() }, uSpan: { value: 3 } }, depthTest: false, depthWrite: false });
+      const edge = new THREE.ShaderMaterial({ ...EDGE_SHADER, uniforms: { tMid: { value: null }, uPx: { value: new THREE.Vector2() } }, depthTest: false, depthWrite: false });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fill);
       const sc = new THREE.Scene();
-      sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
-      this.fill = { mat, scene: sc, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
+      sc.add(mesh);
+      this.pass = { fill, edge, mesh, scene: sc, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
     }
-    r.setRenderTarget(this.raw);
+    const P = this.pass;
+    r.setRenderTarget(raw);
     // außerhalb des Modells: kein Licht (schwarz)
     r.setClearColor(0x000000, 1);
     r.clear();
     r.render(this.scene, this.cam);
-    // schmale ausgefilterte Streifen füllen, Ergebnis als Graustufen ins Ziel
-    this.fill.mat.uniforms.tRaw.value = this.raw.texture;
-    this.fill.mat.uniforms.uPx.value.set(1 / W, 1 / H);
-    this.fill.mat.uniforms.uSpan.value = fillSpan(W);
+    // schmale ausgefilterte Streifen füllen
+    P.fill.uniforms.tRaw.value = raw.texture;
+    P.fill.uniforms.uPx.value.set(1 / W, 1 / H);
+    P.fill.uniforms.uSpan.value = fillSpan(W);
+    P.mesh.material = P.fill;
+    r.setRenderTarget(mid);
+    r.clear();
+    r.render(P.scene, P.cam);
+    // Ränder weich, Ergebnis als Graustufen ins Ziel
+    P.edge.uniforms.tMid.value = mid.texture;
+    P.edge.uniforms.uPx.value.set(1 / W, 1 / H);
+    P.mesh.material = P.edge;
     r.setRenderTarget(target);
     r.clear();
-    r.render(this.fill.scene, this.fill.cam);
+    r.render(P.scene, P.cam);
     r.setRenderTarget(prevRT);
     r.setClearColor(prevClear, prevAlpha);
     return true;
@@ -465,7 +517,8 @@ export class BlendGPU {
     this._dispose();
     this.atlas?.tex.dispose(); this.atlas = null;
     this.raw?.dispose(); this.raw = null;
-    if (this.fill) { this.fill.mat.dispose(); this.fill.scene.children[0].geometry.dispose(); this.fill = null; }
+    this.mid?.dispose(); this.mid = null;
+    if (this.pass) { this.pass.fill.dispose(); this.pass.edge.dispose(); this.pass.mesh.geometry.dispose(); this.pass = null; }
   }
 }
 
