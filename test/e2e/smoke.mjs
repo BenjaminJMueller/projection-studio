@@ -476,7 +476,9 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   else {
     const n0 = await win.evaluate(() => window.__app.S.project.projectors[0].points.length);
     await win.mouse.click(target.x, target.y);
-    await win.waitForTimeout(900);
+    // Die Maus springt 250 ms nach dem Klick; in der Test-VM (Software-Rendering) kann das deutlich länger dauern
+    for (const t0 = Date.now(); Date.now() - t0 < 5000;) { if (await app.evaluate(() => globalThis.__cur.length)) break; await win.waitForTimeout(100); }
+    await win.waitForTimeout(200);
     const r = await win.evaluate(() => { const { S } = window.__app; const p = S.project.projectors[0]; const pt = p.points.find((x) => x.id === S.activePointId); const d = S.displays.find((x) => x.id === S.project.outputs[0].displayId); return { n: p.points.length, image: pt?.image, bounds: d.bounds, q: p.quadrant }; });
     const cur = await app.evaluate(() => globalThis.__cur);
     const exp = { x: Math.round(r.bounds.x + (0.5 * (r.q % 2) + 0.5 * r.image[0] / 1920) * r.bounds.width), y: Math.round(r.bounds.y + (0.5 * Math.floor(r.q / 2) + 0.5 * r.image[1] / 1080) * r.bounds.height) };
@@ -737,11 +739,21 @@ await win.click('#btnCamAnother');
 await win.waitForSelector('#btnCamMeasure:not([disabled])');
 await win.click('#btnCamMeasure');
 await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
-await win.evaluate(() => window.__sim.aimAtImage('P3', 0.5, 0.85));
+// dritter Standort mit nachgebildeter Strecke (Verzögerung, Übergang, Bildtakt): „Schnell messen“
+await win.evaluate(async (simUrl) => {
+  const { withLatency } = await import(simUrl);
+  window.__app.camcal.useSource(withLatency(window.__sim));
+  window.__sim.aimAtImage('P3', 0.5, 0.85);
+}, new URL('./simCamera.js', import.meta.url).href);
 await win.click('#btnCamAnother');
 await win.waitForSelector('#btnCamMeasure:not([disabled])');
+const fastOn = await win.evaluate(() => document.getElementById('swCamFast')?.checked);
+const tFast = Date.now();
 await win.click('#btnCamMeasure');
 await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
+const fastRun = await win.evaluate(() => ({ mode: window.__app.camcal.state.lastMode, timing: window.__app.camcal.state.timing }));
+console.log('Schnell messen (simulierte Strecke):', ((Date.now() - tFast) / 1000).toFixed(1), 's', JSON.stringify(fastRun));
+if (!fastOn || fastRun.mode !== 'fast') errors.push('error: Schnell messen nicht benutzt ' + JSON.stringify({ fastOn, ...fastRun }));
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-erster-3.png') });
 const self2 = await errOf('result');
@@ -928,7 +940,9 @@ console.log('Video läuft:', { t1: +t1.toFixed(2), t2: +t2.toFixed(2) });
   await win.waitForFunction(() => window.__app.S.project.playback.precise === true);
   await outWin.waitForTimeout(3000);
   const e0 = await drift();
-  const on0 = await active();
+  // läuft der Abgleich? In der Test-VM (~6 Bilder/s) kann ein einzelnes Bild länger als 500 ms dauern: bis zu 5 s nachsehen
+  let on0 = false;
+  for (const t0 = Date.now(); !on0 && Date.now() - t0 < 5000;) { on0 = await active(); if (!on0) await outWin.waitForTimeout(100); }
   await win.evaluate(() => { const { S, refresh } = window.__app; S.project.outputs.find((o) => o.id === 'A').delayMs = 100; refresh(); });
   await outWin.waitForTimeout(5000);
   const e1 = await drift();
