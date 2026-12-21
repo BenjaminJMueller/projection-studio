@@ -209,6 +209,10 @@ Unter *Kamera* → *Gesamtausgleich* → *Alle ausgleichen …* werden alle kali
 
 Grenzen: Es braucht für jeden Projektor mindestens 4 Punkte von Hand, und auf einer ebenen Fläche (eine einzelne Wand) lässt sich der Projektor so nicht eindeutig bestimmen. Die Verzeichnung des Kameraobjektivs wird nicht modelliert. Wie weit sich Belichtung und Fokus feststellen lassen, hängt von Kamera und System ab (unter macOS oft eingeschränkt); dann den Raum abdunkeln.
 
+### Handy als Kamera
+
+Statt einer angesteckten Webcam kann ein Handy (z. B. iPhone) die Kamera sein. In der Kameraauswahl des Assistenten *Handy oder iPhone (WLAN)* wählen, den QR-Code mit dem Handy scannen, die Warnung zum Zertifikat einmal bestätigen und *Kamera freigeben* tippen. Das Bild geht per WebRTC direkt vom Handy an die App, ohne Server im Internet: Handy und Rechner müssen nur im selben WLAN sein, Internet ist nicht nötig. Das Zertifikat erstellt die App selbst; ein echtes Zertifikat für eine eigene Domain würde offline nicht helfen, weil das Handy den Namen ohne Internet nicht auflösen kann. Adresse und Port bleiben gleich, eine auf dem Handy offene Seite verbindet sich nach dem Schließen des Assistenten oder einem Neustart der App selbst wieder. Belichtung und Fokus stellt die App über die Verbindung fest, soweit der Browser des Handys das erlaubt; sonst gleicht sie die Belichtungsautomatik aus wie bei einer Webcam. Handy fest aufstellen (Stativ), quer halten, Seite offen und Display an lassen. *Display abdunkeln* schaltet das Vorschaubild auf dem Handy aus, damit es den Raum nicht aufhellt. Unter macOS erscheint ein iPhone über die Integrationskamera (Continuity Camera) auch direkt als normale Kamera in der Auswahl.
+
 ## Installation
 
 Ältere Stände liegen unter [Releases](https://github.com/BenjaminJMueller/projection-studio/releases). Die Versionsnummer steht im Menü *Hilfe*.

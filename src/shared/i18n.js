@@ -453,6 +453,12 @@ const EN = {
   'Bild ist unscharf. Kamera stellt neu scharf …': 'Image is out of focus. Camera is refocusing …',
   'Die Ausgänge sind geschlossen. Zum Messen müssen die Projektoren Bild bekommen.': 'The outputs are closed. The projectors need a signal for the measurement.',
   'Die Belichtung dieser Kamera lässt sich nicht feststellen. Raum abdunkeln, dann ist das Ergebnis trotzdem gut.': 'The exposure of this camera cannot be locked. Darken the room and the result will still be good.',
+  // ---- Handy als Kamera (WLAN)
+  'Handy oder iPhone (WLAN)': 'Phone or iPhone (Wi-Fi)', 'Handy verbindet …': 'Phone is connecting …',
+  'Kamera-App öffnen, Code scannen, die Warnung zum Zertifikat einmal bestätigen und „Kamera freigeben“ tippen. Handy und Rechner müssen im selben WLAN sein, Internet ist nicht nötig.': 'Open the camera app, scan the code, confirm the certificate warning once and tap "Allow camera". Phone and computer must be on the same Wi-Fi; no internet is needed.',
+  'Verbindung zum Handy unterbrochen. Seite auf dem Handy geöffnet und Display an lassen, es verbindet sich selbst neu.': 'Connection to the phone lost. Keep the page open on the phone with the screen on; it reconnects by itself.',
+  'Kein lokales Netzwerk gefunden. Rechner und Handy müssen im selben WLAN sein.': 'No local network found. Computer and phone must be on the same Wi-Fi.',
+  'Server startet nicht': 'Server does not start', 'Handy': 'Phone',
   'Die Projektoren zeigen nacheinander Streifenmuster. Kamera nicht bewegen, Licht nicht verändern.': 'The projectors show stripe patterns one after another. Do not move the camera or change the lighting.',
   'Erneut messen': 'Measure again',
   'Erst ein 3D-Modell laden.': 'Load a 3D model first.',

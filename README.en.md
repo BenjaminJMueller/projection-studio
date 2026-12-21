@@ -211,6 +211,10 @@ Under *Camera* → *Global adjustment* → *Adjust all …*, all calibrated proj
 
 Limits: every projector needs at least 4 points set by hand, and on a flat surface (a single wall) the projector cannot be determined unambiguously this way. Camera lens distortion is not modelled. How far exposure and focus can be locked depends on camera and system (often limited on macOS); then darken the room.
 
+### Phone as camera
+
+Instead of a plugged-in webcam, a phone (e.g. an iPhone) can be the camera. In the assistant's camera list choose *Phone or iPhone (Wi-Fi)*, scan the QR code with the phone, confirm the certificate warning once and tap *Allow camera*. The image goes from the phone straight to the app via WebRTC, without any server on the internet: phone and computer only need to be on the same Wi-Fi; no internet is needed. The app creates its certificate itself; a real certificate for your own domain would not help offline, because the phone cannot resolve the name without internet. Address and port stay the same, so a page left open on the phone reconnects by itself after closing the assistant or restarting the app. The app locks exposure and focus over the connection as far as the phone's browser allows; otherwise it compensates for auto exposure as with a webcam. Mount the phone firmly (tripod), hold it in landscape, keep the page open and the screen on. *Turn screen dark* hides the preview on the phone so it does not light up the room. On macOS an iPhone also appears directly as a regular camera in the list via Continuity Camera.
+
 ## Installation
 
 Older builds are under [Releases](https://github.com/BenjaminJMueller/projection-studio/releases). The version number is shown in the *Help* menu.

@@ -10,7 +10,7 @@ import { checkForUpdates, updatesEnabled } from './updater.js';
 import { execFile, spawn } from 'node:child_process';
 import { tr, setLang, getLang, LANGS } from '../shared/i18n.js';
 import { macWarpScript, warpLanded } from './cursor.js';
-import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage } from './measureServer.js';
+import { startMeasureServer, stopMeasureServer, phoneRecord, phoneMessage, startPhoneCamera, phoneCameraAnswer } from './measureServer.js';
 import { startMaster, startClient } from './cluster.js';
 import { countsEvent, createDisplayGuard, relevantMetrics, sameRect } from './displayGuard.js';
 import { isProjectFile, projectFileFromArgs } from '../shared/projectFile.js';
@@ -28,6 +28,9 @@ let mainWin = null;
 // Nur eine Instanz: ein zweiter Start (Windows-Doppelklick bei laufender App) gibt seine Datei hierher weiter.
 // Die Sperre gilt je Benutzerdaten-Ordner, Tests mit eigenem --user-data-dir laufen weiter parallel.
 if (!app.requestSingleInstanceLock()) app.exit(0);
+// Handy als Kamera (WebRTC im lokalen Netz, ohne Internet): eigene Adressen nicht hinter mDNS-Namen
+// verstecken, sonst muss das Handy sie erst auflösen. Betrifft nur Verbindungen, die die App selbst aufbaut.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 /** Datei, die geöffnet werden soll, bevor das Fenster bereit ist. */
 let pendingProject = projectFileFromArgs(process.argv);
 let rendererReady = false;
@@ -359,6 +362,12 @@ ipcMain.handle('measure:message', (_e, text) => phoneMessage(text));
 ipcMain.handle('measure:record', async (_e, seconds) => {
   try { return { ok: true, ...(await phoneRecord(seconds, () => measureNotify({ type: 'started' }))) }; } catch (e) { return { ok: false, error: e.message }; }
 });
+// Kamerakalibrierung mit dem Handy als Kamera (gleicher Server, eigene Seite)
+ipcMain.handle('phonecam:start', async (_e, address) => {
+  try { return { ok: true, ...(await startPhoneCamera(app.getPath('userData'), measureNotify, address)) }; } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('phonecam:answer', (_e, id, sdp) => phoneCameraAnswer(id, sdp));
+ipcMain.handle('phonecam:stop', () => stopMeasureServer('cam'));
 ipcMain.handle('lang:set', (_e, l) => changeLang(l));
 
 /**
