@@ -7,9 +7,18 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Läufe bündeln: Ein neuerer Push auf denselben Branch (bzw. ein neuer Stand im selben PR) bricht Test,
+# Build und Mac-Test des älteren Laufs ab, sodass nach mehreren Merges kurz hintereinander nur der
+# neueste Stand gebaut und veröffentlicht wird. Bewusst je Job statt für den ganzen Lauf: Ein Abbruch
+# auf Lauf-Ebene träfe auch den Release-Job; der läuft dagegen immer zu Ende (eigene Gruppe ohne Abbruch).
+# Tags v* haben einen eigenen Ref und werden nie von main-Pushes abgebrochen.
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    concurrency:
+      group: test-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +41,9 @@ jobs:
   build:
     needs: test
     if: github.event_name != 'pull_request'
+    concurrency:
+      group: build-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +84,9 @@ jobs:
   mac-network:
     needs: test
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: mac-network-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,9 +108,15 @@ jobs:
 
   # Direkter Download: jeder Push auf main ersetzt das Release „Neueste Version“,
   # ein Tag v* legt zusätzlich ein festes Release mit dieser Versionsnummer an.
+  # Nie abbrechen: Ein neuerer Lauf wartet, bis dieses Release fertig ist. Das Release wird erst als Entwurf
+  # mit allen Dateien angelegt und dann in einem Schritt gegen das alte getauscht, sodass „latest“ und
+  # latest.json nie halb aktualisiert sind (die App sieht höchstens wenige Sekunden lang gar kein Update).
   release:
     needs: build
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -113,7 +134,6 @@ jobs:
           else
             VERSION="$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}"
             TAG="latest"; TITLE="Projection Studio ${VERSION} (neueste Version)"
-            gh release delete latest --yes --cleanup-tag || true
           fi
           SUBJECT="$(git log -1 --format='%s')"
           # Update-Information für die App (src/main/updater.js)
@@ -128,4 +148,17 @@ jobs:
 
           **macOS**: Projection-Studio-${VERSION}-mac.dmg öffnen, App in Programme ziehen. Beim ersten Start blockiert macOS die nicht beglaubigte App: Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen (bis macOS 14: Rechtsklick → Öffnen). Anleitung liegt im DMG.
           **Windows**: Projection-Studio-Setup.exe installieren oder Projection-Studio-Portable.exe ohne Installation starten."
-          gh release create "$TAG" out/*.dmg out/*.zip out/*.exe out/latest.json --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
+          if [[ "$TAG" != "latest" ]]; then
+            gh release create "$TAG" out/*.dmg out/*.zip out/*.exe out/latest.json --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
+            exit 0
+          fi
+          # Liegengebliebene Entwürfe abgebrochener Läufe entfernen
+          for T in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft and (.tag_name | startswith("latest-build-"))) | .tag_name'); do
+            gh release delete "$T" --yes || true
+          done
+          # 1. Entwurf unter Hilfsnamen mit allen Dateien (ein Entwurf legt noch keinen Tag an, ist nicht öffentlich)
+          DRAFT="latest-build-${{ github.run_number }}"
+          gh release create "$DRAFT" out/*.dmg out/*.zip out/*.exe out/latest.json --draft --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+          # 2. Altes „latest“ entfernen und den vollständigen Entwurf sofort als „latest“ veröffentlichen
+          gh release delete latest --yes --cleanup-tag || true
+          gh release edit "$DRAFT" --tag latest --target "$GITHUB_SHA" --draft=false --latest
