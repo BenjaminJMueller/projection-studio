@@ -145,3 +145,35 @@ test('Bewegungsprüfung: automatische Belichtung ist keine Bewegung, Verschieben
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) moved[y * w + x] = white[y * w + Math.max(0, x - 6)];
   assert.ok(whiteChange(white, moved, black) > 0.08, String(whiteChange(white, moved, black)));
 });
+
+import { cameraShift, cameraMoved } from '../src/shared/graycode.js';
+test('Bewegungsprüfung (Handy): Tonkurve, Belichtung und Rauschen sind keine Bewegung, 1,5 px schon', () => {
+  const w = 320, h = 180, black = new Uint8Array(w * h).fill(8);
+  // beleuchtete Fläche mit weicher Struktur (Gewölbe, Projektorrand), Wert als Funktion des Orts
+  const scene = (x, y) => (x > 40 && x < 280 && y > 20 && y < 160 ? 70 + 50 * Math.sin(x / 9) * Math.cos(y / 13) + 40 * Math.sin((x + y) / 23) + (x > 160 ? 25 : 0) : 8);
+  const sample = (dx, dy, rot, f) => {
+    const out = new Uint8Array(w * h);
+    let r = 7;
+    const noise = () => ((r = (r * 16807) % 2147483647) / 2147483647 - 0.5) * 4;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const u = x - w / 2, v = y - h / 2, c = Math.cos(rot), s = Math.sin(rot);
+      const sx = c * u - s * v + w / 2 - dx, sy = s * u + c * v + h / 2 - dy;
+      out[y * w + x] = Math.max(0, Math.min(255, Math.round(f(scene(sx, sy)) + noise())));
+    }
+    return out;
+  };
+  const same = (v) => v;
+  const w0 = sample(0, 0, 0, same);
+  // iPhone regelt nach: heller mit Gamma-Kurve, dunkler, mehr Kontrast
+  for (const f of [(v) => 255 * (v / 255) ** 0.7, (v) => v * 0.6 + 4, (v) => Math.min(249, (v - 40) * 1.6 + 60)]) {
+    const r = cameraShift(w0, sample(0, 0, 0, f), black, w, h);
+    assert.ok(r.shift < 0.4 && !cameraMoved(w0, sample(0, 0, 0, f), black, w, h), JSON.stringify(r));
+  }
+  // echte Bewegung: 1,5 px verschoben, leicht gedreht (0,6°), auch zusammen mit Belichtungsänderung
+  const moved = [sample(1.5, 0, 0, same), sample(6, 3, 0, same), sample(12, 0, 0, same), sample(0, -1.5, 0, (v) => v * 0.8), sample(0, 0, 0.0105, same)];
+  for (const m of moved) assert.ok(cameraMoved(w0, m, black, w, h), JSON.stringify(cameraShift(w0, m, black, w, h)));
+  const s = cameraShift(w0, sample(1.5, 0, 0, same), black, w, h).shift;
+  assert.ok(s > 1.1 && s < 2.2, String(s));
+  // Licht im Raum angeschaltet: alles grau, Struktur weg → Lichtänderung
+  assert.ok(cameraMoved(w0, new Uint8Array(w * h).fill(120), black, w, h));
+});

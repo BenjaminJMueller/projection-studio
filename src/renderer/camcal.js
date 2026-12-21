@@ -3,7 +3,7 @@
 // (Gray-Code), Schärfe- und Bewegungsprüfung, mehrere Standorte. Dazu der Gesamtausgleich aller
 // kalibrierten Projektoren und das Nachmessen der Überlappungen (Feinkorrektur, core/overlap.js).
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
-import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, whiteChange, SHARP_LIMIT } from '../shared/graycode.js';
+import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, cameraMoved, SHARP_LIMIT } from '../shared/graycode.js';
 import { stepEdge, fastTiming, captureFast } from '../shared/fastcapture.js';
 import { Camera, listCameras, findCamera } from './camera.js';
 import { PhoneLink, PHONE_ID } from './phoneCamera.js';
@@ -316,7 +316,7 @@ export function createCamcal(h) {
     W.settle = quick() ? 0 : estimateSettle(rise.before, rise.samples);
     // Für „Schnell messen“ auch den Sprung nach Schwarz: beide Übergänge müssen in den Takt passen
     W.timing = null;
-    if (fastEnabled() && !quick() && W.source.tick) {
+    if (fastEnabled() && !quick() && W.source.tick && !W.source.remote) {
       const fall = await step('black', 1000);
       W.timing = fastTiming([stepEdge(rise.before, rise.samples), stepEdge(fall.before, fall.samples)], [...rise.times, ...fall.times]);
     }
@@ -343,7 +343,7 @@ export function createCamcal(h) {
     // Bewegt? Weiß am Ende mit Weiß am Anfang vergleichen
     await g(showOrFail([p.id], { kind: 'white' })); await pause(W.settle);
     const white1 = await grab(quick() ? 1 : 2);
-    return { dec, moved: whiteChange(white0, white1, dec.black) > 0.08, white: white0 };
+    return { dec, moved: cameraMoved(white0, white1, dec.black, src.width, src.height), white: white0 };
   }
 
   /** Schnelle Messung (Muster im Kameratakt, shared/fastcapture.js). null: nicht sicher, normal messen. */
@@ -370,9 +370,10 @@ export function createCamcal(h) {
       },
     }).catch((e) => { if (e.fastFail) return { ok: false, reason: 'light' }; throw e; });
     if (!r.ok) return null;
-    return { dec, moved: whiteChange(white0, white1, dec.black) > 0.08, white: white0 };
+    return { dec, moved: cameraMoved(white0, white1, dec.black, src.width, src.height), white: white0 };
   }
-  const useQuick = () => !!W.timing && !W.fastOff && fastEnabled() && !!W.source?.tick;
+  // Handy: immer Einzelbilder in voller Qualität (der Videostrom ist komprimiert), daher nicht im Kameratakt
+  const useQuick = () => !!W.timing && !W.fastOff && fastEnabled() && !!W.source?.tick && !W.source?.remote;
   function quickFailed() {
     W.fastOff = true; W.lastMode = 'fallback';
     W.message = tr('Schnelle Messung war hier nicht sicher genug. Es wird normal gemessen.'); render();
