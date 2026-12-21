@@ -157,6 +157,9 @@ export function lensFromSpec(spec, signal = spec.native, mode = 'fit') {
     cyFlip: true,
     // sichtbarer Anteil des Signals (zentriert), 1 = alles
     visible: [Math.min(1, pw / iw), Math.min(1, ph / ih)],
+    // ganzes Panel in Einheiten des Signals: über 1, wo das Panel über das Signal hinausragt (Balken bei Normal).
+    // Auch dort gibt der Projektor Restlicht ab (Schwarzwert-Ausgleich).
+    panel: [pw / iw, ph / ih],
   };
   const ax = spec.axis || { kind: 'fixed', below: 0 };
   if (ax.kind === 'shift') {

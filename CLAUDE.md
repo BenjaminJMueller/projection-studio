@@ -23,5 +23,5 @@ Projection Studio: Electron 33 + three.js app (macOS + Windows) for calibrating 
 - `test/e2e/smoke.mjs` steps must restore UI state (mode, active projector, point), otherwise the later global-calibration check (< 3 px) gets flaky.
 
 ## CI and releases
-- `.github/workflows/build.yml` ("Test & Build"): PRs run unit + E2E tests and a macOS job (cluster + update test). Pushes to `main` build DMG/EXE and replace the `latest` release; version is `1.0.<workflow run number>`. Tags `v*` create fixed releases.
+- `.github/workflows/build.yml` ("Test & Build"): PRs run unit + E2E tests and a macOS job (cluster + update test). Pushes to `main` build DMG/EXE and replace the `latest` release; version is `1.0.<workflow run number>`. Tags `v*` create fixed releases. Jobs have per-ref concurrency groups: a newer push/PR update cancels older test/build/mac jobs; the `release` job is never cancelled and swaps a fully uploaded draft (`latest-build-<run>`) into `latest`.
 - The app's update check reads `releases/latest/download/latest.json`.

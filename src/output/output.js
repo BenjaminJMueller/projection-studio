@@ -10,7 +10,7 @@ import { drawWarpOverlay } from '../shared/warpdraw.js';
 import { tr, setLang } from '../shared/i18n.js';
 import { stripeRuns, focusValue } from '../shared/graycode.js';
 import { pointState, overlayVisible, drawPointMarker } from '../shared/pointmarks.js';
-import { BlendGPU, paramKey } from '../shared/blendgpu.js';
+import { BlendGPU, paramKey, blackKey } from '../shared/blendgpu.js';
 import { lensFor } from '../core/lenses.js';
 import { thumbInterval, ema } from '../shared/thumbpace.js';
 
@@ -36,6 +36,7 @@ const st = { thumbs: false, thumbsBig: false, pattern: null, project: null, dark
 const rts = new Map(); // projectorId -> WebGLRenderTarget
 const maskTex = new Map(); // projectorId -> { canvas, tex, key }  eigene Masken
 const blendRT = new Map(); // projectorId -> { rt, key }  Überblendung, direkt auf der GPU
+const blackRT = new Map(); // projectorId -> { rt, key }  Schwarzwert-Ausgleich
 const blendGPU = new BlendGPU(renderer);
 const compCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const compMat = new THREE.ShaderMaterial({
@@ -43,6 +44,7 @@ const compMat = new THREE.ShaderMaterial({
   uniforms: {
     tScene: { value: null }, tMask: { value: null }, uMaskOn: { value: 0 }, tBlend: { value: null }, uBlendOn: { value: 0 },
     tWarp: { value: null }, uWarpOn: { value: 0 },
+    tBlack: { value: null }, uBlackOn: { value: 0 }, uGamma: { value: 2.2 },
   },
   vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: `precision highp float;
@@ -55,6 +57,9 @@ uniform sampler2D tBlend;
 uniform int uBlendOn;
 uniform sampler2D tWarp; // Verschiebung Quelle - Ziel, aus inverseMap()
 uniform int uWarpOn;
+uniform sampler2D tBlack; // Schwarzwert-Ausgleich: Anhebung als Anteil von Weiß (linear)
+uniform int uBlackOn;
+uniform float uGamma;
 void main() {
   vec2 q = vec2(vUv.x, 1.0 - vUv.y);
   vec2 p = uWarpOn == 1 ? q + texture(tWarp, q).rg : q;
@@ -65,8 +70,11 @@ void main() {
   if (uMaskOn == 1) m *= texture(tMask, s).r;
   if (uBlendOn == 1) m *= texture(tBlend, s).r;
   c.rgb *= m;
-  // Dithering gegen Stufen in weichen Verläufen (nur wo die Maske wirkt)
-  if (m < 0.999) c.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  float lift = uBlackOn == 1 ? texture(tBlack, s).r : 0.0;
+  // Schwarz anheben, Weiß bleibt Weiß. Gerechnet in Licht (linear), nicht in Signalwerten.
+  if (lift > 0.0) c.rgb = pow(lift + (1.0 - lift) * pow(max(c.rgb, 0.0), vec3(uGamma)), vec3(1.0 / uGamma));
+  // Dithering gegen Stufen in weichen Verläufen (nur wo die Maske oder die Anhebung wirkt)
+  if (m < 0.999 || lift > 0.0) c.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   outColor = vec4(c.rgb, 1.0);
 }`,
   depthTest: false, depthWrite: false,
@@ -119,6 +127,24 @@ function blendFor(p) {
   } else if (b.rt.width !== W || b.rt.height !== H) { b.rt.setSize(W, H); b.key = ''; }
   if (b.key !== key) {
     if (!blendGPU.renderMask(p.id, b.rt)) return null;
+    b.key = key;
+  }
+  return b.rt.texture;
+}
+
+/** Schwarzwert-Anhebung eines Projektors (halbe Auflösung, Half Float), neu nur bei Änderung. null = aus. */
+function blackFor(p) {
+  if (!st.model || !st.blackKey) return null;
+  const key = st.blackKey;
+  let b = blackRT.get(p.id);
+  const W = Math.max(1, Math.round(p.resolution[0] / 2)), H = Math.max(1, Math.round(p.resolution[1] / 2));
+  if (!b) {
+    b = { rt: new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: true, samples: 4 }), key: '' };
+    b.rt.texture.colorSpace = THREE.NoColorSpace;
+    blackRT.set(p.id, b);
+  } else if (b.rt.width !== W || b.rt.height !== H) { b.rt.setSize(W, H); b.key = ''; }
+  if (b.key !== key) {
+    if (!blendGPU.renderBlack(p.id, b.rt)) return null;
     b.key = key;
   }
   return b.rt.texture;
@@ -390,6 +416,7 @@ function sendThumb() {
     u.uMaskOn.value = c.mask ? 1 : 0; if (c.mask) u.tMask.value = c.mask;
     u.uBlendOn.value = c.blend ? 1 : 0; if (c.blend) u.tBlend.value = c.blend;
     u.uWarpOn.value = c.warp ? 1 : 0; if (c.warp) u.tWarp.value = c.warp;
+    u.uBlackOn.value = c.black ? 1 : 0; if (c.black) u.tBlack.value = c.black;
     const { x, y, w, h } = c.rect;
     rt.viewport.set(Math.round(x * TW), Math.round((1 - y - h) * TH), Math.max(1, Math.round(w * TW)), Math.max(1, Math.round(h * TH)));
     renderer.setRenderTarget(rt); // übernimmt den Viewport des Render-Targets
@@ -454,7 +481,9 @@ function drawFrame(full = true) {
     const x = rect.x * Wc, y = rect.y * Hc, w = rect.w * Wc, h = rect.h * Hc;
     const active = p.id === st.activeId;
     // 3D-Inhalt durch die kalibrierte Kamera
-    if (p.solution && st.model && mode !== 'black' && mode !== 'ident') {
+    // Schwarzwert-Ausgleich: nur wo Schwarz zum Bild gehört (Wiedergabe und Schwarzbild), nicht in Testbildern
+    const black = showMask && (mode === 'video' || mode === 'black') && p.solution && st.model ? blackFor(p) : null;
+    if (p.solution && st.model && (mode !== 'black' || black) && mode !== 'ident') {
       applySolutionToCamera(cam, p.solution, st.model.radius / 200, st.model.radius * 20);
       const rt = rtFor(p.id, w, h);
       mesh.geometry = mode === 'video' && st.project.playback?.mapping !== 'uv' ? planarGeometry() : st.model.geometry;
@@ -483,6 +512,8 @@ function drawFrame(full = true) {
       const custom = masks && !(bt && blendGPU.masksInside) ? maskFor(p) : null;
       u.uMaskOn.value = custom ? 1 : 0;
       if (custom) u.tMask.value = custom;
+      u.uBlackOn.value = black ? 1 : 0;
+      if (black) { u.tBlack.value = black; u.uGamma.value = st.project.blend?.gamma || 2.2; }
       const wt = warpTextureFor(p);
       u.uWarpOn.value = wt.on ? 1 : 0;
       if (wt.on && wt.tex) u.tWarp.value = wt.tex; else u.uWarpOn.value = 0;
@@ -491,11 +522,12 @@ function drawFrame(full = true) {
       renderer.setScissorTest(true);
       renderer.render(compScene, compCam);
       renderer.setScissorTest(false);
-      comps.push({ tex: rt.texture, mask: custom, blend: bt, warp: u.uWarpOn.value ? u.tWarp.value : null, rect });
+      comps.push({ tex: rt.texture, mask: custom, blend: bt, warp: u.uWarpOn.value ? u.tWarp.value : null, black, rect });
     }
     if (!full) continue;
     // Overlay: Rahmen, Kennung, Punkte. Bei der Videowiedergabe nur beim Kalibrieren und in der Feinkorrektur.
-    if (!overlayVisible(mode, st.markers, st.warpEdit)) continue;
+    // Schwarzbild: nichts außer Schwarz (und dem Schwarzwert-Ausgleich), sonst ließe es sich nicht beurteilen
+    if (mode === 'black' || !overlayVisible(mode, st.markers, st.warpEdit)) continue;
     ov.save();
     ovInk = true;
     ov.translate(x, y);
@@ -541,7 +573,7 @@ function drawFrame(full = true) {
     ov.restore();
   }
   // lokales Maus-Fadenkreuz
-  if (st.mouse && full && overlayVisible(st.project?.view.outputMode, st.markers, st.warpEdit)) {
+  if (st.mouse && full && st.project?.view.outputMode !== 'black' && overlayVisible(st.project?.view.outputMode, st.markers, st.warpEdit)) {
     const { cx, cy } = st.mouse;
     ovInk = true;
     ov.strokeStyle = '#ffff00';
@@ -687,7 +719,10 @@ api.onStateUpdate(async (msg) => {
     if (st.model && st.project.view.showMask) {
       blendGPU.update(st.model, st.project);
       st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.eref}|${blendGPU.mKey}`;
-    }
+      const bk = blackKey(st.project.blend);
+      // Die Anteile der Überblendung (Filter, Wände) verteilen die Anhebung: ihr Schlüssel gehört dazu
+      st.blackKey = bk && `${blendGPU.gKey}|${bk}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.bref}|${blendGPU.mKey}`;
+    } else st.blackKey = '';
     syncVideo();
     draw();
   } else if (msg.type === 'pattern') {

@@ -19,7 +19,7 @@ import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
-import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, SAMPLE_RATES, BUFFER_SIZES, speakerAt } from './audio.js';
+import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, LISTED_SOURCES, SAMPLE_RATES, BUFFER_SIZES, speakerAt, resolveRoute } from './audio.js';
 import { defaultWarp, resizeWarp, isIdentity, inverse, forward, gridBase, touchDesignerShader, makeWarp, GRID_SIZES, minJacobian, setBezierHandle, fixOffset } from '../shared/warp.js';
 import { visibleBezierHandles } from '../shared/warpdraw.js';
 import { tr, setLang, getLang, locale, LANGS, translateDom } from '../shared/i18n.js';
@@ -141,7 +141,7 @@ function runSolve(p) {
     req: {
       points: [
         ...p.points.filter((x) => x.world && x.image).map((x) => ({ id: x.id, world: x.world, image: x.image, enabled: x.enabled, weight: mw })),
-        ...(p.autoPoints || []).map((x, i) => ({ id: `K${i + 1}`, world: x.world, image: x.image, enabled: true })),
+        ...(p.autoPoints || []).map((x, i) => ({ id: `K${i + 1}`, world: x.world, image: x.image, enabled: true, auto: true })),
       ],
       width: p.resolution[0],
       height: p.resolution[1],
@@ -637,7 +637,7 @@ function statusOf(p) {
   const n = enabledPoints(p);
   const q = S.results[p.id]?.quality;
   if (!p.enabled) return { cls: '', node: 'aus' };
-  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: `Kalibriert, Reprojektionsfehler ${nf(p.solution.rms)} px` };
+  if (p.solution && isGood(q)) return { cls: 'ok', node: ic('checkCircle', 16), tip: p.solution.check ? `Kalibriert, Kontrollfehler ${nf(p.solution.check.rms)} px` : `Kalibriert, Reprojektionsfehler ${nf(p.solution.rms)} px` };
   if (p.solution) return { cls: 'warn', node: ic('alert', 16), tip: QUALITY_TEXT[q] || 'Unsicher' };
   return { cls: '', node: n ? `${n} / 4` : '' };
 }
@@ -1336,13 +1336,18 @@ function statusCard(p) {
   const s = p.solution;
   const res = S.results[p.id] || {};
   const n = enabledPoints(p);
-  let cls = '', head, sub, mark;
+  let cls = '', head, sub, mark, headTip = null;
   if (s) {
     const good = isGood(res.quality);
     cls = good ? 'ok' : 'warn';
     mark = ic(good ? 'check' : 'alert', 16);
-    head = `Reprojektionsfehler ${nf(s.rms)} px (RMS)`;
-    sub = `${tr(QUALITY_TEXT[res.quality] || 'Berechnet')} · ${tr(`Projektorposition ± ${nf(s.sigmaCenter * 100, 0)} cm`)}`;
+    // Mit Kontrollfehler (Punkte von Hand, je ohne den Punkt selbst gerechnet) steht der vorn: Er sagt, wie
+    // weit das Bild im Raum danebenliegen kann. Der RMS allein misst nur die Passung an den Punkten.
+    head = s.check ? `Kontrollfehler ${nf(s.check.rms)} px` : s.pointCount > p.points.length ? `Passung ${nf(s.rms)} px` : `Reprojektionsfehler ${nf(s.rms)} px (RMS)`;
+    sub = `${tr(QUALITY_TEXT[res.quality] || 'Berechnet')} · ${s.check ? tr(`Passung ${nf(s.rms)} px`) : tr(`Projektorposition ± ${nf(s.sigmaCenter * 100, 0)} cm`)}`;
+    headTip = s.check
+      ? 'Kontrollfehler: Für jeden Punkt von Hand wird geschätzt, wie weit die Lösung ohne diesen Punkt an seiner Stelle danebenläge. Das zeigt, wie genau das Bild auch zwischen den Punkten sitzt. Passung: mittlere Abweichung an allen verwendeten Punkten. Sie ist immer kleiner, besonders mit wenigen Punkten oder mit Kamera-Punkten, und sagt allein wenig über die Lage im Raum.'
+      : null;
   } else if (n >= 4) {
     mark = String(n); head = 'Rechnet …'; sub = res.message || '';
   } else {
@@ -1352,7 +1357,7 @@ function statusCard(p) {
   }
   const notes = (res.warnings || []).filter((w) => !(w.level === 'info' && /^Vorläufig/.test(w.text)));
   return el('div', { class: `status ${cls}` },
-    el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, mark), el('div', {}, el('b', {}, head), el('span', {}, sub))),
+    el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, mark), el('div', {}, el('b', {}, head), el('span', {}, sub)), headTip ? infoBtn(headTip) : null),
     el('div', { class: 'steps', 'aria-hidden': 'true' }, ...Array.from({ length: 6 }, (_, i) => el('i', { class: i < n ? 'done' : '' }))),
     notes.length ? el('div', { class: 'notes' }, ...notes.map((w) => el('div', {}, w.level === 'warn' ? ic('alert', 14) : null, el('span', {}, w.text), w.detail ? infoBtn(w.detail) : null))) : null);
 }
@@ -1387,7 +1392,8 @@ function renderCalibrate() {
     group(...positionRows(p)),
     more('calDetails', 'Details und Hilfen', more.apart,
       s ? group(
-        r('Mittlerer Fehler', el('span', { class: 'muted' }, `${nf(s.rms, 2)} px`)),
+        r('Mittlerer Fehler', el('span', { class: 'muted' }, `${nf(s.rms, 2)} px`), { tip: 'Passung: mittlere Abweichung zwischen Lösung und allen verwendeten Punkten (RMS).' }),
+        s.check ? r('Kontrollfehler', el('span', { class: 'muted' }, tr(`${nf(s.check.rms, 1)} px, größter ${nf(s.check.worst, 1)} px`)), { tip: 'An den Punkten von Hand, jeweils so, als wäre der Punkt nicht in der Lösung. Zeigt, wie genau das Bild im Raum sitzt.' }) : null,
         r('Positionsgenauigkeit', el('span', { class: 'muted' }, `± ${nf(s.sigmaCenter * 100, 1)} cm`)),
         r('Bildabdeckung', el('span', { class: 'muted' }, `${nf(s.coverage * 100, 0)} %`), { tip: 'Wie weit die Punkte über das Projektorbild verteilt sind. Über 50 % ist gut.' }),
         r('Wurfverhältnis', el('span', { class: 'muted' }, nf(s.throwRatio, 3))),
@@ -1712,6 +1718,13 @@ function renderBlend() {
       r('Angleichen', switchCtl(b.brightness, (v) => set('brightness', v)), { tip: 'Weiter entfernte oder schräg getroffene Flächen sind dunkler. Hellere Bereiche werden auf ein gemeinsames Niveau gedimmt.' }),
       r('Stärke', rangeCtl(b.brightnessStrength, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('brightnessStrength'), (v) => set('brightnessStrength', v), 5), { cls: b.brightness ? '' : 'dim', tip: '100 % gleicht vollständig an und kostet am meisten Gesamthelligkeit.' }),
     ),
+    gtitle('Schwarzwert', infoBtn('Ein Projektor gibt auch bei Schwarz etwas Licht ab. Wo sich Bilder überlappen, addiert es sich: Im dunklen Bild sieht man Rechtecke. Der Ausgleich hebt Schwarz neben den Überlappungen leicht an, damit die Kanten verschwinden. Das kostet dort etwas Kontrast, helle Bilder bleiben gleich. Einstellen im abgedunkelten Raum mit dem Testbild Schwarz. Wirkt bei der Wiedergabe und im Schwarzbild.')),
+    group(
+      r('Schwarz ausgleichen', switchCtl(!!b.black, (v) => set('black', v), { id: 'chkBlack' }), { tip: 'Macht die Kanten der Überlappungen in dunklen Bildern unauffällig.' }),
+      r('Schwarzwert', rangeCtl(Math.round((b.blackValue ?? 0.003) * 10000) / 100, 0, 2, 0.02, (v) => `${nf(v, 2)} %`, (v) => { b.blackValue = v / 100; refresh(true); }, (v) => set('blackValue', v / 100), 5), { cls: b.black ? '' : 'dim', tip: 'Restlicht eines Projektors bei Schwarz, als Anteil seines Weiß. So weit erhöhen, bis die Kanten im Schwarzbild verschwinden. Zu hoch: Die Kanten kehren sich um.' }),
+      r('Übergang', rangeCtl(b.blackSoft ?? 0.3, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackSoft'), (v) => set('blackSoft', v), 5), { cls: b.black ? '' : 'dim', tip: 'Wie breit das Restlicht am Bildrand eines Projektors ausläuft, als Anteil der halben Bildbreite. Breiter ist unauffälliger und hebt mehr Fläche an.' }),
+      r('Angleichen', rangeCtl(b.blackLevel ?? 0, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackLevel'), (v) => set('blackLevel', v), 5), { cls: b.black ? '' : 'dim', tip: 'Hebt Schwarz zusätzlich überall bis zu diesem Anteil der hellsten Überlappung an. 100 %: überall dasselbe Grau, auch Schatten von Bögen verschwinden. Kostet am meisten Kontrast.' }),
+    ),
     gtitle(`Maske · ${displayName(p)}`, infoBtn('Im Projektorbild malen, wo dieser Projektor kein Bild zeigen soll. Ein anderer Projektor, der die Stelle erreicht, übernimmt sie automatisch in voller Helligkeit. Rot markiert: ausgeblendet. Mit dem Radierer wieder zurückholen.')),
     group(
       el('div', { class: 'r wide' }, el('button', { class: 'btn paint-start', id: 'btnPaint', onclick: () => setPaintTool(S.paintTool ? null : 'paint') },
@@ -1758,7 +1771,7 @@ function deleteMask() {
 }
 
 // ---------- 4 Ausgabe
-const TEST_MODES = [['video', 'Video', 'Gewähltes Video auf dem Modell'], ['edges', 'Kanten', 'Kanten des Modells'], ['grid', 'Raster', 'Gleichmäßiges Raster über das Modell'], ['white', 'Weiß', 'Weiße Fläche, zeigt Überblendung und Helligkeit'], ['ident', 'Nummer', 'Projektornummer groß']];
+const TEST_MODES = [['video', 'Video', 'Gewähltes Video auf dem Modell'], ['edges', 'Kanten', 'Kanten des Modells'], ['grid', 'Raster', 'Gleichmäßiges Raster über das Modell'], ['white', 'Weiß', 'Weiße Fläche, zeigt Überblendung und Helligkeit'], ['black', 'Schwarz', 'Schwarzes Bild, zeigt den Schwarzwert-Ausgleich'], ['ident', 'Nummer', 'Projektornummer groß']];
 function renderOutput() {
   const v = S.project.view;
   const td = S.project.td;
@@ -1798,6 +1811,8 @@ const total = () => totalDuration(items());
 /** Aktuelle Position auf der gemeinsamen Uhr (beachtet Videos in Endlosschleife). */
 const clock = () => clockAt(items(), S.play);
 const audio = new AudioEngine();
+// Kanalzahl des Videos geändert: „Auto“-Anzeige im Mischpult nachziehen
+audio.onSources = () => { if (document.getElementById('mixer')?.offsetParent) refresh(); };
 
 // Länge und Größe der Einträge nacheinander bestimmen (ein Element, nur Metadaten)
 const metaVideo = document.createElement('video');
@@ -2173,15 +2188,22 @@ function setSpeaker(k, patch, rebuild = true) {
   syncAudio();
   if (rebuild) refresh();
 }
-const ROUTES = () => [['off', 'Aus'], ...Array.from({ length: SOURCE_CHANNELS }, (_, i) => [String(i), `${i + 1}${i === 0 ? ' · L' : i === 1 ? ' · R' : ''}`]), ['sum', 'Mono']];
+// Quellen zur Wahl: mindestens 16, mehr wenn das Video mehr Kanäle hat (bis 32)
+function routeOptions(k, count) {
+  const auto = resolveRoute('auto', k, audio.srcCount);
+  return [['auto', `Auto · ${auto + 1}`], ['off', 'Aus'],
+    ...Array.from({ length: count }, (_, i) => [String(i), `${i + 1}${i === 0 ? ' · L' : i === 1 ? ' · R' : ''}`]), ['sum', 'Mono']];
+}
+const parseRoute = (v) => (v === 'off' || v === 'sum' || v === 'auto' ? v : Number(v));
 
 function audioGroup() {
   const a = A();
   const info = audio.info();
   const maxCh = Math.min(MAX_SPEAKERS, info?.maxChannels || MAX_SPEAKERS);
   const dev = audioDevices.find((d) => d.deviceId === (a.deviceId || 'default')) || audioDevices.find((d) => d.deviceId === 'default');
-  const sub = !a.enabled ? null : info ? `${dev?.label || 'Standardgerät'} · ${a.speakers} Kanäle · ${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms` : 'Startet …';
+  const sub = !a.enabled ? null : info ? `${dev?.label || 'Standardgerät'} · ${Math.min(a.speakers, info.maxChannels)} von ${info.maxChannels} Kanälen · ${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms` : 'Startet …';
   const speakers = Array.from({ length: Math.min(a.speakers, maxCh) }, (_, k) => speakerAt(a, k));
+  const srcListed = Math.min(SOURCE_CHANNELS, Math.max(LISTED_SOURCES, audio.srcCount, ...speakers.map((c) => (typeof c.route === 'number' ? c.route + 1 : 0))));
   return [
     group(
       r('Ton ausgeben', switchCtl(a.enabled, async (on) => { a.enabled = on; markDirty(); refresh(); if (on) await refreshAudioDevices(); await syncAudio(); refresh(); }, { id: 'swAudio' }), { sub }),
@@ -2202,10 +2224,10 @@ function audioGroup() {
       )),
     more('audioMix', 'Kanäle und Pegel',
       el('div', { class: 'group mixer', id: 'mixer' },
-        el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', { 'data-tip': 'Pegelanzeige nach Gesamt- und Einzelpegel' }, 'Pegel'), el('span', {})),
+        el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Auto: Lautsprecher 1 bekommt Kanal 1, 2 bekommt 2 usw.; hat das Video weniger Kanäle, geht es reihum weiter. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', { 'data-tip': 'Pegelanzeige nach Gesamt- und Einzelpegel' }, 'Pegel'), el('span', {})),
         ...speakers.map((c, k) => el('div', { class: `mx-row ${c.mute ? 'muted-ch' : ''}` },
           el('span', { class: 'mx-n' }, String(k + 1)),
-          select(ROUTES(), String(c.route), (v) => setSpeaker(k, { route: v === 'off' || v === 'sum' ? v : Number(v) }), { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
+          select(routeOptions(k, srcListed), String(c.route ?? 'auto'), (v) => setSpeaker(k, { route: parseRoute(v) }), { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
           el('div', { class: 'mx-level' },
             el('div', { class: 'meter', 'data-k': k }, el('i')),
             rangeCtl(c.gain, -60, 6, 0.5, dbText, (v) => setSpeaker(k, { gain: v }, false), () => {})),

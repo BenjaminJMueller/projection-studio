@@ -145,6 +145,8 @@ export function newProject() {
       maxTilt: 65, // Grad Neigung gegenüber der Waagerechten, ab der ausgeblendet wird
       incFilter: true, // Streiflicht ausblenden
       maxIncidence: 80,
+      // Schwarzwert-Ausgleich (siehe shared/blendgpu.js), Standard aus
+      black: false, blackValue: 0.003, blackSoft: 0.3, blackLevel: 0,
     },
     view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false },
     td: { live: false, host: '127.0.0.1', port: 7000 },
@@ -241,6 +243,10 @@ export function migrateProject(p) {
   if (!Array.isArray(p.playback?.items)) out.playback.items = p.playback?.src ? [{ src: p.playback.src, name: p.playback.name || p.playback.src.split(/[\\/]/).pop() }] : [];
   delete out.playback.src; delete out.playback.name;
   out.audio = { ...base.audio, ...(p.audio || {}) };
+  // Früher war die feste Zuordnung „abwechselnd L/R“ (k % 2) Standard und wurde beim Bearbeiten mitgespeichert.
+  // Solche Einträge werden zu „Auto“: bei Stereo-Videos gleich, bei Mehrkanal-Videos Kanal k → Lautsprecher k.
+  out.audio.channels = Array.isArray(p.audio?.channels)
+    ? p.audio.channels.map((c, k) => (c && c.route === k % 2 ? { ...c, route: 'auto' } : c ? { ...c } : c)) : [];
   out.lights = { ...base.lights, ...(p.lights || {}) };
   out.lights.fixtures = Array.isArray(p.lights?.fixtures) ? p.lights.fixtures.map((f) => ({ ...f })) : [];
   out.lights.groupDim = { ...(p.lights?.groupDim || {}) };

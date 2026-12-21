@@ -75,3 +75,33 @@ test('Überblendung: schmale ausgefilterte Streifen werden gefüllt, Breite folg
   assert.equal(fillSpan(960), Math.round(FILL_MAX / 2) + 1);
   assert.equal(fillSpan(240), 3, 'auch kleine Vorschauen füllen 1–2 Pixel breite Strichel');
 });
+
+import { blackKey, blackOn, blackGain } from '../src/shared/blendgpu.js';
+
+test('Schwarzwert-Ausgleich: Standard aus, alte Projekte unverändert, eigener Schlüssel', () => {
+  const p = newProject();
+  assert.equal(p.blend.black, false);
+  assert.equal(blackOn(p.blend), false);
+  assert.equal(blackKey(p.blend), '');
+  const old = JSON.parse(JSON.stringify(p));
+  for (const k of ['black', 'blackValue', 'blackSoft', 'blackLevel']) delete old.blend[k];
+  const m = migrateProject(old);
+  assert.equal(m.blend.black, false);
+  assert.equal(blackKey(m.blend), '');
+  // Die Überblendmaske hängt nicht an den Reglern des Ausgleichs
+  const k = paramKey(p.blend);
+  p.blend.black = true;
+  assert.equal(paramKey(p.blend), k);
+  const b1 = blackKey(p.blend);
+  assert.notEqual(b1, '');
+  p.blend.blackSoft = 0.6;
+  const b2 = blackKey(p.blend);
+  assert.notEqual(b2, b1);
+  p.blend.width = 0.5; // Anteile der Überblendung verteilen die Anhebung
+  assert.notEqual(blackKey(p.blend), b2);
+  p.blend.blackValue = 0;
+  assert.equal(blackOn(p.blend), false);
+  // 1 % Restlicht: fehlt einem Projektor das ganze Restlicht eines gleich hellen Nachbarn, hebt er um k / (1 − k) an
+  assert.ok(Math.abs(blackGain(0.01) - 0.01 / 0.99) < 1e-12);
+  assert.equal(blackGain(-1), 0);
+});
