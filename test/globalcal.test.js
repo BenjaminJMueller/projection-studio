@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { makeSimSource } from './e2e/simCamera.js';
-import { buildRaycaster, globalCalibrate } from '../src/core/autocal.js';
+import { buildRaycaster, globalCalibrate, refineStart } from '../src/core/autocal.js';
 import { patternPlan, GrayDecoder, filterCells, thinCells } from '../src/shared/graycode.js';
 import { projectPoint, solveProjector } from '../src/core/solver.js';
 import { getLensPreset } from '../src/core/lenses.js';
@@ -75,6 +75,11 @@ test('Gesamtausgleich Innenring: grobe Startwerte mit falscher Spiegelung und Ne
   assert.deepEqual(steps.find((x) => x[0] === 'site').slice(1), [1, sessions.length]);
   assert.equal(steps.filter((x) => x[0] === 'single').length, projectors.length);
   assert.ok(res.ok, res.message);
+  // Auf mehrere Kerne verteilt (Schritt 1 je Projektor vorab, dann refine: false) kommt genau dasselbe heraus
+  const pre = projectors.map((p) => refineStart(structuredClone(p), sessions.map((s) => ({ ...s, views: s.views.filter((x) => x.id === p.id) })), intersect));
+  const res2 = globalCalibrate({ projectors: pre, sessions, refine: false }, intersect);
+  const pose = (x) => { const { R, t, f, cx, cy, mirror, rms } = x; return { R, t, f, cx, cy, mirror, rms }; };
+  for (const id of ids) assert.deepEqual(pose(res2.results[id].solution), pose(res.results[id].solution), `verteilt gerechnet weicht ab: ${id}`);
   const msg = ids.map((id) => `${id}: ${imageError(truth[id], projectors.find((p) => p.id === id).start).toFixed(1)} → ${res.results[id]?.ok ? imageError(truth[id], res.results[id].solution).toFixed(2) : '–'} px`).join(' · ');
   console.log(msg, `· Kamera ${res.camRms.toFixed(2)} px, ${res.ms} ms`);
   for (const id of ids) {

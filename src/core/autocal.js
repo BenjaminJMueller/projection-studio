@@ -508,6 +508,18 @@ export function selfCalibrate(o, intersect) {
  * o.sessions: [{ camW, camH, group?, views: [{ id, cells }] }]
  * Rückgabe { ok, projectors: { [id]: Lösung }, cameras, camRms, used, dropped, cells, ms }.
  */
+/**
+ * Erster Schritt des Gesamtausgleichs für einen Projektor: mit seinen eigenen Aufnahmen verbessern (mehrere
+ * Startwerte wie beim ersten Projektor). Hängt nur von diesem Projektor ab, darf also je Projektor in einem
+ * eigenen Hintergrund-Thread laufen; globalAdjust bekommt das Ergebnis dann mit `refine: false`.
+ */
+export function refineStart(p, sessions, intersect, cl = cameraLens()) {
+  const own = sessions.flatMap((s) => s.views.filter((v) => v.id === p.id && v.cells.length >= 12).map((v) => ({ cells: v.cells, camW: s.camW, camH: s.camH, group: s.group })));
+  if (!p.start || !own.length) return p;
+  const j = jointSolve({ start: p.start, sessions: own, manual: p.manual, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, camLens: cl }, intersect);
+  return j.ok && j.camRms < 2 ? { ...p, start: { ...j.projector, rms: p.start.rms }, original: p.start } : p;
+}
+
 /** `step(kind, i, n)` meldet, woran gerade gerechnet wird (für die Anzeige; optional). */
 export function globalAdjust(o, intersect, step = () => {}) {
   const t0 = Date.now();
@@ -517,10 +529,7 @@ export function globalAdjust(o, intersect, step = () => {}) {
   if (o.refine !== false) {
     o = { ...o, projectors: o.projectors.map((p, i) => {
       step('single', i + 1, o.projectors.length);
-      const own = o.sessions.flatMap((s) => s.views.filter((v) => v.id === p.id && v.cells.length >= 12).map((v) => ({ cells: v.cells, camW: s.camW, camH: s.camH, group: s.group })));
-      if (!p.start || !own.length) return p;
-      const j = jointSolve({ start: p.start, sessions: own, manual: p.manual, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, camLens: cl }, intersect);
-      return j.ok && j.camRms < 2 ? { ...p, start: { ...j.projector, rms: p.start.rms }, original: p.start } : p;
+      return refineStart(p, o.sessions, intersect, cl);
     }) };
   }
   const mwDefault = 1 / (o.manualSigma || 80);
