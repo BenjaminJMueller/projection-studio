@@ -8,7 +8,7 @@
 // Kalibrierung und wird zwischengespeichert. Die Regler wirken direkt auf Uniforms, also in Echtzeit.
 import * as THREE from 'three';
 import { applySolutionToCamera, viewProjMatrix, wallMaterial } from './scene.js';
-import { lensFor } from '../core/lenses.js';
+import { lensFor, panelRect } from '../core/lenses.js';
 import { renderMaskCanvas, maskActive } from './masks.js';
 
 // Ein Tiefenbild je Projektor belegt eine Textureinheit; 16 haben alle üblichen GPUs.
@@ -44,7 +44,7 @@ export const BLACK_DEFAULTS = { black: false, blackValue: 0.003, blackSoft: 0.3,
 export const blackOn = (b) => !!b?.black && (b.blackValue ?? BLACK_DEFAULTS.blackValue) > 0;
 /** Schlüssel für die Regler des Schwarzwert-Ausgleichs (die Überblendmaske hängt nicht daran). */
 export function blackKey(b = {}) {
-  return blackOn(b) ? JSON.stringify([b.blackValue ?? BLACK_DEFAULTS.blackValue, b.blackSoft ?? BLACK_DEFAULTS.blackSoft, b.blackLevel ?? BLACK_DEFAULTS.blackLevel, b.auto, b.priority, b.width]) : '';
+  return blackOn(b) ? JSON.stringify([b.blackValue ?? BLACK_DEFAULTS.blackValue, b.blackSoft ?? BLACK_DEFAULTS.blackSoft, b.blackLevel ?? BLACK_DEFAULTS.blackLevel, b.blackPanel ?? null, b.auto, b.priority, b.width]) : '';
 }
 /** Anhebung (linear, 0..1) aus Restlicht-Anteil k und fehlendem Restlicht relativ zum eigenen: k / (1 − k) · Anteil. */
 export const blackGain = (k) => { const v = Math.min(0.2, Math.max(0, k)); return v / (1 - v); };
@@ -68,7 +68,7 @@ function buildShader(n, atlas) {
   let decl = atlas ? 'uniform sampler2D uMaskAtlas; uniform float uMaskOn;\n' : '';
   let body = '';
   for (let i = 0; i < n; i++) {
-    decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec2 uPan${i}; uniform vec3 uCol${i};\n`;
+    decl += `uniform mat4 uVP${i}; uniform sampler2D uDepth${i}; uniform vec3 uC${i}; uniform vec3 uAx${i}; uniform vec2 uVis${i}; uniform vec4 uPan${i}; uniform vec3 uCol${i};\n`;
     body += `
     {
       vec4 c = uVP${i} * vec4(vWorld, 1.0);
@@ -78,7 +78,7 @@ function buildShader(n, atlas) {
         vec2 r = abs(ndc.xy) / uVis${i}; // 1 = Rand des sichtbaren Bildes (Bildmodus mit Beschnitt)
         // Schwarzwert-Ausgleich: Restlicht kommt vom ganzen Panel, auch aus Balken neben dem Signal (Bildmodus
         // Normal). Knapp außerhalb des Panels läuft es rechnerisch weich aus.
-        float rm = max(abs(ndc.x) / uPan${i}.x, abs(ndc.y) / uPan${i}.y);
+        float rm = max(abs(ndc.x - uPan${i}.z) / uPan${i}.x, abs(ndc.y - uPan${i}.w) / uPan${i}.y);
         if (uMode >= 3 && !(r.x < 1.0 && r.y < 1.0) && rm < 1.0 + uSoft) {
           bool seen = true;
           if (max(abs(ndc.x), abs(ndc.y)) < 1.0) seen = linZ(ndc.z * 0.5 + 0.5) <= linZ(texture2D(uDepth${i}, ndc.xy * 0.5 + 0.5).r) * 1.01 + uBias;
@@ -307,6 +307,7 @@ export class BlendGPU {
     this.scene = new THREE.Scene();
     this.cam = new THREE.PerspectiveCamera();
     this.eref = null; // Referenzhelligkeit, null = noch nicht bestimmt
+    this.axisY = []; // Lage der optischen Achse je Projektor (normierte Bildkoordinate y)
     this.bref = null; // hellstes Restlicht (Schwarzwert-Ausgleich), null = noch nicht bestimmt
     this.hideWalls = false;
     this.atlas = null; // { canvas, tex } eigene Masken aller Projektoren
@@ -358,6 +359,13 @@ export class BlendGPU {
       u.uSoft.value = Math.min(1, Math.max(0, b.blackSoft ?? BLACK_DEFAULTS.blackSoft));
       u.uBlackRef.value = level * (this.bref ?? 0);
       u.uBlackGain.value = blackGain(b.blackValue ?? BLACK_DEFAULTS.blackValue);
+      // Fläche, von der das Restlicht kommt: erkannt oder von Hand (wirkt sofort, ohne neue Tiefenbilder)
+      this.projs.forEach((p, i) => {
+        const q = project.projectors.find((x) => x.id === p.id);
+        if (!q) return;
+        const pan = panelRect(q, project, this.axisY[i], b.blackPanel);
+        u[`uPan${i}`].value.set(pan.half[0], pan.half[1], pan.center[0], pan.center[1]);
+      });
     }
     return this.projs;
   }
@@ -414,6 +422,7 @@ export class BlendGPU {
     this._dispose();
     this.eref = null;
     this.bref = null;
+    this.axisY = [];
     const model = this.model;
     const projs = model ? blendProjectors(project) : [];
     this.projs = projs.map((p) => ({ id: p.id, solution: p.solution }));
@@ -463,8 +472,10 @@ export class BlendGPU {
       // Bildmodus mit Beschnitt: nur der sichtbare Teil des Signals zählt als bespielt
       const vis = lensFor(p, project).visible || [1, 1];
       uniforms[`uVis${i}`] = { value: new THREE.Vector2(vis[0], vis[1]) };
-      const pan = lensFor(p, project).panel || vis;
-      uniforms[`uPan${i}`] = { value: new THREE.Vector2(Math.max(pan[0], vis[0]), Math.max(pan[1], vis[1])) };
+      // Panel (Restlicht bei Schwarz): halbe Größe und Mitte, siehe panelRect
+      const ax = new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize().add(new THREE.Vector3(...s.center)).applyMatrix4(uniforms[`uVP${i}`].value);
+      this.axisY[i] = ax.y;
+      uniforms[`uPan${i}`] = { value: new THREE.Vector4(1, 1, 0, 0) };
       // optische Achse in Welt = 3. Zeile von R
       uniforms[`uAx${i}`] = { value: new THREE.Vector3(s.R[2][0], s.R[2][1], s.R[2][2]).normalize() };
       uniforms[`uCol${i}`] = { value: new THREE.Color(p.color || '#ffffff') };

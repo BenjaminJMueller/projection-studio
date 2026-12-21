@@ -191,6 +191,56 @@ export function lensFor(p, project) {
   return getLensPreset(id);
 }
 
+/** Datenblatt eines Projektors, falls bekannt (Datenbank, eigener Typ oder Epson-Voreinstellung). */
+function specOf(p, project) {
+  const id = p.lens || '';
+  if (id.startsWith('epson-eb535w')) return PROJECTOR_DB.find((x) => x.id === 'epson-eb-535w');
+  const key = id.slice(id.indexOf(':') + 1);
+  return (id.startsWith('db:') ? PROJECTOR_DB.find((x) => x.id === key) : id.startsWith('custom:') ? project?.projectorTypes?.find((x) => x.id === key) : null) || null;
+}
+
+/**
+ * Wo liegt das ganze Panel des Projektors, bezogen auf das Signal? Von dort kommt das Restlicht bei Schwarz
+ * (Schwarzwert-Ausgleich), auch wenn das Bild nur einen Teil des Panels füllt:
+ *  * Balken im Bildmodus Normal (16:9 im 16:10-Panel),
+ *  * digitaler Zoom (Epson: Zoom Richtung Tele): Das Bild wird auf dem Panel verkleinert, das Panel leuchtet
+ *    weiter ganz. Erkennbar am kalibrierten Wurfverhältnis: Das Objektiv ist fest, also ist
+ *    Panelbreite / Signalbreite = gemessenes Wurfverhältnis / Wurfverhältnis des Panels.
+ * Rückgabe in normierten Bildkoordinaten des Signals (−1..1, y nach oben): { half: [x, y], center: [x, y] }.
+ * manual ersetzt die Erkennung der Breite. axisY: Lage der optischen Achse in diesen Koordinaten (aus der Kalibrierung). Sie liegt fest zum Panel und
+ * verrät bei digitalem Zoom, wohin das Bild auf dem Panel geschoben ist.
+ */
+export function panelRect(p, project, axisY = null, manual = null) {
+  const vis = lensFor(p, project).visible || [1, 1];
+  const spec = specOf(p, project);
+  const s = p.solution;
+  const [W, H] = s?.width ? [s.width, s.height] : p.resolution || [1920, 1080];
+  // manual: Panelbreite als Vielfaches der sichtbaren Bildbreite, von Hand eingestellt (null = erkennen)
+  const m = manual > 0 ? Math.max(1, Math.min(2, manual)) : null;
+  if (!spec?.native) return { half: m ? [vis[0] * m, vis[1] * m] : [...vis], center: [0, 0] };
+  const [pw, ph] = spec.native;
+  const base = lensFromSpec(spec, [W, H], p.imageMode || 'fit').panel;
+  let hx = Math.max(base[0], vis[0]);
+  let digital = false;
+  if (m) { hx = Math.max(vis[0] * m, vis[0]); digital = hx / base[0] > 1.06; }
+  else if (spec.zoom === 'digital' && s?.f > 0 && spec.throw?.[0] > 0) {
+    const z = s.f / W / spec.throw[0] / base[0];
+    // Unter 6 % gilt: kein Zoom, Panel genau mittig (die Kalibrierung bestimmt f auf wenige Prozent).
+    // Darüber ist das Bild kleiner als das Panel: digitaler Zoom, oder der Projektor zeigt das ganze Signal,
+    // obwohl in der App ein beschneidender Bildmodus eingestellt ist. Gedeckelt auf das 1,6-Fache.
+    if (z > 1.06) { hx = base[0] * Math.min(z, 1.6); digital = true; }
+  }
+  const hy = Math.max((hx * W * ph) / (H * pw), vis[1]);
+  let cy = 0;
+  if (digital && spec.axis?.kind === 'fixed' && Number.isFinite(axisY)) {
+    // Achse liegt (0,5 + below) Panelhöhen von der Panelmitte entfernt, auf der Seite, auf der sie gemessen wurde
+    cy = axisY - Math.sign(axisY) * hy * (1 + 2 * (spec.axis.below || 0));
+    const lim = Math.max(0, hy - vis[1]); // das sichtbare Bild liegt immer ganz auf dem Panel
+    cy = Math.max(-lim, Math.min(lim, cy));
+  }
+  return { half: [hx, hy], center: [0, cy] };
+}
+
 /** Native Panelauflösung eines Projektor-Typs, falls bekannt (für den Bildmodus). */
 export function nativeOf(p, project) {
   const id = p.lens || '';

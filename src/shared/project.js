@@ -146,7 +146,7 @@ export function newProject() {
       incFilter: true, // Streiflicht ausblenden
       maxIncidence: 80,
       // Schwarzwert-Ausgleich (siehe shared/blendgpu.js), Standard aus
-      black: false, blackValue: 0.003, blackSoft: 0.3, blackLevel: 0,
+      black: false, blackValue: 0.003, blackSoft: 0.3, blackLevel: 0, blackPanel: null, // blackPanel: Restlicht-Fläche von Hand, null = erkennen
     },
     view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false },
     td: { live: false, host: '127.0.0.1', port: 7000 },

@@ -105,3 +105,38 @@ test('Schwarzwert-Ausgleich: Standard aus, alte Projekte unverändert, eigener S
   assert.ok(Math.abs(blackGain(0.01) - 0.01 / 0.99) < 1e-12);
   assert.equal(blackGain(-1), 0);
 });
+
+import { panelRect } from '../src/core/lenses.js';
+
+test('Schwarzwert-Ausgleich: Panel aus Bildmodus und digitalem Zoom', () => {
+  const near = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
+  const mk = (throwRatio, imageMode) => ({ lens: 'epson-eb535w-1080p', imageMode, resolution: [1920, 1080], solution: { f: throwRatio * 1920, width: 1920, height: 1080 } });
+  // Normal ohne Zoom: Panel so breit wie das Signal, oben und unten Balken (800 statt 720 Zeilen), mittig
+  let r = panelRect(mk(0.485), null, -1.37);
+  near(r.half[0], 1); near(r.half[1], 800 / 720); assert.deepEqual(r.center, [0, 0]);
+  // Nativ ohne Zoom: Panel ist genau der sichtbare Teil
+  r = panelRect(mk(0.48 / 1.5, 'native'), null, -1.2);
+  near(r.half[0], 1280 / 1920); near(r.half[1], 800 / 1080); assert.deepEqual(r.center, [0, 0]);
+  // Normal mit digitalem Zoom 1,3: Bild kleiner, Panel leuchtet 1,3-mal so breit; Lage folgt der optischen Achse
+  r = panelRect(mk(0.48 * 1.3), null, -(1.3 * (800 / 720)) * (1 + 2 / 8.51));
+  near(r.half[0], 1.3); near(r.half[1], 1.3 * 800 / 720); near(r.center[1], 0);
+  const up = panelRect(mk(0.48 * 1.3), null, -(1.3 * (800 / 720)) * (1 + 2 / 8.51) + 0.2);
+  near(up.center[1], 0.2);
+  // nie kleiner als das sichtbare Bild, unbekannter Typ: sichtbarer Teil
+  assert.ok(Math.abs(panelRect(mk(0.48 * 1.3), null, 5).center[1]) <= r.half[1] - 1 + 1e-9);
+  assert.deepEqual(panelRect({ lens: 'standard-offset', resolution: [1920, 1080] }, null), { half: [1, 1], center: [0, 0] });
+});
+
+test('Schwarzwert-Ausgleich: Fläche von Hand ersetzt die Erkennung', () => {
+  const p = { lens: 'epson-eb535w-1080p', imageMode: 'native', resolution: [1920, 1080], solution: { f: 0.32 * 1920, width: 1920, height: 1080 } };
+  const auto = panelRect(p, null, -1.2);
+  const man = panelRect(p, null, -1.2, 1.5);
+  assert.ok(Math.abs(auto.half[0] - 1280 / 1920) < 0.005);
+  assert.ok(Math.abs(man.half[0] - 1) < 0.005 && man.half[1] > 1.1);
+  assert.deepEqual(panelRect({ lens: 'standard-offset', resolution: [1920, 1080] }, null, null, 1.2).half, [1.2, 1.2]);
+  const b = { ...newProject().blend, black: true };
+  const k = blackKey(b);
+  b.blackPanel = 1.2;
+  assert.notEqual(blackKey(b), k);
+  assert.equal(migrateProject({}).blend.blackPanel, null);
+});
