@@ -263,6 +263,8 @@ export function coverageReport(images, W, H) {
 // Projektorlage: Die Kamerabilder passen dann scheinbar gut, das Bild sitzt im Raum trotzdem daneben.
 const GP = 5, GI = [0, 1, 2, 3, 4];
 const K1_SIGMA = 0.2, K2_SIGMA = 0.2;
+/** Lohnt sich die Verzeichnung? Deutlich kleinerer Kamera-Fehler bei etwa gleich vielen Zellen, oder gleicher Fehler mit deutlich mehr Zellen. */
+const betterFit = (a, b) => (a.rms < 0.85 * b.rms && a.n >= 0.9 * b.n) || (a.rms <= b.rms && a.n > 1.05 * b.n);
 const HUBER = 3; // Kamerapixel: größere Abweichungen zählen nur noch linear (Reflexionen, Kanten)
 
 /**
@@ -357,7 +359,7 @@ function jointOnce(o, intersect, camInit = null) {
   const manual = (o.manual || []).filter((m) => m.world && m.image && m.enabled !== false);
   const mw = 1 / (o.manualSigma || 80);
 
-  let cells = o.sessions.map((s) => s.cells);
+  let cells = o.sessions.map((s) => s.cells), kFree = false;
   const proj = (x) => ({ R: rodrigues([x[0], x[1], x[2]]), t: [x[3], x[4], x[5]], f: x[6], cx: x[7], cy: x[8], mirror });
   const cam = (x, k) => {
     const g = oG + GP * sessG[k], c = oC + 6 * k;
@@ -395,6 +397,7 @@ function jointOnce(o, intersect, camInit = null) {
     const J = new Float64Array(N * M), r1 = new Float64Array(M);
     for (let it = 0; it < maxIter; it++) {
       for (let j = 0; j < N; j++) {
+        if (!kFree && j >= oG && j < oC && (j - oG) % GP >= 3) { J.fill(0, j * M, (j + 1) * M); continue; } // k1/k2 festgehalten
         const h = 1e-6 * Math.max(1, Math.abs(x[j])), keep = x[j];
         x[j] = keep + h;
         residuals(x, j < 9 ? hitsFor(proj(x)) : hits, r1);
@@ -435,17 +438,38 @@ function jointOnce(o, intersect, camInit = null) {
   };
 
   // Lösen, Ausreißer weglassen, nachlösen
-  const total = cells.reduce((s, cs) => s + cs.length, 0);
-  let hits = lm(x, 40);
-  for (let round = 0; round < 2; round++) {
-    const errs = cells.map((cs, k) => { const C = cam(x, k); return cs.map((c, j) => { const X = hits[k][j]; if (!X) return Infinity; const q = projectPoint(C, X); return q.z > 0 ? Math.hypot(q.u - c.x, q.v - c.y) : Infinity; }); });
-    const all = errs.flat().filter(Number.isFinite).sort((a, b) => a - b);
-    if (all.length < 12) return { ok: false, message: 'Die Kamera sieht zu wenig vom Projektorbild auf dem Modell. Grobe Punkte prüfen.' };
-    const lim = Math.max(1.5, 3.5 * all[Math.floor(all.length / 2)]);
-    const next = cells.map((cs, k) => cs.filter((_, j) => errs[k][j] <= lim));
-    if (next.every((cs, k) => cs.length === cells[k].length)) break;
-    cells = next;
-    hits = lm(x, 30);
+  const total = cells.reduce((s, cs) => s + cs.length, 0), allCells = cells;
+  const rounds = () => {
+    let hits = lm(x, 40);
+    for (let round = 0; round < 2; round++) {
+      const errs = cells.map((cs, k) => { const C = cam(x, k); return cs.map((c, j) => { const X = hits[k][j]; if (!X) return Infinity; const q = projectPoint(C, X); return q.z > 0 ? Math.hypot(q.u - c.x, q.v - c.y) : Infinity; }); });
+      const all = errs.flat().filter(Number.isFinite).sort((a, b) => a - b);
+      if (all.length < 12) return null;
+      const lim = Math.max(1.5, 3.5 * all[Math.floor(all.length / 2)]);
+      const next = cells.map((cs, k) => cs.filter((_, j) => errs[k][j] <= lim));
+      if (next.every((cs, k) => cs.length === cells[k].length)) break;
+      cells = next;
+      hits = lm(x, 30);
+    }
+    return hits;
+  };
+  const fit = (hits) => {
+    let se = 0, n = 0;
+    cells.forEach((cs, k) => { const C = cam(x, k); cs.forEach((c, j) => { const X = hits[k][j]; if (!X) return; const q = projectPoint(C, X); se += (q.u - c.x) ** 2 + (q.v - c.y) ** 2; n++; }); });
+    return { rms: Math.sqrt(se / Math.max(1, n)), n };
+  };
+  let hits = rounds();
+  if (!hits) return { ok: false, message: 'Die Kamera sieht zu wenig vom Projektorbild auf dem Modell. Grobe Punkte prüfen.' };
+  // Verzeichnung der Kamera: mit allen Zellen noch einmal, jetzt mit k1/k2. Nur übernehmen, wenn die
+  // Kamerabilder damit deutlich besser passen; sonst bleibt es bei der Lochkamera (wenige Zellen würden
+  // zwei weitere Unbekannte nur an das Rauschen anpassen).
+  if (o.distortion !== false) {
+    const base = { x: x.slice(), cells, hits, ...fit(hits) };
+    kFree = true; cells = allCells;
+    const h2 = rounds(), f2 = h2 ? fit(h2) : null;
+    if (f2 && betterFit(f2, base)) hits = h2;
+    else { x.set(base.x); cells = base.cells; hits = base.hits; }
+    kFree = false;
   }
   let se = 0, n = 0;
   const cameras = o.sessions.map((s, k) => {
@@ -541,7 +565,8 @@ export function globalAdjust(o, intersect) {
     return { R: rodrigues([x[c], x[c + 1], x[c + 2]]), t: [x[c + 3], x[c + 4], x[c + 5]], f: x[g], cx: x[g + 1], cy: x[g + 2], k1: x[g + 3], k2: x[g + 4], mirror: false };
   };
   // Parameter, von denen ein Block abhängt (9 Projektor, 5 Kamera innen, 6 Kamera-Lage)
-  const blockParams = (b) => [...Array.from({ length: 9 }, (_, a) => 9 * b.j + a), ...GI.map((a) => oG + GP * sessG[b.k] + a), ...Array.from({ length: 6 }, (_, a) => oC + 6 * b.k + a)];
+  let kFree = false;
+  const blockParams = (b) => [...Array.from({ length: 9 }, (_, a) => 9 * b.j + a), ...(kFree ? GI : GI.slice(0, 3)).map((a) => oG + GP * sessG[b.k] + a), ...Array.from({ length: 6 }, (_, a) => oC + 6 * b.k + a)];
   const hitsOf = (Pj, cells) => { const C = cameraCenter(Pj.R, Pj.t); return cells.map((c) => intersect(C, pixelRay(Pj, c.u, c.v))?.point || null); };
   const blockRes = (Cam, hits, cells, out, off) => {
     for (let i = 0; i < cells.length; i++) {
@@ -574,7 +599,7 @@ export function globalAdjust(o, intersect) {
     });
     return r;
   };
-  const extraParams = (e) => (e.j !== undefined ? Array.from({ length: 9 }, (_, a) => 9 * e.j + a) : GI.map((a) => oG + GP * e.g + a));
+  const extraParams = (e) => (e.j !== undefined ? Array.from({ length: 9 }, (_, a) => 9 * e.j + a) : (kFree ? GI : GI.slice(0, 3)).map((a) => oG + GP * e.g + a));
 
   const evalAll = (x) => {
     const hits = blocks.map((b) => hitsOf(projOf(x, b.j), b.cells));
@@ -694,16 +719,35 @@ export function globalAdjust(o, intersect) {
     if (!changed) { x.set(keep); cur = evalAll(x); break; }
     cur = lm(40);
   }
-  for (let round = 0; round < 2; round++) {
-    const errs = blocks.map((b, bi) => { const C = camOf(x, b.k); return b.cells.map((c, i) => { const X = cur.hits[bi][i]; if (!X) return Infinity; const q = projectPoint(C, X); return q.z > 0 ? Math.hypot(q.u - c.x, q.v - c.y) : Infinity; }); });
-    const all = errs.flat().filter(Number.isFinite).sort((a, b) => a - b);
-    if (all.length < 12) return { ok: false, message: 'Die Kamera sieht zu wenig von den Projektorbildern auf dem Modell.' };
-    const med = (a) => { const f = a.filter(Number.isFinite).sort((x, y) => x - y); return f.length ? f[Math.floor(f.length / 2)] : Infinity; };
-    // Grenze je Block (Standort × Projektor): ein schlecht passender Projektor verliert so nicht alle Zellen
-    const next = blocks.map((b, bi) => { const lim = Math.max(1.5, 3.5 * med(errs[bi])); return { ...b, cells: b.cells.filter((_, i) => errs[bi][i] <= lim) }; });
-    if (next.every((b, bi) => b.cells.length === blocks[bi].cells.length)) break;
-    blocks = next.filter((b) => b.cells.length);
+  const allBlocks = blocks;
+  const rounds = () => {
+    for (let round = 0; round < 2; round++) {
+      const errs = blocks.map((b, bi) => { const C = camOf(x, b.k); return b.cells.map((c, i) => { const X = cur.hits[bi][i]; if (!X) return Infinity; const q = projectPoint(C, X); return q.z > 0 ? Math.hypot(q.u - c.x, q.v - c.y) : Infinity; }); });
+      const all = errs.flat().filter(Number.isFinite).sort((a, b) => a - b);
+      if (all.length < 12) return false;
+      const med = (a) => { const f = a.filter(Number.isFinite).sort((x, y) => x - y); return f.length ? f[Math.floor(f.length / 2)] : Infinity; };
+      // Grenze je Block (Standort × Projektor): ein schlecht passender Projektor verliert so nicht alle Zellen
+      const next = blocks.map((b, bi) => { const lim = Math.max(1.5, 3.5 * med(errs[bi])); return { ...b, cells: b.cells.filter((_, i) => errs[bi][i] <= lim) }; });
+      if (next.every((b, bi) => b.cells.length === blocks[bi].cells.length)) break;
+      blocks = next.filter((b) => b.cells.length);
+      cur = lm(30);
+    }
+    return true;
+  };
+  const fit = () => {
+    let se = 0, n = 0;
+    blocks.forEach((b, bi) => { const C = camOf(x, b.k); b.cells.forEach((c, i) => { const X = cur.hits[bi][i]; if (!X) return; const q = projectPoint(C, X); se += (q.u - c.x) ** 2 + (q.v - c.y) ** 2; n++; }); });
+    return { rms: Math.sqrt(se / Math.max(1, n)), n };
+  };
+  if (!rounds()) return { ok: false, message: 'Die Kamera sieht zu wenig von den Projektorbildern auf dem Modell.' };
+  // Verzeichnung der Kamera wie beim einzelnen Projektor: mit allen Zellen und k1/k2 noch einmal, nur
+  // übernehmen, wenn die Kamerabilder damit deutlich besser passen
+  if (o.distortion !== false) {
+    const base = { x: x.slice(), blocks, cur, ...fit() };
+    kFree = true; blocks = allBlocks;
     cur = lm(30);
+    if (!(rounds() && betterFit(fit(), base))) { kFree = false; x.set(base.x); blocks = base.blocks; cur = base.cur; }
+    kFree = false;
   }
   // Ergebnis
   let se = 0, n = 0;

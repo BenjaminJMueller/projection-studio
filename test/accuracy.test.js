@@ -78,7 +78,7 @@ test('Kamera mit Verzeichnung: solveCamera findet k1 und passt deutlich besser a
 test('Kamera-Kalibrierung mit verzeichnender Kamera: wahrer Fehler bleibt klein (früher 9–20 px bei gemeldeten 1–3 px)', { timeout: 300000 }, () => {
   const rough = handPoints([[0.12, 0.15], [0.88, 0.15], [0.5, 0.5], [0.2, 0.88], [0.8, 0.85]], 25, 5);
   const start = solveProjector({ points: rough, width: W, height: H, lens, mountMode: 'auto' }).solution;
-  for (const k1 of [-0.08, 0.05]) {
+  for (const k1 of [-0.08, 0.05, 0]) {
     const res = selfCalibrate({ start, sessions: measure(k1), manual: rough, width: W, height: H, lens, mountMode: 'auto' }, intersect);
     assert.ok(res.ok, res.message);
     const te = trueError(res.solution);
