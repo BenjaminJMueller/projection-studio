@@ -278,7 +278,7 @@ npm run test:e2e   # click through the whole app once, screenshots go to test-ou
 npm run dist       # build an installer for the current system
 ```
 
-On Linux without a display, run the E2E test with `xvfb-run -a npm run test:e2e`.
+On Linux without a display, run the E2E test with `xvfb-run -a npm run test:e2e`. It has two parts, `test/e2e/smoke.mjs` (click path) and `test/e2e/camera.mjs` (camera calibration with a simulated camera, parts `einzeln` and `gesamt`), which can also be started on their own. In CI, unit tests and the E2E parts run at the same time on separate machines.
 
 Main folders:
 

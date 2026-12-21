@@ -126,11 +126,16 @@ const worker = new Worker(new URL('./solverWorker.js', import.meta.url), { type:
 let solveSeq = 0;
 const latestSeq = {};
 const solveTimers = {};
+const solveQueued = new Set(), answeredSeq = {};
 function scheduleSolve(p, delay = 0) {
   clearTimeout(solveTimers[p.id]);
+  solveQueued.add(p.id);
   solveTimers[p.id] = setTimeout(() => runSolve(p), delay);
 }
+/** Anzahl Projektoren, deren neueste Lösung noch aussteht (für die Tests: warten, bis der Solver fertig ist). */
+const solvesPending = () => Object.keys(latestSeq).filter((id) => solveQueued.has(id) || answeredSeq[id] !== latestSeq[id]).length;
 function runSolve(p) {
+  solveQueued.delete(p.id);
   const seq = ++solveSeq;
   // Punkte von Hand neben Kamera-Punkten deutlich stärker (sonst ändern sie fast nichts)
   const mw = manualWeight(p.points.filter((x) => x.enabled && x.world && x.image).length, p.autoPoints?.length || 0);
@@ -165,6 +170,7 @@ function solveNow(p) {
 worker.onmessage = (e) => {
   const { seq, projectorId, res } = e.data;
   if (latestSeq[projectorId] !== seq) return; // veraltet
+  answeredSeq[projectorId] = seq;
   for (const done of solveWaiters[projectorId]?.splice(0) || []) queueMicrotask(done);
   const p = S.project.projectors.find((x) => x.id === projectorId);
   if (!p) return;
@@ -3070,5 +3076,5 @@ function showUpdateProgress(m) {
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

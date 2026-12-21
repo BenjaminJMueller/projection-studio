@@ -11,7 +11,7 @@
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
     "lint": "node scripts/check-syntax.mjs",
-    "test:e2e": "node test/e2e/smoke.mjs test-output",
+    "test:e2e": "node test/e2e/smoke.mjs test-output && node test/e2e/camera.mjs test-output",
     "dist": "electron-builder --publish never"
   },
   "author": "Prof. Dr.-Ing. Benjamin Müller",

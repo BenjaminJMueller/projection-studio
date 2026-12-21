@@ -12,7 +12,7 @@ Projection Studio: Electron 33 + three.js app (macOS + Windows) for calibrating 
 
 ## Commands
 - `npm ci` (Node 22), `npm test` (syntax check + unit tests), `npm start`
-- UI/E2E on Linux: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e` , `node test/e2e/open-file.mjs` and `node test/e2e/phone-camera.mjs` (second Electron plays the phone)
+- UI/E2E on Linux: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e` (= `smoke.mjs` + `camera.mjs`; camera part alone: `node test/e2e/camera.mjs out einzeln|gesamt`), `node test/e2e/open-file.mjs` and `node test/e2e/phone-camera.mjs` (second Electron plays the phone)
 
 ## Rules
 - Never break existing calibrations or project files (`.psproj`, legacy `.json`). New fields go through `migrateProject` with defaults that leave old projects unchanged. Only calibration writes `p.solution`.
@@ -20,8 +20,8 @@ Projection Studio: Electron 33 + three.js app (macOS + Windows) for calibrating 
 - Every new UI string needs an English entry in `src/shared/i18n.js` (German strings are the keys).
 - Keep `README.md` (de) and `README.en.md` in sync.
 - UI follows Apple HIG; explanations go into info buttons/tooltips (`tip`), not `sub` text under rows (`sub` only for live status).
-- `test/e2e/smoke.mjs` steps must restore UI state (mode, active projector, point), otherwise the later global-calibration check (< 3 px) gets flaky.
+- `test/e2e/smoke.mjs` steps must restore UI state (mode, active projector, point). Camera calibration with the simulated camera lives in `test/e2e/camera.mjs` (own app start via `test/e2e/lib/app.mjs`); new camera steps go there, so CI can run it in parallel.
 
 ## CI and releases
-- `.github/workflows/build.yml` ("Test & Build"): PRs run unit + E2E tests and a macOS job (cluster + update test). Pushes to `main` build DMG/EXE and replace the `latest` release; version is `1.0.<workflow run number>`. Tags `v*` create fixed releases. Jobs have per-ref concurrency groups: a newer push/PR update cancels older test/build/mac jobs; the `release` job is never cancelled and swaps a fully uploaded draft (`latest-build-<run>`) into `latest`.
+- `.github/workflows/build.yml` ("Test & Build"): PRs run unit tests, three E2E parts (matrix: app, kamera-einzeln, kamera-gesamt) and a macOS job (cluster + update test), all in parallel. Pushes to `main` build DMG/EXE in parallel with the tests; `release` needs build + unit + e2e and replaces the `latest` release; version is `1.0.<workflow run number>`. Tags `v*` create fixed releases. Jobs have per-ref concurrency groups: a newer push/PR update cancels older test/build/mac jobs; the `release` job is never cancelled and swaps a fully uploaded draft (`latest-build-<run>`) into `latest`.
 - The app's update check reads `releases/latest/download/latest.json`.
