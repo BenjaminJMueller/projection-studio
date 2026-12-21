@@ -394,7 +394,9 @@ if (part !== 'einzeln') {
     await win.screenshot({ path: path.join(outDir, '19-schnell-2-rechnet.png') });
     if (!busy.bar || !/Rechnet|Computing/.test(busy.title) || busy.msg) errors.push('error: Anzeige beim Rechnen ' + JSON.stringify(busy));
     await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
-    const one = await win.evaluate(() => { const W = window.__app.camcal.state; return { mode: W.lastMode, off: W.fastOff, fails: W.fastFails, views: W.sessions.at(-1).views.map((v) => v.id).join(), ok: W.result?.ok }; });
+    const one = await win.evaluate(() => { const W = window.__app.camcal.state; return { mode: W.lastMode, off: W.fastOff, fails: W.fastFails, views: W.sessions.at(-1).views.map((v) => v.id).join(), ok: W.result?.ok, cores: W.cores, cpu: navigator.hardwareConcurrency }; });
+    // Schritt 1 des Ausgleichs läuft auf mehreren Kernen, sobald der Rechner mehr als zwei hat
+    if (one.cpu > 2 && one.cores !== 'multi') errors.push('error: Ausgleich nicht auf mehrere Kerne verteilt ' + JSON.stringify(one));
     if (one.mode !== 'fallback' || one.off || !/P2/.test(one.views) || one.views.split(',').length < 2 || !one.ok) errors.push('error: Rückfall nur für einen Projektor ' + JSON.stringify(one));
     await win.click('#btnCamAnother');
     await win.waitForSelector('#btnCamMeasure:not([disabled])');

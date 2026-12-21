@@ -674,6 +674,41 @@ export function createCamcal(h) {
   } });
   /** Standorte des Gesamtausgleichs, bei denen die Überlappungen mitgemessen wurden. */
   const denseSessions = () => W.sessions.filter((s) => s.dense).map(({ dense, camW, camH }) => ({ views: dense, camW, camH }));
+  /**
+   * Schritt 1 des Gesamtausgleichs (jeder Projektor für sich) auf mehrere Prozessorkerne verteilt: je Kern ein
+   * Hintergrund-Thread, der sich den nächsten Projektor holt. Die Threads leben nur für diese Rechnung.
+   * null, wenn es nichts zu verteilen gibt oder etwas schiefgeht: dann rechnet der eine Thread alles wie bisher.
+   */
+  async function refineAll(projectors, sessions) {
+    const n = Math.min(projectors.length, Math.max(1, (navigator.hardwareConcurrency || 2) - 1), 8);
+    const geo = S.model?.geometry;
+    if (n < 2 || !geo) return null;
+    const mesh = { kind: 'mesh', positions: geo.attributes.position.array, index: geo.index?.array || null };
+    const out = new Array(projectors.length), pool = [];
+    let next = 0, done = 0;
+    try {
+      await g(Promise.all(Array.from({ length: n }, async () => {
+        const w = new Worker(new URL('./camcalWorker.js', import.meta.url), { type: 'module' });
+        pool.push(w);
+        const call = (msg) => new Promise((resolve, reject) => {
+          w.onmessage = (e) => (e.data.ok ? resolve(e.data.result) : reject(new Error(e.data.error)));
+          w.onerror = (e) => reject(new Error(e.message));
+          w.postMessage({ ...msg, id: 0 });
+        });
+        await call(mesh);
+        while (next < projectors.length) {
+          const i = next++, p = projectors[i];
+          out[i] = await call({ kind: 'refine', p, sessions: sessions.map((s) => ({ ...s, views: s.views.filter((v) => v.id === p.id) })) });
+          compStep({ kind: 'single', i: ++done, n: projectors.length });
+        }
+      })));
+      return out;
+    } catch (e) {
+      if (W.abort) throw e;
+      return null;
+    } finally { for (const w of pool) w.terminate(); }
+  }
+
   async function solve() {
     if (W.overlap) {
       W.result = await overlapRun(W.sessions.map(({ views, camW, camH }) => ({ views, camW, camH })));
@@ -681,10 +716,11 @@ export function createCamcal(h) {
     }
     if (W.global) {
       W.start ||= Object.fromEntries(calibrated().map((p) => [p.id, p.solution])); // Startwerte bleiben für alle Standorte gleich
-      W.result = await run({ kind: 'global', opts: {
-        projectors: calibrated().filter((p) => W.start[p.id]).map((p) => ({ id: p.id, start: W.start[p.id], manual: p.points, width: p.resolution[0], height: p.resolution[1], lens: lensFor(p, S.project), mountMode: p.mountMode })),
-        sessions: W.sessions.map(({ views, camW, camH, group }) => ({ views, camW, camH, group })),
-      } }, compStep);
+      const projectors = calibrated().filter((p) => W.start[p.id]).map((p) => ({ id: p.id, start: W.start[p.id], manual: p.points, width: p.resolution[0], height: p.resolution[1], lens: lensFor(p, S.project), mountMode: p.mountMode }));
+      const sessions = W.sessions.map(({ views, camW, camH, group }) => ({ views, camW, camH, group }));
+      const refined = await refineAll(projectors, sessions);
+      W.cores = refined ? 'multi' : 'single'; // für den Test
+      W.result = await run({ kind: 'global', opts: refined ? { projectors: refined, sessions, refine: false } : { projectors, sessions } }, compStep);
       // Überlappungen mitmessen: dieselben Aufnahmen, bezogen auf die ausgeglichenen Lösungen (Vorschau fürs
       // Ergebnis; beim Übernehmen wird mit den endgültigen Lösungen noch einmal gerechnet)
       const ds = denseSessions(), res = W.result;
