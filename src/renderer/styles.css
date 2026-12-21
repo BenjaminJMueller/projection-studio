@@ -222,6 +222,24 @@ kbd {
   opacity: 0; transform: translate(-50%, 8px); pointer-events: none; transition: all 240ms var(--ease);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* Update-Fortschritt: Karte unten rechts in der Bühne (Inspektor bleibt frei), bleibt bis zum Ende stehen */
+.upd {
+  position: fixed; right: 384px; bottom: 16px; z-index: 155; width: 320px; padding: 10px 10px 11px 14px; border-radius: 12px;
+  background: var(--bg-side); box-shadow: var(--shadow), inset 0 0 0 0.5px var(--line-strong);
+  opacity: 0; visibility: hidden; transform: translateY(8px);
+  transition: opacity 240ms var(--ease), transform 240ms var(--ease), visibility 0s linear 240ms;
+}
+.upd.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.upd-head { display: flex; align-items: center; gap: 6px; margin-right: -2px; }
+.upd-title { font-weight: 600; white-space: nowrap; }
+.upd-ver { flex: 1; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upd-bar { position: relative; height: 4px; margin: 8px 4px 0 0; border-radius: 2px; background: var(--bg-select); overflow: hidden; }
+.upd-bar > i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 2px; background: var(--accent); transition: width 260ms linear; }
+.upd-bar.busy > i { width: 30%; transition: none; animation: upd-busy 1.3s var(--ease) infinite; }
+@keyframes upd-busy { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.upd-detail { margin-top: 6px; font-size: 12px; line-height: 16px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-color-scheme: light) { .upd { background: #fff; } }
+@media (prefers-reduced-motion: reduce) { .upd-bar.busy > i { animation: none; width: 100%; opacity: 0.35; } }
 /* Hinweis bei instabilem Bildschirmsignal: bleibt stehen, Bedienung darunter bleibt frei */
 .dalert { position: fixed; left: 50%; top: 56px; z-index: 160; width: min(560px, calc(100vw - 32px)); transform: translateX(-50%); }
 .dalert .status { margin: 0; background: var(--bg-side); box-shadow: var(--shadow), inset 0 0 0 0.5px var(--line); }

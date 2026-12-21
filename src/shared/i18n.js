@@ -231,7 +231,10 @@ const EN = {
     'The update downloads in the background while you keep working. The app then restarts and your project is kept.',
   'Zum Installieren startet die App neu. Ausgänge und Wiedergabe werden dabei kurz beendet.': 'The app restarts to install. Outputs and playback stop briefly.',
   'Installieren und neu starten': 'Install and restart', 'Update nicht möglich': 'Update not possible', 'OK': 'OK', 'Download-Seite öffnen': 'Open download page',
-  'Update wird geladen … {0} %': 'Downloading update … {0} %',
+  'Update wird geladen … {0} %': 'Downloading update … {0} %', 'Update wird geladen': 'Downloading update', 'Update wird geprüft': 'Verifying update',
+  'Verbindung wird aufgebaut …': 'Connecting …', 'Prüfsumme wird kontrolliert …': 'Checking checksum …', 'Laden abbrechen': 'Stop download',
+  'Update abgebrochen. Beim nächsten Mal geht es an dieser Stelle weiter.': 'Update stopped. Next time it continues where it left off.',
+  '{0} von {1} MB': '{0} of {1} MB', 'noch {0} s': '{0} s left', 'noch {0} min': '{0} min left', 'noch über 1 h': 'more than 1 h left',
   // ---- Objektive, Solver
   'Epson EB-535W – 1080p-Signal (16:9 im 16:10-Panel)': 'Epson EB-535W – 1080p signal (16:9 in 16:10 panel)',
   'Epson EB-535W – natives WXGA-Signal (1280x800)': 'Epson EB-535W – native WXGA signal (1280x800)', 'Wurfverhältnis 0,48 (Wide) bis 0,65 (Tele, digitaler Zoom). Offset 9,51:-1 → Achse liegt ca. 12 % der Bildhöhe unter dem Bild.':

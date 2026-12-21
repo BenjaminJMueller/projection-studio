@@ -13,10 +13,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { isNewer, pickFile, autoCheckDue, macInstallBlocker, manualDownloadUrl, releasePageUrl } from '../shared/version.js';
+import { isNewer, pickFile, autoCheckDue, macInstallBlocker, manualDownloadUrl, releasePageUrl, rateStep } from '../shared/version.js';
 import { tr } from '../shared/i18n.js';
 
 let busy = false;
+let loading = false; // Update wird gerade geladen (nach Zustimmung)
 const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
 const portable = () => !!process.env.PORTABLE_EXECUTABLE_FILE;
 
@@ -53,39 +54,68 @@ async function sha256File(file) {
   return h.digest('hex');
 }
 
-/** Lädt url nach file, meldet Fortschritt 0..1 und liefert den SHA-256 (hex). */
-async function download(url, file, onProgress) {
-  const res = await net.fetch(url, { cache: 'no-store' });
+/**
+ * Lädt url nach file und liefert den SHA-256 (hex). onProgress(done, total) mit Bytes.
+ * Liegt von einem abgebrochenen Versuch schon ein Teil da, wird nur der Rest geladen (HTTP Range).
+ */
+async function download(url, file, onProgress, signal, expected = 0) {
+  let have = 0;
+  try { have = fs.statSync(file).size; } catch { /* neu */ }
+  if (expected && have >= expected) have = 0; // passt nicht, neu laden
+  let res = await net.fetch(url, { cache: 'no-store', signal, headers: have ? { Range: `bytes=${have}-` } : {} });
+  // Rest nur annehmen, wenn der Server genau ab dieser Stelle liefert; sonst ganz neu.
+  if (have && !(res.status === 206 && (res.headers.get('content-range') || '').startsWith(`bytes ${have}-`))) {
+    if (res.status === 206 || res.status === 416) {
+      await res.body?.cancel().catch(() => {});
+      res = await net.fetch(url, { cache: 'no-store', signal });
+    }
+    have = 0;
+  }
   if (!res.ok) throw new Error(`${tr('Download fehlgeschlagen')} (${res.status})`);
-  const total = Number(res.headers.get('content-length')) || 0;
-  let done = 0;
+  if (have) log(`Setze Download bei ${have} Bytes fort`);
+  const len = Number(res.headers.get('content-length')) || 0;
+  const total = len ? have + len : expected;
+  let done = have;
+  onProgress(done, total);
   // Jeden Block kopieren: net.fetch kann den Puffer wiederverwenden, bevor er auf der Platte ist.
   const copy = new Transform({
-    transform(c, _enc, cb) { done += c.length; if (total) onProgress(done / total); cb(null, Buffer.from(c)); },
+    transform(c, _enc, cb) { done += c.length; onProgress(done, total); cb(null, Buffer.from(c)); },
   });
-  await pipeline(Readable.fromWeb(res.body), copy, fs.createWriteStream(file));
+  await pipeline(Readable.fromWeb(res.body), copy, fs.createWriteStream(file, { flags: have ? 'a' : 'w' }), { signal });
   if (total && fs.statSync(file).size !== total) throw new Error(`${tr('Download fehlgeschlagen')} (${fs.statSync(file).size} / ${total})`);
   // Prüfsumme der Datei auf der Platte, nicht der übertragenen Blöcke
+  onProgress(-1, total);
   return sha256File(file);
 }
 
 /** Update-Datei aus dem Zwischenspeicher oder neu laden; ältere Versionen dort werden entfernt. */
-async function fetchUpdate(info, file, feed, win) {
+async function fetchUpdate(info, file, feed, win, signal) {
   const dir = path.join(cacheDir(), info.version.replace(/[^\w.-]/g, '_'));
   const target = path.join(dir, file.name);
   for (const n of await fsp.readdir(cacheDir()).catch(() => [])) {
     if (path.join(cacheDir(), n) !== dir) await fsp.rm(path.join(cacheDir(), n), { recursive: true, force: true });
   }
-  if (fs.existsSync(target) && (await sha256File(target)) === file.sha256) return target;
+  const version = info.version;
+  if (fs.existsSync(target)) {
+    progress(win, { phase: 'verify', version });
+    if ((await sha256File(target)) === file.sha256) return target;
+  }
   await fsp.mkdir(dir, { recursive: true });
   const part = `${target}.part`;
-  let lastStep = -1;
-  const sha = await download(new URL(file.name, feed).href, part, (f) => {
-    win?.setProgressBar(f);
-    const step = Math.floor(f * 20); // alle 5 %
-    if (step !== lastStep) { lastStep = step; status(win, `${tr('Update wird geladen …')} ${Math.round(f * 100)} %`); }
-  });
-  win?.setProgressBar(-1);
+  progress(win, { phase: 'connect', version });
+  // Anzeige höchstens 4× pro Sekunde, Geschwindigkeit über halbe Sekunden geglättet.
+  let rate = 0, mark = null, sent = 0, started = 0;
+  const sha = await download(new URL(file.name, feed).href, part, (done, total) => {
+    const now = Date.now();
+    if (done < 0) { progress(win, { phase: 'verify', version }); if (win && !win.isDestroyed()) win.setProgressBar(2); return; }
+    if (!mark) { mark = { t: now, b: done }; started = now; }
+    else if (now - mark.t >= 500) { rate = rateStep(rate, done - mark.b, now - mark.t); mark = { t: now, b: done }; }
+    if (now - sent < 250 && !(total && done >= total)) return;
+    sent = now;
+    if (win && !win.isDestroyed()) win.setProgressBar(total ? done / total : 2);
+    progress(win, { phase: 'download', version, done, total, rate: now - started >= 1500 ? rate : 0 });
+  }, signal, Number(file.size) || 0);
+  if (win && !win.isDestroyed()) win.setProgressBar(-1);
   if (sha !== file.sha256) {
     await fsp.rm(part, { force: true });
     throw new Error(tr('Die geladene Datei ist beschädigt (Prüfsumme stimmt nicht). Bitte später erneut versuchen.'));
@@ -94,9 +124,14 @@ async function fetchUpdate(info, file, feed, win) {
   return target;
 }
 
-function status(win, text) {
-  if (win && !win.isDestroyed()) win.webContents.send('update:status', text);
+/** Zustand an die Anzeige im Hauptfenster: { phase: connect|download|verify|done|cancel|error, version, done, total, rate }. */
+function progress(win, msg) {
+  if (win && !win.isDestroyed()) win.webContents.send('update:progress', msg);
 }
+
+let abort = null;
+/** Laden abbrechen (Knopf in der Anzeige). Der geladene Teil bleibt liegen, beim nächsten Mal geht es dort weiter. */
+export function cancelUpdate() { abort?.abort(); }
 
 /** Pfad des laufenden .app-Bundles (…/Projection Studio.app). */
 function macBundle() {
@@ -275,9 +310,12 @@ export async function checkForUpdates(win, manual = false) {
     if (ask.response === 2) { await saveUpdateSettings({ skip: info.version }); return; }
     if (ask.response !== 0) return;
 
-    const target = await fetchUpdate(info, file, feed, win);
+    loading = true;
+    abort = new AbortController();
+    const target = await fetchUpdate(info, file, feed, win, abort.signal);
+    abort = null;
     log(`Geladen und geprüft: ${target}`);
-    status(win, tr('Update geladen'));
+    progress(win, { phase: 'done', version: info.version });
     const go = await box(win, {
       type: 'info',
       message: `${tr('Projection Studio')} ${info.version} ${tr('ist bereit.')}`,
@@ -290,9 +328,16 @@ export async function checkForUpdates(win, manual = false) {
     if (platform === 'mac') await installMac(target, win);
     else await installWin(target, win);
   } catch (e) {
+    if (win && !win.isDestroyed()) win.setProgressBar(-1);
+    if (abort?.signal.aborted) {
+      log('Laden abgebrochen');
+      progress(win, { phase: 'cancel' });
+      return;
+    }
     log(`Fehler: ${e.message || e}`);
-    win?.setProgressBar?.(-1);
-    if (manual) {
+    if (loading) progress(win, { phase: 'error' });
+    // Nach „Update installieren“ wartet man auf das Ergebnis: Fehler dann immer melden, auch beim Start-Check.
+    if (manual || loading) {
       const r = await box(win, {
         type: 'warning',
         message: tr('Update nicht möglich'),
@@ -306,5 +351,7 @@ export async function checkForUpdates(win, manual = false) {
     }
   } finally {
     busy = false;
+    loading = false;
+    abort = null;
   }
 }
