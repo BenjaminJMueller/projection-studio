@@ -840,7 +840,7 @@ const EN = {
   'Passung: wie gut die Messung in sich passt. Ob das Bild im Raum sitzt, zeigen nur Punkte von Hand. {0} Punkte verwendet, {1} Ausreißer verworfen.': 'Fit: how well the measurement fits in itself. Only points by hand show whether the image sits right in the room. {0} points used, {1} outliers discarded.',
   'Abweichung der Kamera-Lösung an den Punkten von Hand. Nur sie zeigen, ob das Bild im Raum sitzt. Grob gesetzte Punkte weichen immer etwas ab.': 'Deviation of the camera solution at the points by hand. Only they show whether the image sits right in the room. Roughly placed points always deviate a little.',
   'Punkte von Hand behalten': 'Keep hand-set points',
-  'Aus: Unpassende Punkte werden abgewählt, richtig bei grob gesetzten. Ein: Alle bleiben und zählen stärker als die Kamera, richtig bei genau gesetzten.': 'Off: points that do not fit are deselected, right for roughly placed ones. On: all stay and count more than the camera, right for precisely placed ones.',
+  'Aus: Unpassende Punkte werden abgewählt, die übrigen dienen nur zur Kontrolle, richtig bei grob gesetzten. Ein: Alle bleiben und zählen stärker als die Kamera, richtig bei genau gesetzten.': 'Off: points that do not fit are deselected, the rest only serve as a check, right for roughly placed ones. On: all stay and count more than the camera, right for precisely placed ones.',
 };
 
 // Muster mit Namen statt Zahlen

@@ -11,7 +11,7 @@
 //
 // Gesamtausgleich (globalAdjust): alle kalibrierten Projektoren und alle Kamera-Standorte gemeinsam.
 
-import { solveProjector, pixelRay, cameraCenter, projectPoint, imageCoverage } from './solver.js';
+import { solveProjector, pixelRay, cameraCenter, projectPoint, imageCoverage, visibleImageRect } from './solver.js';
 import { sub3, cross3, dot3, add3, scale3, rodrigues, rodriguesInv, solveSPD } from './linalg.js';
 
 // ---------------------------------------------------------------- Strahl ↔ Modell (BVH)
@@ -131,11 +131,20 @@ export function surfacePoint(sol, u, v, intersect, minCos = 0.12) {
 
 /**
  * Solver mit Ausreißer-Entfernung: lösen, Punkte mit großem Fehler weglassen, neu lösen.
+ * Die Rückgabe ist immer die Lösung ohne die verworfenen Punkte (nach dem letzten Weglassen wird noch einmal gelöst).
+ * guess: gute Näherung (z. B. aus dem gemeinsamen Lösen). Grobe Fehltreffer (Kamerastrahl knapp an einer Kante
+ * vorbei, hunderte Pixel daneben) fallen damit schon vor dem ersten Lösen weg; sonst ziehen wenige davon alles mit.
  * opts wie solveProjector. Rückgabe zusätzlich { used, dropped }.
  */
-export function robustSolve(opts, { maxIter = 3, minErr = 3 } = {}) {
+export function robustSolve(opts, { maxIter = 8, minErr = 3, guess = null } = {}) {
   let pts = opts.points;
   let res = null;
+  if (guess) {
+    const e = pts.map((p) => { const q = projectPoint(guess, p.world); return q.z > 0 ? Math.hypot(q.u - p.image[0], q.v - p.image[1]) : Infinity; });
+    const lim = Math.max(25, 6 * [...e].sort((a, b) => a - b)[Math.floor(e.length / 2)]);
+    const near = pts.filter((_, i) => e[i] <= lim);
+    if (near.length >= 12) pts = near;
+  }
   for (let it = 0; it < maxIter; it++) {
     res = solveProjector({ ...opts, points: pts });
     if (!res.ok) return { ...res, used: pts.length, dropped: opts.points.length - pts.length };
@@ -147,7 +156,7 @@ export function robustSolve(opts, { maxIter = 3, minErr = 3 } = {}) {
     const med = sorted[Math.floor(sorted.length / 2)];
     const lim = Math.max(minErr, 3.5 * med);
     const keep = pts.filter((_, i) => errs[i] <= lim);
-    if (keep.length === pts.length || keep.length < 6) break;
+    if (keep.length === pts.length || keep.length < 6 || it === maxIter - 1) break;
     pts = keep;
     opts = { ...opts, previous: res.solution };
   }
@@ -265,7 +274,35 @@ const GP = 5, GI = [0, 1, 2, 3, 4];
 const K1_SIGMA = 0.2, K2_SIGMA = 0.2;
 /** Lohnt sich die Verzeichnung? Deutlich kleinerer Kamera-Fehler bei etwa gleich vielen Zellen, oder gleicher Fehler mit deutlich mehr Zellen. */
 const betterFit = (a, b) => (a.rms < 0.85 * b.rms && a.n >= 0.9 * b.n) || (a.rms <= b.rms && a.n > 1.05 * b.n);
+/** Projektor-Objektiv: eine einzige Unbekannte für alle baugleichen Projektoren, da genügt eine kleinere Verbesserung. */
+const lensFit = (a, b) => a.n >= 200 && a.rms < 0.95 * b.rms && a.n >= 0.9 * b.n;
 const HUBER = 3; // Kamerapixel: größere Abweichungen zählen nur noch linear (Reflexionen, Kanten)
+
+// Verzeichnung des Projektor-Objektivs, nur als Hilfsgröße beim gemeinsamen Lösen: Schon 0,3 % am Bildrand
+// verteilen sich sonst auf Projektor- und Kameralagen (gemeldet 0,6 px, im Raum 4–5 px). Der Strahl zum Pixel
+// (u, v) wird um 1 + pk·r² gestreckt (r in Brennweiten ab der optischen Achse). Die Lösung selbst bleibt eine
+// Lochkamera, deshalb ändert sich an Ausgabe, Überblendung und Export nichts.
+const PK_SIGMA = 0.02;
+export function projectorRay(P, u, v) {
+  if (!P.pk) return pixelRay(P, u, v);
+  const a = u - P.cx, b = v - P.cy, s = 1 + P.pk * ((a * a + b * b) / (P.f * P.f));
+  return pixelRay(P, P.cx + a * s, P.cy + b * s);
+}
+
+/**
+ * Punktpaare aus einer gemeinsam gelösten Lage mit Verzeichnung pk, gleichmäßig über das ganze Bild. Daraus
+ * entsteht die Lochkamera, die im ganzen Bild am besten passt. Aus den gemessenen Zellen allein passte sie nur
+ * dort, wo die Kamera viel gesehen hat, und läge in den übrigen Ecken um mehrere Pixel daneben.
+ */
+export function lensPoints(P, pk, W, H, intersect, visible, nx = 26, ny = 15) {
+  const [u0, v0, u1, v1] = visibleImageRect(W, H, visible); // Nativ/Zoom: nur der sichtbare Teil des Signals
+  const L = { ...P, pk }, C = cameraCenter(P.R, P.t), out = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const u = u0 + ((i + 0.5) / nx) * (u1 - u0), v = v0 + ((j + 0.5) / ny) * (v1 - v0), hit = intersect(C, projectorRay(L, u, v));
+    if (hit && hit.cos >= 0.12) out.push({ world: hit.point, image: [u, v] });
+  }
+  return out;
+}
 
 /**
  * Projektor und Kamera-Standorte gemeinsam lösen, ohne Bezug auf andere Projektoren.
@@ -305,7 +342,7 @@ export function jointSolve(o, intersect) {
     let cur = null;
     for (let n = stepwise ? 1 : order.length; n <= order.length; n++) {
       const sub = order.slice(0, n).map((i) => o.sessions[i]);
-      cur = jointOnce({ ...o, start: cur ? cur.projector : st, sessions: sub }, intersect, cur ? cur.cameras : null);
+      cur = jointOnce({ ...o, projectorDistortion: false, start: cur ? cur.projector : st, sessions: sub }, intersect, cur ? cur.cameras : null);
       if (!cur.ok) break;
     }
     if (!cur.ok) { lastError = cur; continue; }
@@ -316,6 +353,11 @@ export function jointSolve(o, intersect) {
     if (!best || score < best.score) best = { ...cur, score };
   }
   if (!best) return lastError || { ok: false, message: 'Keine Lösung gefunden.' };
+  // Mit der besten Lage noch einmal, jetzt mit Verzeichnung des Projektor-Objektivs
+  if (o.projectorDistortion !== false) {
+    const r = jointOnce({ ...o, start: best.projector, sessions: order.map((i) => o.sessions[i]), projectorDistortion: true }, intersect, best.cameras);
+    if (r.ok && r.distortion) best = { ...best, ...r };
+  }
   // zurück in die Reihenfolge der Standorte
   const back = new Array(order.length);
   order.forEach((i, k) => { back[i] = k; });
@@ -339,7 +381,7 @@ function jointOnce(o, intersect, camInit = null) {
     cams.push(c.solution);
   }
   const NG = groups.length, K = o.sessions.length;
-  const oG = 9, oC = 9 + GP * NG, N = oC + 6 * K;
+  const oG = 9, oC = 9 + GP * NG, oL = oC + 6 * K, N = oL + 1;
   const x = new Float64Array(N);
   x.set([...rodriguesInv(start.R), ...start.t, start.f, start.cx, start.cy], 0);
   const gFirst = new Array(NG).fill(-1);
@@ -352,6 +394,7 @@ function jointOnce(o, intersect, camInit = null) {
   // Vorwissen Projektor: Achslage wie im Solver (Montage normal/über Kopf nach Startwert)
   const cyMu = lens.cyFlip && Math.abs(start.cy - (1 - lens.cyFrac) * H) < Math.abs(start.cy - lens.cyFrac * H) ? (1 - lens.cyFrac) * H : lens.cyFrac * H;
   const priors = [
+    [oL, 0, PK_SIGMA],
     [6, lens.throwNominal * W, lens.throwSigma * W], [7, lens.cxFrac * W, lens.cxSigmaFrac * W], [8, cyMu, lens.cySigmaFrac * H],
   ];
   groups.forEach((g, i) => priors.push([oG + GP * i, cl.throwNominal * g.w, cl.throwSigma * g.w], [oG + GP * i + 1, cl.cxFrac * g.w, cl.cxSigmaFrac * g.w], [oG + GP * i + 2, cl.cyFrac * g.h, cl.cySigmaFrac * g.h], [oG + GP * i + 3, 0, K1_SIGMA], [oG + GP * i + 4, 0, K2_SIGMA]));
@@ -359,8 +402,8 @@ function jointOnce(o, intersect, camInit = null) {
   const manual = (o.manual || []).filter((m) => m.world && m.image && m.enabled !== false);
   const mw = 1 / (o.manualSigma || 80);
 
-  let cells = o.sessions.map((s) => s.cells), kFree = false;
-  const proj = (x) => ({ R: rodrigues([x[0], x[1], x[2]]), t: [x[3], x[4], x[5]], f: x[6], cx: x[7], cy: x[8], mirror });
+  let cells = o.sessions.map((s) => s.cells), kFree = false, pFree = false;
+  const proj = (x) => ({ R: rodrigues([x[0], x[1], x[2]]), t: [x[3], x[4], x[5]], f: x[6], cx: x[7], cy: x[8], mirror, pk: x[oL] });
   const cam = (x, k) => {
     const g = oG + GP * sessG[k], c = oC + 6 * k;
     return { R: rodrigues([x[c], x[c + 1], x[c + 2]]), t: [x[c + 3], x[c + 4], x[c + 5]], f: x[g], cx: x[g + 1], cy: x[g + 2], k1: x[g + 3], k2: x[g + 4], mirror: false };
@@ -368,7 +411,7 @@ function jointOnce(o, intersect, camInit = null) {
   // Treffer der Projektorstrahlen hängen nur vom Projektor ab: für Kamera-Ableitungen wiederverwenden
   const hitsFor = (P) => {
     const C = cameraCenter(P.R, P.t);
-    return cells.map((cs) => cs.map((c) => intersect(C, pixelRay(P, c.u, c.v))?.point || null));
+    return cells.map((cs) => cs.map((c) => intersect(C, projectorRay(P, c.u, c.v))?.point || null));
   };
   const nRes = () => cells.reduce((s, cs) => s + 2 * cs.length, 0) + 2 * manual.length + priors.length;
   const residuals = (x, hits, out) => {
@@ -398,9 +441,10 @@ function jointOnce(o, intersect, camInit = null) {
     for (let it = 0; it < maxIter; it++) {
       for (let j = 0; j < N; j++) {
         if (!kFree && j >= oG && j < oC && (j - oG) % GP >= 3) { J.fill(0, j * M, (j + 1) * M); continue; } // k1/k2 festgehalten
+        if (!pFree && j === oL) { J.fill(0, j * M, (j + 1) * M); continue; }
         const h = 1e-6 * Math.max(1, Math.abs(x[j])), keep = x[j];
         x[j] = keep + h;
-        residuals(x, j < 9 ? hitsFor(proj(x)) : hits, r1);
+        residuals(x, j < 9 || j === oL ? hitsFor(proj(x)) : hits, r1);
         x[j] = keep;
         for (let i = 0; i < M; i++) J[j * M + i] = (r1[i] - r[i]) / h;
       }
@@ -468,8 +512,16 @@ function jointOnce(o, intersect, camInit = null) {
     kFree = true; cells = allCells;
     const h2 = rounds(), f2 = h2 ? fit(h2) : null;
     if (f2 && betterFit(f2, base)) hits = h2;
-    else { x.set(base.x); cells = base.cells; hits = base.hits; }
-    kFree = false;
+    else { kFree = false; x.set(base.x); cells = base.cells; hits = base.hits; }
+    // Dasselbe für das Projektor-Objektiv (nur in der Schlussrunde, siehe jointSolve)
+    if (o.projectorDistortion) {
+      const base = { x: x.slice(), cells, hits, ...fit(hits) };
+      pFree = true; cells = allCells;
+      const h3 = rounds(), f3 = h3 ? fit(h3) : null;
+      if (f3 && lensFit(f3, base)) hits = h3;
+      else { x.set(base.x); cells = base.cells; hits = base.hits; }
+    }
+    kFree = false; pFree = false;
   }
   let se = 0, n = 0;
   const cameras = o.sessions.map((s, k) => {
@@ -479,9 +531,10 @@ function jointOnce(o, intersect, camInit = null) {
     se += sk; n += nk;
     return { ...C, width: s.camW, height: s.camH, center: cameraCenter(C.R, C.t), rms: Math.sqrt(sk / Math.max(1, nk)), used: nk };
   });
-  const P = proj(x);
+  const P = proj(x), distortion = P.pk;
+  delete P.pk;
   return {
-    ok: true, projector: { ...P, width: W, height: H, center: cameraCenter(P.R, P.t) }, cameras,
+    ok: true, distortion, projector: { ...P, width: W, height: H, center: cameraCenter(P.R, P.t) }, cameras,
     camRms: Math.sqrt(se / Math.max(1, n)), used: n, dropped: total - n, cells, ms: Date.now() - t0,
   };
 }
@@ -493,9 +546,10 @@ function jointOnce(o, intersect, camInit = null) {
 export function selfCalibrate(o, intersect) {
   const j = jointSolve(o, intersect);
   if (!j.ok) return j;
-  const points = j.cells.flatMap((cs, k) => projectorPoints(cs, j.cameras[k], intersect));
-  const res = robustSolve({ points, width: o.width, height: o.height, lens: o.lens, mountMode: o.mountMode, previous: j.projector, pixelSigma: 1, allowMirror: o.allowMirror });
-  return { ...res, joint: { camRms: j.camRms, cameras: j.cameras.map((c) => ({ rms: c.rms, used: c.used, center: c.center })), ms: j.ms } };
+  const points = j.distortion ? lensPoints(j.projector, j.distortion, o.width, o.height, intersect, o.lens.visible) : j.cells.flatMap((cs, k) => projectorPoints(cs, j.cameras[k], intersect));
+  const res = robustSolve({ points, width: o.width, height: o.height, lens: o.lens, mountMode: o.mountMode, previous: j.projector, pixelSigma: 1, allowMirror: o.allowMirror }, { guess: j.projector });
+  const measured = j.distortion ? j.cells.flat().map((c) => [c.u, c.v]) : null;
+  return { ...res, measured, distortion: j.distortion, joint: { camRms: j.camRms, cameras: j.cameras.map((c) => ({ rms: c.rms, used: c.used, center: c.center })), ms: j.ms } };
 }
 
 // ---------------------------------------------------------------- Gesamtausgleich
@@ -558,7 +612,9 @@ export function globalAdjust(o, intersect, step = () => {}) {
     camStart.push(c.solution);
   }
   const NP = P.length, NG = groups.length;
-  const oG = 9 * NP, oC = oG + GP * NG, N = oC + 6 * K;
+  // Projektoren mit gleichem Objektiv teilen sich eine Verzeichnung
+  const lensIds = [...new Set(P.map((p) => p.lens.id ?? ''))], lensOf = P.map((p) => lensIds.indexOf(p.lens.id ?? '')), NL = lensIds.length;
+  const oG = 9 * NP, oC = oG + GP * NG, oL = oC + 6 * K, N = oL + NL;
   const x = new Float64Array(N);
   P.forEach((p, i) => x.set([...rodriguesInv(p.start.R), ...p.start.t, p.start.f, p.start.cx, p.start.cy], 9 * i));
   const gSet = new Set();
@@ -571,15 +627,15 @@ export function globalAdjust(o, intersect, step = () => {}) {
   let blocks = [];
   o.sessions.forEach((s, k) => s.views.forEach((v) => { if (pIndex.has(v.id) && v.cells.length) blocks.push({ k, j: pIndex.get(v.id), cells: v.cells }); }));
   const mirror = P.map((p) => !!p.start.mirror);
-  const projOf = (x, j) => ({ R: rodrigues([x[9 * j], x[9 * j + 1], x[9 * j + 2]]), t: [x[9 * j + 3], x[9 * j + 4], x[9 * j + 5]], f: x[9 * j + 6], cx: x[9 * j + 7], cy: x[9 * j + 8], mirror: mirror[j] });
+  const projOf = (x, j) => ({ R: rodrigues([x[9 * j], x[9 * j + 1], x[9 * j + 2]]), t: [x[9 * j + 3], x[9 * j + 4], x[9 * j + 5]], f: x[9 * j + 6], cx: x[9 * j + 7], cy: x[9 * j + 8], mirror: mirror[j], pk: x[oL + lensOf[j]] });
   const camOf = (x, k) => {
     const g = oG + GP * sessG[k], c = oC + 6 * k;
     return { R: rodrigues([x[c], x[c + 1], x[c + 2]]), t: [x[c + 3], x[c + 4], x[c + 5]], f: x[g], cx: x[g + 1], cy: x[g + 2], k1: x[g + 3], k2: x[g + 4], mirror: false };
   };
   // Parameter, von denen ein Block abhängt (9 Projektor, 5 Kamera innen, 6 Kamera-Lage)
-  let kFree = false;
-  const blockParams = (b) => [...Array.from({ length: 9 }, (_, a) => 9 * b.j + a), ...(kFree ? GI : GI.slice(0, 3)).map((a) => oG + GP * sessG[b.k] + a), ...Array.from({ length: 6 }, (_, a) => oC + 6 * b.k + a)];
-  const hitsOf = (Pj, cells) => { const C = cameraCenter(Pj.R, Pj.t); return cells.map((c) => intersect(C, pixelRay(Pj, c.u, c.v))?.point || null); };
+  let kFree = false, pFree = false;
+  const blockParams = (b) => [...Array.from({ length: 9 }, (_, a) => 9 * b.j + a), ...(kFree ? GI : GI.slice(0, 3)).map((a) => oG + GP * sessG[b.k] + a), ...Array.from({ length: 6 }, (_, a) => oC + 6 * b.k + a), ...(pFree ? [oL + lensOf[b.j]] : [])];
+  const hitsOf = (Pj, cells) => { const C = cameraCenter(Pj.R, Pj.t); return cells.map((c) => intersect(C, projectorRay(Pj, c.u, c.v))?.point || null); };
   const blockRes = (Cam, hits, cells, out, off) => {
     for (let i = 0; i < cells.length; i++) {
       const X = hits[i];
@@ -609,9 +665,10 @@ export function globalAdjust(o, intersect, step = () => {}) {
       r.push({ g: i, v: (x[b] - cl.throwNominal * g.w) / (cl.throwSigma * g.w) }, { g: i, v: (x[b + 1] - cl.cxFrac * g.w) / (cl.cxSigmaFrac * g.w) }, { g: i, v: (x[b + 2] - cl.cyFrac * g.h) / (cl.cySigmaFrac * g.h) },
         { g: i, v: x[b + 3] / K1_SIGMA }, { g: i, v: x[b + 4] / K2_SIGMA });
     });
+    for (let l = 0; l < NL; l++) r.push({ l, v: x[oL + l] / PK_SIGMA });
     return r;
   };
-  const extraParams = (e) => (e.j !== undefined ? Array.from({ length: 9 }, (_, a) => 9 * e.j + a) : (kFree ? GI : GI.slice(0, 3)).map((a) => oG + GP * e.g + a));
+  const extraParams = (e) => (e.l !== undefined ? (pFree ? [oL + e.l] : []) : e.j !== undefined ? Array.from({ length: 9 }, (_, a) => 9 * e.j + a) : (kFree ? GI : GI.slice(0, 3)).map((a) => oG + GP * e.g + a));
 
   const evalAll = (x) => {
     const hits = blocks.map((b) => hitsOf(projOf(x, b.j), b.cells));
@@ -649,7 +706,7 @@ export function globalAdjust(o, intersect, step = () => {}) {
         for (let a = 0; a < params.length; a++) {
           const pj = params[a], h = 1e-6 * Math.max(1, Math.abs(x[pj])), keep = x[pj];
           x[pj] = keep + h;
-          const hits = a < 9 ? hitsOf(projOf(x, b.j), b.cells) : cur.hits[bi];
+          const hits = a < 9 || pj >= oL ? hitsOf(projOf(x, b.j), b.cells) : cur.hits[bi];
           const r1 = new Float64Array(r0.length);
           blockRes(camOf(x, b.k), hits, b.cells, r1, 0);
           x[pj] = keep;
@@ -660,7 +717,7 @@ export function globalAdjust(o, intersect, step = () => {}) {
       });
       // Zusatzterme (wenige, je Projektor oder Gruppe)
       const keys = new Map();
-      cur.ex.forEach((e, i) => { const key = e.j !== undefined ? `p${e.j}` : `g${e.g}`; if (!keys.has(key)) keys.set(key, { e, idx: [] }); keys.get(key).idx.push(i); });
+      cur.ex.forEach((e, i) => { const key = e.l !== undefined ? `l${e.l}` : e.j !== undefined ? `p${e.j}` : `g${e.g}`; if (!keys.has(key)) keys.set(key, { e, idx: [] }); keys.get(key).idx.push(i); });
       for (const { e, idx } of keys.values()) {
         const params = extraParams(e), r0 = Float64Array.from(idx.map((i) => cur.ex[i].v)), cols = [];
         for (const pj of params) {
@@ -760,7 +817,14 @@ export function globalAdjust(o, intersect, step = () => {}) {
     kFree = true; blocks = allBlocks;
     cur = lm(30);
     if (!(rounds() && betterFit(fit(), base))) { kFree = false; x.set(base.x); blocks = base.blocks; cur = base.cur; }
-    kFree = false;
+    // Dasselbe für das Projektor-Objektiv
+    if (o.projectorDistortion !== false) {
+      const base = { x: x.slice(), blocks, cur, ...fit() };
+      pFree = true; blocks = allBlocks;
+      cur = lm(30);
+      if (!(rounds() && lensFit(fit(), base))) { x.set(base.x); blocks = base.blocks; cur = base.cur; }
+    }
+    kFree = false; pFree = false;
   }
   // Ergebnis
   let se = 0, n = 0;
@@ -771,8 +835,8 @@ export function globalAdjust(o, intersect, step = () => {}) {
   });
   const cameras = o.sessions.map((s, k) => { const C = camOf(x, k); return { ...C, width: s.camW, height: s.camH, center: cameraCenter(C.R, C.t), rms: Math.sqrt(camStats[k].se / Math.max(1, camStats[k].n)), used: camStats[k].n }; });
   const projectors = {};
-  P.forEach((p, j) => { const Pj = projOf(x, j); projectors[p.id] = { ...Pj, width: p.width, height: p.height, center: cameraCenter(Pj.R, Pj.t) }; });
-  return { ok: true, projectors, cameras, camRms: Math.sqrt(se / Math.max(1, n)), used: n, dropped: total - n, blocks: blocks.map((b) => ({ k: b.k, id: P[b.j].id, cells: b.cells })), ms: Date.now() - t0 };
+  P.forEach((p, j) => { const Pj = projOf(x, j); delete Pj.pk; projectors[p.id] = { ...Pj, width: p.width, height: p.height, center: cameraCenter(Pj.R, Pj.t) }; });
+  return { ok: true, projectors, distortion: Object.fromEntries(P.map((p, j) => [p.id, x[oL + lensOf[j]]])), cameras, camRms: Math.sqrt(se / Math.max(1, n)), used: n, dropped: total - n, blocks: blocks.map((b) => ({ k: b.k, id: P[b.j].id, cells: b.cells })), ms: Date.now() - t0 };
 }
 
 /** Mittlere Verschiebung im Projektorbild zwischen zwei Lösungen (an Punkten des Modells), in px. */
@@ -803,13 +867,14 @@ export function globalCalibrate(o, intersect, step = () => {}) {
     const start = g.projectors[p.id];
     if (!start) continue;
     step('result', i + 1, o.projectors.length);
-    const points = g.blocks.filter((b) => b.id === p.id).flatMap((b) => projectorPoints(b.cells, g.cameras[b.k], intersect));
-    const res = robustSolve({ points, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, previous: start, pixelSigma: 1, allowMirror: p.allowMirror });
+    const own = g.blocks.filter((b) => b.id === p.id), pk = g.distortion[p.id];
+    const points = pk ? lensPoints(start, pk, p.width, p.height, intersect, p.lens.visible) : own.flatMap((b) => projectorPoints(b.cells, g.cameras[b.k], intersect));
+    const res = robustSolve({ points, width: p.width, height: p.height, lens: p.lens, mountMode: p.mountMode, previous: start, pixelSigma: 1, allowMirror: p.allowMirror }, { guess: start });
     out[p.id] = res.ok
-      ? { ok: true, solution: res.solution, points: res.points, used: res.used, dropped: res.dropped, shift: imageShift(p.start, res.solution, intersect, p.width, p.height), report: coverageReport(res.points.map((x) => x.image), p.width, p.height) }
+      ? { ok: true, solution: res.solution, points: res.points, used: res.used, dropped: res.dropped, shift: imageShift(p.start, res.solution, intersect, p.width, p.height), report: coverageReport(pk ? own.flatMap((b) => b.cells.map((c) => [c.u, c.v])) : res.points.map((x) => x.image), p.width, p.height) }
       : { ok: false, message: res.message };
   }
-  return { ok: true, results: out, camRms: g.camRms, cameras: g.cameras.map((c) => ({ rms: c.rms, used: c.used, center: c.center })), ms: g.ms };
+  return { ok: true, results: out, distortion: g.distortion, camRms: g.camRms, cameras: g.cameras.map((c) => ({ rms: c.rms, used: c.used, center: c.center })), ms: g.ms };
 }
 
 export { sub3 };

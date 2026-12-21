@@ -2,7 +2,7 @@
 import { buildModel } from '../shared/scene.js';
 import { newProject, migrateProject, groupLabel, groupsOf, addProjector, addOutput, connectionOf, setConnection, MAX_PROJECTORS, MAX_VIDEO_OUTPUTS, QUADRANT_NAMES, LAYOUTS, layoutOf, cellCount, cellName, arrangeOutput, quadrantRect, assignCell, imageToScreen } from '../shared/project.js';
 import { LENS_PRESETS, PROJECTOR_DB, OFFSET_FORMATS, offsetToBelow, lensFor, nativeOf, IMAGE_MODES } from '../core/lenses.js';
-import { projectPoint, suggestNextImageRegion, manualWeight, visibleImageRect, clampToVisible } from '../core/solver.js';
+import { projectPoint, suggestNextImageRegion, pointWeights, visibleImageRect, clampToVisible } from '../core/solver.js';
 import { exportProjector } from '../core/export.js';
 import { planSolution, planFromSolution, rotatePlan, shownPose } from '../core/plan.js';
 import { View3D } from './view3d.js';
@@ -138,14 +138,15 @@ function runSolve(p) {
   solveQueued.delete(p.id);
   const seq = ++solveSeq;
   // Punkte von Hand neben Kamera-Punkten deutlich stärker (sonst ändern sie fast nichts)
-  const mw = manualWeight(p.points.filter((x) => x.enabled && x.world && x.image).length, p.autoPoints?.length || 0);
+  // (Startpunkte aus der Zeit vor der Messung dagegen kaum)
+  const mw = pointWeights(p.points, p.autoPoints?.length || 0);
   latestSeq[p.id] = seq;
   worker.postMessage({
     seq,
     projectorId: p.id,
     req: {
       points: [
-        ...p.points.filter((x) => x.world && x.image).map((x) => ({ id: x.id, world: x.world, image: x.image, enabled: x.enabled, weight: mw })),
+        ...p.points.map((x, i) => ({ id: x.id, world: x.world, image: x.image, enabled: x.enabled, weight: mw[i] })).filter((x) => x.world && x.image),
         ...(p.autoPoints || []).map((x, i) => ({ id: `K${i + 1}`, world: x.world, image: x.image, enabled: true, auto: true })),
       ],
       width: p.resolution[0],
@@ -207,6 +208,7 @@ const preview = new Preview($('#preview3d'), $('#preview2d'), {
 function setImage(pt, u, v, solveDelay = 0) {
   const p = active();
   pt.image = [clamp(u, 0, p.resolution[0]), clamp(v, 0, p.resolution[1])];
+  delete pt.coarse; // von Hand nachgesetzt: zählt wieder voll
   scheduleSolve(p, solveDelay);
   refresh(true);
 }
@@ -229,6 +231,7 @@ function onModelPick(world, snapped) {
   if (S.pendingRepick && activePoint()) {
     pushUndo();
     activePoint().world = world;
+    delete activePoint().coarse;
     S.pendingRepick = false;
     scheduleSolve(p);
     toast('3D-Position aktualisiert');
@@ -1387,7 +1390,7 @@ function renderCalibrate() {
       el('span', { class: 'pid' }, String(pt.id)),
       el('span', { class: 'nm' }, `Punkt ${pt.id}`, pt.snapped ? null : el('span', { class: 'sub' }, 'Nicht eingerastet')),
       el('span', { class: 'err' }, e != null && pt.enabled ? [e >= 3 ? el('i', { class: errClass(e) }) : null, `${nf(e)} px`] : ''),
-      el('input', { type: 'checkbox', 'aria-label': 'Punkt verwenden', 'data-tip': 'Punkt verwenden', checked: pt.enabled, onclick: (ev) => ev.stopPropagation(), onchange: (ev) => { pushUndo(); pt.enabled = ev.target.checked; scheduleSolve(p); markDirty(); refresh(); } }));
+      el('input', { type: 'checkbox', 'aria-label': 'Punkt verwenden', 'data-tip': 'Punkt verwenden', checked: pt.enabled, onclick: (ev) => ev.stopPropagation(), onchange: (ev) => { pushUndo(); pt.enabled = ev.target.checked; if (pt.enabled) delete pt.coarse; scheduleSolve(p); markDirty(); refresh(); } }));
   });
   const tabs = el('div', { class: 'seg fill', role: 'tablist', style: 'margin:4px 0 8px' },
     ...[['points', 'Punkte'], ['warp', 'Feinkorrektur']].map(([k, l]) => el('button', { class: S.calTab === k ? 'on' : '', role: 'tab', 'data-cal': k, onclick: () => { S.calTab = k; if (k === 'warp') ensureWarp(p); refresh(); } }, l)));

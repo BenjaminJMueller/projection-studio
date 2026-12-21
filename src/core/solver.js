@@ -550,3 +550,17 @@ export function manualWeight(nManual, nAuto) {
   if (!nManual || !nAuto) return 1;
   return Math.min(40, Math.max(1, Math.sqrt((2 * nAuto) / nManual)));
 }
+
+/** Gewicht der Startpunkte (coarse) neben Kamera-Punkten: sie zählen für den Kontrollfehler, ziehen aber kaum. */
+export const COARSE_WEIGHT = 0.25;
+
+/**
+ * Gewicht je Punkt von Hand. Startpunkte (coarse: true, beim Übernehmen einer Kamera-Messung markiert) sind
+ * nur grob geklickt. Mit vollem Gewicht verzogen schon ein bis fünf davon die Kamera-Lösung um 1–2 px und die
+ * Überlappungen um 2–3 px. Nach der Messung gesetzte, verschobene oder wieder eingeschaltete Punkte haben
+ * die Markierung nicht und zählen voll.
+ */
+export function pointWeights(points, nAuto) {
+  const full = manualWeight(points.filter((x) => x.enabled && x.world && x.image && !x.coarse).length, nAuto);
+  return points.map((x) => (x.coarse && nAuto ? COARSE_WEIGHT : full));
+}

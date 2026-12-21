@@ -5,8 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildRaycaster, selfCalibrate, solveCamera } from '../src/core/autocal.js';
-import { projectPoint, pixelRay, solveProjector, cameraCenter, manualWeight } from '../src/core/solver.js';
+import { buildRaycaster, selfCalibrate, solveCamera, globalCalibrate, projectorRay } from '../src/core/autocal.js';
+import { projectPoint, pixelRay, solveProjector, cameraCenter, manualWeight, pointWeights, COARSE_WEIGHT } from '../src/core/solver.js';
 import { getLensPreset } from '../src/core/lenses.js';
 
 const v = [], f = [];
@@ -123,4 +123,63 @@ test('Kontrollfehler nur von Hand: ehrlicher als der RMS bei wenigen Punkten, be
   assert.ok(s.check.rms > s.rms, 'Kontrollfehler liegt über der Passung');
   assert.ok(s.check.rms < 6);
   assert.equal(s.check.auto, 0);
+});
+
+test('Startpunkte verziehen die Kamera-Lösung nicht, nachgesetzte Punkte zählen weiter voll', () => {
+  const rnd = rng(11);
+  const auto = feats.filter((_, i) => i % 3 === 0).map((ft) => ({ world: ft.X, image: [ft.p[0] + rnd(), ft.p[1] + rnd()], enabled: true, auto: true }));
+  const hand = handPoints(SPOTS.slice(0, 4), 4); // wie grob geklickt, aber nah genug, um nicht abgewählt zu werden
+  const solve = (pts) => { const w = pointWeights(pts, auto.length); return trueError(solveProjector({ points: [...pts.map((x, i) => ({ ...x, weight: w[i] })), ...auto], width: W, height: H, lens, mountMode: 'auto' }).solution); };
+  const before = solve(hand), after = solve(hand.map((x) => ({ ...x, coarse: true })));
+  console.log(`4 Startpunkte neben ${auto.length} Kamera-Punkten: voll gewichtet ${before.toFixed(2)} px, als Startpunkte ${after.toFixed(2)} px`);
+  assert.ok(before > 0.8 && after < 0.3, `${before} → ${after}`);
+  // Gewichte: alte Projekte (ohne Markierung) unverändert, Startpunkte zählen beim vollen Gewicht nicht mit
+  assert.deepEqual(pointWeights(hand, 400), hand.map(() => manualWeight(4, 400)));
+  assert.deepEqual(pointWeights([{ ...hand[0], coarse: true }, hand[1]], 400), [COARSE_WEIGHT, manualWeight(1, 400)]);
+  assert.deepEqual(pointWeights(hand.map((x) => ({ ...x, coarse: true })), 0), [1, 1, 1, 1], 'ohne Kamera-Punkte zählen alle gleich');
+});
+
+test('Projektor-Objektiv mit Verzeichnung: Gesamtausgleich erkennt sie, ohne Verzeichnung ändert sich nichts', { timeout: 300000 }, () => {
+  const other = look([2, -2, -0.8], [2, 0.65, 2.2], [0, 0, -1], 0.498 * W, 955, 1.195 * H), T = { P1: truth, P4: other };
+  const fC = CW / (2 * Math.tan((67 * Math.PI) / 360));
+  const run = (pk, projectorDistortion) => {
+    const rnd = rng(5), gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += rnd(); return s * Math.SQRT2; };
+    const sessions = [[[3, -2, -2.4], [1.6, 2, -2.4]], [[0.8, -2, -1.2], [2.4, 2, -1.2]], [[2, -2, 0], [2, 2, -2.2]], [[2, -2.2, -3.6], [2, 2, -1.6]]].map(([pos, aim]) => {
+      const cam = look(pos, aim, [0, 0, 1], fC, CW / 2 + 6, CH / 2 - 4), Cc = cameraCenter(cam.R, cam.t);
+      const views = Object.entries(T).map(([id, t]) => {
+        const C = cameraCenter(t.R, t.t), cells = [];
+        for (let a = 0; a < 24; a++) for (let b = 0; b < 13; b++) {
+          const u = 40 + a * 80, vv = 40 + b * 80, X = intersect(C, projectorRay({ ...t, pk }, u, vv))?.point;
+          if (!X) continue;
+          const q = projectPoint(cam, X);
+          if (q.z <= 0 || q.u < 5 || q.v < 5 || q.u > CW - 5 || q.v > CH - 5) continue;
+          const d = sub(X, Cc), dist = Math.hypot(...d), h = intersect(Cc, d.map((x) => x / dist));
+          if (h && Math.abs(h.t - dist) < 2e-3) cells.push({ u, v: vv, x: q.u + 0.3 * gauss(), y: q.v + 0.3 * gauss() });
+        }
+        return { id, cells };
+      }).filter((x) => x.cells.length >= 12);
+      return { views, camW: CW, camH: CH, group: 'cam' };
+    });
+    const projectors = Object.entries(T).map(([id, t]) => ({ id, start: { ...t, center: cameraCenter(t.R, t.t) }, width: W, height: H, lens, mountMode: 'auto' }));
+    const res = globalCalibrate({ projectors, sessions, refine: false, projectorDistortion }, intersect);
+    assert.ok(res.ok, res.message);
+    // wahrer Fehler: Pixel (u, v) trifft wirklich X, die Lösung legt den Inhalt von X nach π(X)
+    const err = Object.fromEntries(Object.entries(T).map(([id, t]) => {
+      let se = 0, n = 0;
+      for (let u = 60; u < W; u += 120) for (let vv = 60; vv < H; vv += 120) {
+        const X = intersect(cameraCenter(t.R, t.t), projectorRay({ ...t, pk }, u, vv))?.point;
+        if (!X) continue;
+        const q = projectPoint(res.results[id].solution, X); se += (q.u - u) ** 2 + (q.v - vv) ** 2; n++;
+      }
+      return [id, Math.sqrt(se / n)];
+    }));
+    return { err, pk: res.distortion.P1, solution: res.results.P1.solution, camRms: res.camRms };
+  };
+  const old = run(0.005, false), now = run(0.005, true), none = run(0, true), none0 = run(0, false);
+  console.log(`0,5 % Verzeichnung: ohne Korrektur ${old.err.P1.toFixed(1)}/${old.err.P4.toFixed(1)} px, mit ${now.err.P1.toFixed(1)}/${now.err.P4.toFixed(1)} px, gefunden ${now.pk.toFixed(4)} · ohne Verzeichnung ${none.err.P1.toFixed(2)} px`);
+  assert.ok(Math.abs(now.pk - 0.005) < 0.0015, `pk ${now.pk}`);
+  for (const id of ['P1', 'P4']) assert.ok(now.err[id] < 3 && now.err[id] < 0.6 * old.err[id], `${id}: ${old.err[id]} → ${now.err[id]}`);
+  assert.equal(none.pk, 0);
+  assert.deepEqual(none.solution.R, none0.solution.R);
+  assert.equal(now.solution.pk, undefined, 'die Lösung bleibt eine Lochkamera');
 });
