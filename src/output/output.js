@@ -721,7 +721,7 @@ api.onStateUpdate(async (msg) => {
       st.blendKey = `${blendGPU.gKey}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.eref}|${blendGPU.mKey}`;
       const bk = blackKey(st.project.blend);
       // Die Anteile der Überblendung (Filter, Wände) verteilen die Anhebung: ihr Schlüssel gehört dazu
-      st.blackKey = bk && `${blendGPU.gKey}|${bk}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.bref}|${blendGPU.mKey}`;
+      st.blackKey = bk && `${blendGPU.gKey}|${bk}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.bref}|${blendGPU.mKey}|${blendGPU.wRev || 0}`;
     } else st.blackKey = '';
     syncVideo();
     draw();
