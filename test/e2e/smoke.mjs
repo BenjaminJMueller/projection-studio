@@ -265,6 +265,28 @@ const blendUrl = await win.evaluate(() => window.__app.computeBlend().P1.canvas.
   if (r.outside > 2 || r.inside < 40) errors.push(`error: Maske im Bildmodus Nativ falsch (außen max ${r.outside}, innen Ø ${r.inside.toFixed(0)})`);
 }
 fs.writeFileSync(path.join(outDir, '05-maske-P1.png'), Buffer.from(blendUrl.split(',')[1], 'base64'));
+// Praxistest: schwarze Strichel entlang der Modellkanten (schmale steile Flächen, die der Flächenfilter
+// ausblendet und die ein Projektor fast von der Kante sieht). Dunkle Pixel mitten in hellen zählen.
+{
+  const dash = await win.evaluate(() => {
+    const m = window.__app.computeBlend();
+    let worst = 0;
+    for (const { canvas: c } of Object.values(m)) {
+      const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data;
+      let n = 0;
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        if (d[(y * W + x) * 4] > 60) continue;
+        let hi = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && d[((y + dy) * W + x + dx) * 4] > 150) hi++;
+        if (hi >= 5) n++;
+      }
+      worst = Math.max(worst, n);
+    }
+    return worst;
+  });
+  console.log('Überblendmaske, schwarze Strichel (Pixel, schlechtester Projektor):', dash);
+  if (dash > 80) errors.push(`error: Überblendmaske hat schwarze Strichel an Modellkanten (${dash} Pixel)`);
+}
 
 // Ausgabefenster (HDMI A) auf dem einzigen Bildschirm öffnen
 await win.evaluate(async () => {

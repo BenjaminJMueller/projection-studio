@@ -67,3 +67,11 @@ test('Gemalte Maske: erst mit Pinselstrich aktiv, Radierer allein zählt nicht, 
   assert.equal(maskActive({ points: [[0, 0], [1, 0], [1, 1]], closed: false }), false);
   assert.equal(maskActive({ points: [[0, 0], [1, 0], [1, 1]], closed: true }), true);
 });
+
+import { fillSpan, FILL_MAX } from '../src/shared/blendgpu.js';
+
+test('Überblendung: schmale ausgefilterte Streifen werden gefüllt, Breite folgt der Maskengröße', () => {
+  assert.equal(fillSpan(1920), FILL_MAX + 1);
+  assert.equal(fillSpan(960), Math.round(FILL_MAX / 2) + 1);
+  assert.equal(fillSpan(240), 3, 'auch kleine Vorschauen füllen 1–2 Pixel breite Strichel');
+});

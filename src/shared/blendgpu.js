@@ -156,12 +156,58 @@ function buildShader(n, atlas) {
         // Außerhalb des sichtbaren Teils zeigt der Projektor nichts: schwarz statt unverändert,
         // damit Vorschau und Export dort nichts vortäuschen.
         if (selfIn < 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        // Kein Projektor darf die Stelle bespielen (Flächenfilter): markieren (G = 0.5). Ist sie nur ein
+        // schmaler Streifen, etwa eine steile Fläche an einem Grat, die der Projektor fast von der Kante
+        // sieht, füllt FILL_SHADER sie aus der Umgebung. Sonst bliebe dort eine schwarze Strichellinie.
+        if (eSelf > 0.0 && wRaw <= 1e-5) { gl_FragColor = vec4(0.0, 0.5, 0.0, 1.0); return; }
         float o = pow(clamp(a * g, 0.0, 1.0), 1.0 / uGamma);
         o += uDither * (hash(gl_FragCoord.xy) - 0.5) / 255.0;
-        gl_FragColor = vec4(vec3(o), 1.0);
+        gl_FragColor = vec4(o, 1.0, 0.0, 1.0); // G = 1: gültiger Wert
       }`,
   };
 }
+
+// Zweiter Schritt der Maske: ausgefilterte Stellen (G = 0.5), die als schmaler Streifen zwischen
+// gültigen Werten liegen, bekommen den Wert der Nachbarn (linear über die schmalste Richtung).
+// Ein Streifen wird ganz oder gar nicht gefüllt (Kriterium ist seine Breite, nicht der Abstand zum Rand).
+// Breitere ausgefilterte Flächen (z. B. Seiten der Bögen) und der Hintergrund (G = 0) bleiben schwarz.
+// Höchstens FILL_MAX Pixel bei 1920 Pixel Bildbreite, bei kleineren Masken entsprechend weniger.
+export const FILL_MAX = 6;
+export const fillSpan = (width) => Math.max(2, Math.round((FILL_MAX * width) / 1920)) + 1;
+const FILL_SHADER = {
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: /* glsl */ `
+    varying vec2 vUv;
+    uniform sampler2D tRaw; uniform vec2 uPx; uniform float uSpan;
+    void main(){
+      vec4 c = texture2D(tRaw, vUv);
+      float o = c.r;
+      if (c.g > 0.25 && c.g < 0.75) {
+        o = 0.0;
+        float best = 1e9;
+        for (int k = 0; k < 4; k++) {
+          vec2 d = k == 0 ? vec2(1.0, 0.0) : k == 1 ? vec2(0.0, 1.0) : k == 2 ? vec2(1.0, 1.0) : vec2(1.0, -1.0);
+          float a = 0.0, b = 0.0, va = 0.0, vb = 0.0;
+          for (int s = 1; s < ${FILL_MAX + 1}; s++) {
+            if (float(s) >= uSpan) break;
+            if (a == 0.0) { vec4 q = texture2D(tRaw, vUv - d * uPx * float(s)); if (q.g > 0.75) { a = float(s); va = q.r; } }
+            if (b == 0.0) { vec4 q = texture2D(tRaw, vUv + d * uPx * float(s)); if (q.g > 0.75) { b = float(s); vb = q.r; } }
+          }
+          if (a > 0.0 && b > 0.0 && a + b <= uSpan && a + b < best) { best = a + b; o = (va * b + vb * a) / (a + b); }
+        }
+        // einzelne Reste (z. B. an Spitzen der Streifen): Mittel der gültigen direkten Nachbarn
+        if (best > 1e8) {
+          float sum = 0.0, cnt = 0.0;
+          for (int k = 0; k < 9; k++) {
+            vec4 q = texture2D(tRaw, vUv + vec2(float(k - 3 * (k / 3)) - 1.0, float(k / 3) - 1.0) * uPx);
+            if (q.g > 0.75) { sum += q.r; cnt += 1.0; }
+          }
+          if (cnt >= 5.0) o = sum / cnt;
+        }
+      }
+      gl_FragColor = vec4(vec3(o), 1.0);
+    }`,
+};
 
 /**
  * Überblendung für einen WebGL-Renderer. update(model, project) vor jedem Zeichnen aufrufen:
@@ -186,6 +232,8 @@ export class BlendGPU {
     // true: eigene Masken stecken schon in renderMask() (andere Projektoren übernehmen ausgeblendete Stellen).
     // Dann darf der Aufrufer sie nicht noch einmal aufmultiplizieren.
     this.masksInside = false;
+    this.raw = null; // Zwischenbild der Maske vor dem Füllen schmaler ausgefilterter Streifen
+    this.fill = null;
   }
 
   _wall(kind) { if (this.mesh) this.mesh.material = wallMaterial(this.mat, WALL[kind], this.model, this.hideWalls); }
@@ -378,11 +426,29 @@ export class BlendGPU {
     applySolutionToCamera(this.cam, this.projs[i].solution, this.near, this.far);
     const prevRT = r.getRenderTarget();
     const prevClear = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
-    r.setRenderTarget(target);
+    const W = target.width, H = target.height;
+    if (!this.raw) {
+      this.raw = new THREE.WebGLRenderTarget(W, H, { type: target.texture.type, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      this.raw.texture.colorSpace = THREE.NoColorSpace;
+    } else if (this.raw.width !== W || this.raw.height !== H) this.raw.setSize(W, H);
+    if (!this.fill) {
+      const mat = new THREE.ShaderMaterial({ ...FILL_SHADER, uniforms: { tRaw: { value: null }, uPx: { value: new THREE.Vector2() }, uSpan: { value: 3 } }, depthTest: false, depthWrite: false });
+      const sc = new THREE.Scene();
+      sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+      this.fill = { mat, scene: sc, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
+    }
+    r.setRenderTarget(this.raw);
     // außerhalb des Modells: kein Licht (schwarz)
     r.setClearColor(0x000000, 1);
     r.clear();
     r.render(this.scene, this.cam);
+    // schmale ausgefilterte Streifen füllen, Ergebnis als Graustufen ins Ziel
+    this.fill.mat.uniforms.tRaw.value = this.raw.texture;
+    this.fill.mat.uniforms.uPx.value.set(1 / W, 1 / H);
+    this.fill.mat.uniforms.uSpan.value = fillSpan(W);
+    r.setRenderTarget(target);
+    r.clear();
+    r.render(this.fill.scene, this.fill.cam);
     r.setRenderTarget(prevRT);
     r.setClearColor(prevClear, prevAlpha);
     return true;
@@ -395,7 +461,12 @@ export class BlendGPU {
     return wallMaterial(this.mat, WALL.viz, this.model, this.hideWalls);
   }
 
-  dispose() { this._dispose(); this.atlas?.tex.dispose(); this.atlas = null; }
+  dispose() {
+    this._dispose();
+    this.atlas?.tex.dispose(); this.atlas = null;
+    this.raw?.dispose(); this.raw = null;
+    if (this.fill) { this.fill.mat.dispose(); this.fill.scene.children[0].geometry.dispose(); this.fill = null; }
+  }
 }
 
 /** Maske als Graustufen-Canvas auslesen (für Vorschau und Export). */
