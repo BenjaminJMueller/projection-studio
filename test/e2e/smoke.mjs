@@ -476,7 +476,9 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
   else {
     const n0 = await win.evaluate(() => window.__app.S.project.projectors[0].points.length);
     await win.mouse.click(target.x, target.y);
-    await win.waitForTimeout(900);
+    // Die Maus springt 250 ms nach dem Klick; in der Test-VM (Software-Rendering) kann das deutlich länger dauern
+    for (const t0 = Date.now(); Date.now() - t0 < 5000;) { if (await app.evaluate(() => globalThis.__cur.length)) break; await win.waitForTimeout(100); }
+    await win.waitForTimeout(200);
     const r = await win.evaluate(() => { const { S } = window.__app; const p = S.project.projectors[0]; const pt = p.points.find((x) => x.id === S.activePointId); const d = S.displays.find((x) => x.id === S.project.outputs[0].displayId); return { n: p.points.length, image: pt?.image, bounds: d.bounds, q: p.quadrant }; });
     const cur = await app.evaluate(() => globalThis.__cur);
     const exp = { x: Math.round(r.bounds.x + (0.5 * (r.q % 2) + 0.5 * r.image[0] / 1920) * r.bounds.width), y: Math.round(r.bounds.y + (0.5 * Math.floor(r.q / 2) + 0.5 * r.image[1] / 1080) * r.bounds.height) };
@@ -938,7 +940,9 @@ console.log('Video läuft:', { t1: +t1.toFixed(2), t2: +t2.toFixed(2) });
   await win.waitForFunction(() => window.__app.S.project.playback.precise === true);
   await outWin.waitForTimeout(3000);
   const e0 = await drift();
-  const on0 = await active();
+  // läuft der Abgleich? In der Test-VM (~6 Bilder/s) kann ein einzelnes Bild länger als 500 ms dauern: bis zu 5 s nachsehen
+  let on0 = false;
+  for (const t0 = Date.now(); !on0 && Date.now() - t0 < 5000;) { on0 = await active(); if (!on0) await outWin.waitForTimeout(100); }
   await win.evaluate(() => { const { S, refresh } = window.__app; S.project.outputs.find((o) => o.id === 'A').delayMs = 100; refresh(); });
   await outWin.waitForTimeout(5000);
   const e1 = await drift();
