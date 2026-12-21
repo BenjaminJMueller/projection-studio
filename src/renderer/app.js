@@ -154,9 +154,13 @@ function runSolve(p) {
     },
   });
 }
+/** Erfüllt, sobald die nächste (aktuelle) Lösung dieses Projektors da ist. */
+const solveWaiters = {};
+const whenSolved = (p) => new Promise((resolve) => { (solveWaiters[p.id] ||= []).push(resolve); });
 worker.onmessage = (e) => {
   const { seq, projectorId, res } = e.data;
   if (latestSeq[projectorId] !== seq) return; // veraltet
+  for (const done of solveWaiters[projectorId]?.splice(0) || []) queueMicrotask(done);
   const p = S.project.projectors.find((x) => x.id === projectorId);
   if (!p) return;
   S.results[p.id] = { warnings: res.warnings || [], quality: res.quality, suggest: res.suggest, message: res.message };
@@ -2208,7 +2212,7 @@ function audioGroup() {
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
-const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
+const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, whenSolved, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
   viewPose: () => ({ position: view.camera.position.clone(), target: view.controls.target.clone() }) });
 function cameraGroup(p) {
   const n = p.autoPoints?.length || 0;
@@ -2222,7 +2226,7 @@ function cameraGroup(p) {
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch'), infoBtn('Kalibriert diesen Projektor mit Webcam und Testmustern.')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …'))),
       r('Gesamtausgleich', el('button', { class: 'btn', id: 'btnCamGlobal', disabled: !S.model || !S.project.projectors.some((x) => x.solution), onclick: () => camcal.openGlobal() }, 'Alle ausgleichen …'),
-        { tip: 'Misst an jedem Kamera-Standort alle Projektoren, die die Kamera sieht, und löst dann alle Projektoren gemeinsam. Überschneidungen passen danach genau zueinander. Grobe Lösungen von Hand reichen als Start.' })),
+        { tip: 'Misst an jedem Kamera-Standort alle Projektoren, die die Kamera sieht, und löst dann alle Projektoren gemeinsam. Überschneidungen passen danach genau zueinander. Grobe Lösungen von Hand reichen als Start. Im Fenster wählbar: Projektoren gleichzeitig messen und die Überlappungen gleich mitmessen.' })),
   ];
 }
 function tuningGroup() {

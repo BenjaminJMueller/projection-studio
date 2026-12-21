@@ -927,6 +927,69 @@ await win.screenshot({ path: path.join(outDir, '17-ueberlappung-1.png') });
   if ((await win.evaluate(() => window.__app.S.project.view.outputMode)) === 'overlap') errors.push('error: Prüfbild Überlappung geht nicht wieder aus');
 }
 
+// Gesamtausgleich „Gleichzeitig“ mit Überlappungen: die Kamera sieht mehrere Projektoren, die sich im Kamerabild
+// nicht berühren, messen zusammen; dieselben Aufnahmen ergeben Ausgleich und Feinkorrektur der Überlappungen.
+{
+  await win.evaluate(async (simUrl) => {
+    const { makeSimSource, withLatency } = await import(simUrl);
+    const { S, camcal, refresh } = window.__app;
+    const ps = S.project.projectors.slice(0, 4);
+    // zurück auf den groben Stand: nur die Punkte von Hand, keine Kamera-Punkte, keine Überlappungs-Korrektur
+    for (const p of ps) { p.points.forEach((x) => { x.enabled = true; }); p.autoPoints = []; p.autoCal = null; p.solution = null; if (p.warp) delete p.warp.fix; window.__app.scheduleSolve(p); }
+    const dist = (k) => (u, v) => [4 * Math.sin((u / 1920) * 4.1 + k) * Math.cos((v / 1080) * 2.3 - k), 3.5 * Math.cos((u / 1920) * 3.3 - 0.7 * k) * Math.sin((v / 1080) * 3.1 + k)];
+    // weiter weg und weitwinkliger: so sieht die Kamera drei bis vier Projektoren auf einmal
+    const src = makeSimSource(S.model, Object.fromEntries(ps.map((p, k) => [p.id, { solution: window.__truthAll[p.id], resolution: p.resolution, distort: dist(k + 1) }])), { hfov: 95, below: 3.2 });
+    window.__simAll = src;
+    window.__simAllFast = withLatency(src);
+    src.aimAt('P1', 'P2');
+    camcal.useSource(src);
+    S.activeId = 'P1';
+    refresh();
+  }, new URL('./simCamera.js', import.meta.url).href);
+  await win.waitForFunction(() => window.__app.S.project.projectors.slice(0, 4).every((p) => p.solution), null, { timeout: 30000 });
+  await win.click('[data-cal=points]');
+  const roughSim = await errAll();
+  await win.evaluate(() => window.__app.camcal.openGlobal());
+  await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
+  const before = await win.evaluate(() => ({ all: document.querySelector('#segCamAll button.on')?.textContent, ov: document.getElementById('swCamOverlap').checked }));
+  if (!/Nacheinander|One by one/.test(before.all) || before.ov) errors.push('error: Gesamtausgleich muss ohne eigene Wahl wie bisher messen ' + JSON.stringify(before));
+  await win.click('#segCamAll button:nth-child(2)');
+  await win.waitForTimeout(200);
+  if (!(await win.evaluate(() => document.getElementById('swCamOverlap').checked))) errors.push('error: „Gleichzeitig“ schaltet „Überlappungen mitmessen“ nicht ein');
+  await win.screenshot({ path: path.join(outDir, '18-gleichzeitig-1.png') });
+  const tSim = Date.now(), rounds = [];
+  for (const [k, pair] of [['P1', 'P2'], ['P3', 'P1']].entries()) {
+    if (k) { await win.evaluate((pr) => window.__simAll.aimAt(...pr), pair); await win.click('#btnCamAnother'); await win.waitForSelector('#btnCamMeasure:not([disabled])'); }
+    // ein Standort mit echter Strecke: „Schnell messen“ muss auch mit mehreren Projektoren zugleich laufen
+    if (k === 1) await win.evaluate(() => window.__app.camcal.useSource(window.__simAllFast));
+    await win.click('#btnCamMeasure');
+    if (!k) { await win.waitForFunction(() => window.__app.camcal.state.groups, null, { timeout: 60000 }); await win.screenshot({ path: path.join(outDir, '18-gleichzeitig-2-misst.png') }); }
+    await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
+    rounds.push(await win.evaluate(() => ({ g: window.__app.camcal.state.groups.map((r) => r.join('+')).join(' | '), mode: window.__app.camcal.state.lastMode })));
+  }
+  await win.waitForTimeout(300);
+  await win.screenshot({ path: path.join(outDir, '18-gleichzeitig-3-ergebnis.png') });
+  const simInfo = await win.evaluate(() => {
+    const res = window.__app.camcal.state.result;
+    return { ok: res?.ok, overlap: res?.overlap?.ok ? Object.fromEntries(Object.entries(res.overlap.results).map(([id, r]) => [id, r.ok ? [+r.before.rms.toFixed(2), +r.after.rms.toFixed(2)] : r.message])) : res?.overlap?.message };
+  });
+  await win.click('#btnCamApply');
+  await win.waitForFunction(() => document.getElementById('camSheet').classList.contains('hidden'), null, { timeout: 60000 }).catch(() => errors.push('error: „Gleichzeitig“ wurde nicht übernommen'));
+  await win.waitForTimeout(2500);
+  const afterSim = await errAll();
+  const fixes = await win.evaluate(() => Object.fromEntries(window.__app.S.project.projectors.slice(0, 4).filter((p) => p.warp?.fix).map((p) => [p.id, [p.warp.fix.before, p.warp.fix.after]])));
+  console.log('Gleichzeitig:', JSON.stringify(rounds), 'Fehler', JSON.stringify(roughSim), '→', JSON.stringify(afterSim), 'Überlappungen', JSON.stringify(simInfo.overlap), '→ übernommen', JSON.stringify(fixes), `${((Date.now() - tSim) / 1000).toFixed(1)} s`);
+  if (!rounds.some((r) => /\+/.test(r.g))) errors.push('error: „Gleichzeitig“ hat nie zwei Projektoren zusammen gemessen ' + JSON.stringify(rounds));
+  if (rounds[1].mode !== 'fast') errors.push('error: „Gleichzeitig“ mit Schnell messen lief nicht schnell ' + JSON.stringify(rounds));
+  // Geprüft wird der Ablauf. Genauigkeit: die Messpunkte sind dieselben wie beim Nacheinander-Messen
+  // (test/multicap.test.js); hier ist die Kamera weit weg und die Projektoren weichen vom Lochkamera-Modell ab.
+  const taken = await win.evaluate(() => window.__app.S.project.projectors.slice(0, 4).map((p) => p.autoPoints.length));
+  if (!simInfo.ok || !taken.every((n) => n > 30) || !Object.keys(afterSim).every((id) => afterSim[id] < roughSim[id])) errors.push('error: „Gleichzeitig“ Ausgleich ' + JSON.stringify({ taken, roughSim, afterSim }));
+  const fx = Object.values(fixes);
+  if (fx.length < 3 || !fx.every(([b, a]) => a < b)) errors.push('error: „Gleichzeitig“ Überlappungen ' + JSON.stringify({ simInfo, fixes }));
+  await win.evaluate(() => { localStorage.removeItem('kalib.allAtOnce'); localStorage.removeItem('kalib.withOverlap'); const a = window.__app; a.S.activeId = 'P1'; a.refresh(); });
+}
+
 // Videowiedergabe: Testvideo auf dem Modell, Zeit muss laufen
 await win.evaluate((f) => { window.__app.setVideo(f); }, path.join(root, 'test/fixtures/testvideo.mp4'));
 await win.waitForFunction(() => window.__app.S.videoInfo?.duration > 0, null, { timeout: 15000 });
