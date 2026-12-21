@@ -14,6 +14,7 @@ import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
 import { fileUrl, targetTime, playState, totalDuration, locate, startOf, seekState } from '../shared/playback.js';
 import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediainfo.js';
+import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
 import { createCamcal } from './camcal.js';
@@ -2965,7 +2966,37 @@ function applyLang(l) {
   broadcast();
 }
 api.onLangChanged((l) => applyLang(l));
-api.onUpdateStatus((text) => toast(text));
+api.onUpdateProgress((m) => showUpdateProgress(m));
+
+// Update-Fortschritt: kleine Karte unten rechts, bleibt bis zum Ende stehen (statt kurzer Einblendungen).
+// Der Hauptprozess meldet höchstens 4× pro Sekunde; hier wird nur geändert, was sich geändert hat.
+function showUpdateProgress(m) {
+  const box = $('#updatePanel');
+  if (!m || !['connect', 'download', 'verify'].includes(m.phase)) {
+    box.classList.remove('show');
+    if (m?.phase === 'cancel') toast('Update abgebrochen. Beim nächsten Mal geht es an dieser Stelle weiter.');
+    return;
+  }
+  if (!box.firstChild) {
+    box.append(
+      el('div', { class: 'upd-head' },
+        el('span', { class: 'upd-title' }), el('span', { class: 'upd-ver' }),
+        el('button', { class: 'icon-btn upd-x', type: 'button', 'data-tip': 'Laden abbrechen', 'aria-label': 'Laden abbrechen', onclick: () => api.updateCancel(), html: icon('close', 14) })),
+      el('div', { class: 'upd-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('i')),
+      el('div', { class: 'upd-detail' }));
+  }
+  const frac = m.phase === 'download' && m.total > 0 ? Math.min(1, m.done / m.total) : null;
+  const set = (sel, text) => { const e = box.querySelector(sel); if (e.textContent !== text) e.textContent = text; };
+  set('.upd-title', tr(m.phase === 'verify' ? 'Update wird geprüft' : 'Update wird geladen'));
+  set('.upd-ver', m.version || '');
+  set('.upd-detail', m.phase === 'download' ? tr(progressDetail(m)) : m.phase === 'connect' ? tr('Verbindung wird aufgebaut …') : tr('Prüfsumme wird kontrolliert …'));
+  const bar = box.querySelector('.upd-bar');
+  bar.classList.toggle('busy', frac == null);
+  bar.firstChild.style.width = frac == null ? '' : `${(frac * 100).toFixed(1)}%`;
+  if (frac == null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', String(Math.round(frac * 100)));
+  box.querySelector('.upd-x').disabled = m.phase === 'verify';
+  box.classList.add('show');
+}
 
 // Start: letzte Sitzung wiederherstellen, sonst Beispielmodell laden
 (async function start() {

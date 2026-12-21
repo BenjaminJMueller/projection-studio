@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import dgram from 'node:dgram';
 import { oscMessage } from '../core/osc.js';
 import { sendDmx } from './dmxOut.js';
-import { checkForUpdates, updatesEnabled } from './updater.js';
+import { checkForUpdates, updatesEnabled, cancelUpdate } from './updater.js';
 import { execFile, spawn } from 'node:child_process';
 import { tr, setLang, getLang, LANGS } from '../shared/i18n.js';
 import { macWarpScript, warpLanded } from './cursor.js';
@@ -441,6 +441,7 @@ ipcMain.on('output:event', (_e, msg) => {
   mainWin?.webContents.send('output:event', msg);
 });
 ipcMain.on('output:focusMain', () => mainWin?.focus());
+ipcMain.on('update:cancel', () => cancelUpdate());
 
 // Dateien
 ipcMain.handle('file:read', async (_e, p, encoding) => {

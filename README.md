@@ -227,7 +227,7 @@ Unter Windows meldet sich eventuell SmartScreen. Dann auf *Weitere Informationen
 
 ### Updates
 
-macOS: *Projection Studio → Nach Updates suchen …*, Windows: *Hilfe → Nach Updates suchen …*. Zusätzlich schaut die App beim Start nach, höchstens einmal am Tag, sonst gibt es keine Abfragen im Hintergrund. Gibt es eine neue Version, lädt die App sie auf Wunsch im Hintergrund, prüft die Prüfsumme und startet danach neu. Das Projekt bleibt erhalten. Unter macOS ist der Umweg über *Dennoch öffnen* dabei nicht noch einmal nötig. Die App muss dafür im Ordner *Programme* liegen und von dort gestartet werden. Die Versionsnummer steht im DMG-Fenster und im Dateinamen des DMG.
+macOS: *Projection Studio → Nach Updates suchen …*, Windows: *Hilfe → Nach Updates suchen …*. Zusätzlich schaut die App beim Start nach, höchstens einmal am Tag, sonst gibt es keine Abfragen im Hintergrund. Gibt es eine neue Version, lädt die App sie auf Wunsch im Hintergrund, prüft die Prüfsumme und startet danach neu. Unten rechts zeigt eine Karte den Fortschritt mit Größe, Geschwindigkeit und Restzeit; dort lässt sich das Laden auch abbrechen. Ein abgebrochener oder unterbrochener Download geht beim nächsten Mal an derselben Stelle weiter. Das Projekt bleibt erhalten. Unter macOS ist der Umweg über *Dennoch öffnen* dabei nicht noch einmal nötig. Die App muss dafür im Ordner *Programme* liegen und von dort gestartet werden. Die Versionsnummer steht im DMG-Fenster und im Dateinamen des DMG.
 
 Nach einem Update kann macOS noch einmal nach Kamera, Mikrofon und lokalem Netzwerk fragen, weil die App nicht von Apple signiert ist. Versionen bis 1.0.44 haben die Update-Suche noch nicht, dort einmal von Hand aktualisieren.
 

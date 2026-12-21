@@ -72,6 +72,9 @@ test('Update-Texte sind übersetzt', () => {
     assert.notEqual(tr(t), t, t);
   }
   assert.equal(tr('Update wird geladen … 42 %'), 'Downloading update … 42 %');
+  assert.equal(tr('84 von 210 MB · 12 MB/s · noch 15 s'), '84 of 210 MB · 12 MB/s · 15 s left');
+  assert.equal(tr('3 von 210 MB · 480 KB/s · noch 7 min'), '3 of 210 MB · 480 KB/s · 7 min left');
+  for (const t of ['Update wird geladen', 'Update wird geprüft', 'Verbindung wird aufgebaut …', 'Prüfsumme wird kontrolliert …', 'Laden abbrechen', 'noch über 1 h']) assert.notEqual(tr(t), t, t);
   setLang('de');
 });
 

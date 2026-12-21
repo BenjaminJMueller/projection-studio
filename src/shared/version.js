@@ -54,3 +54,46 @@ export function manualDownloadUrl(feed, platform, portable = false) {
 export function releasePageUrl(feed) {
   return String(feed).replace(/\/download\/[^/]+$/, '');
 }
+
+// ---- Fortschritt beim Laden eines Updates
+
+/** Geglättete Geschwindigkeit in Bytes/s (gleitender Mittelwert über etwa 3 s). bytes in ms seit der letzten Messung. */
+export function rateStep(rate, bytes, ms) {
+  if (!(ms > 0)) return rate || 0;
+  const now = (bytes * 1000) / ms;
+  if (!(rate > 0)) return now;
+  return rate + (1 - Math.exp(-ms / 3000)) * (now - rate);
+}
+
+/** Verbleibende Sekunden oder null, solange Größe oder Geschwindigkeit fehlen. */
+export function etaSeconds(done, total, rate) {
+  if (!(total > 0) || !(rate > 0)) return null;
+  return Math.max(0, (total - done) / rate);
+}
+
+const MB = 1e6;
+const mb = (b) => String(Math.max(0, Math.round(b / MB)));
+/** „noch 25 s“ in ruhigen Schritten (5 s bzw. ganze Minuten), damit die Zahl nicht flackert. */
+export function etaText(sec) {
+  if (sec == null) return '';
+  if (sec < 60) return `noch ${Math.max(5, Math.ceil(sec / 5) * 5)} s`;
+  if (sec < 3600) return `noch ${Math.ceil(sec / 60)} min`;
+  return 'noch über 1 h';
+}
+/** „12 MB/s“ bzw. „480 KB/s“. */
+export function rateText(rate) {
+  if (!(rate > 0)) return '';
+  return rate >= MB ? `${Math.round(rate / MB)} MB/s` : `${Math.max(1, Math.round(rate / 1e3))} KB/s`;
+}
+/**
+ * Zeile unter dem Balken: „84 von 210 MB · 12 MB/s · noch 20 s“. Nur ganze Zahlen, damit tr()
+ * die Vorlagen findet. Ohne Gesamtgröße nur „84 MB“.
+ */
+export function progressDetail({ done = 0, total = 0, rate = 0 } = {}) {
+  const parts = [total > 0 ? `${mb(done)} von ${mb(total)} MB` : `${mb(done)} MB`];
+  const r = rateText(rate);
+  if (r) parts.push(r);
+  const eta = etaText(etaSeconds(done, total, rate));
+  if (eta) parts.push(eta);
+  return parts.join(' · ');
+}

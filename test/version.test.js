@@ -55,3 +55,24 @@ test('Update-Adresse und Release liefern dieselben Dateinamen', () => {
   assert.match(wf, /mac: f\("Projection-Studio-mac\.zip"\)/);
   assert.match(wf, /win: f\("Projection-Studio-Setup\.exe"\)/);
 });
+
+test('Update-Fortschritt: Geschwindigkeit, Restzeit und Text', async () => {
+  const { rateStep, etaSeconds, etaText, rateText, progressDetail } = await import('../src/shared/version.js');
+  assert.equal(rateStep(0, 5e6, 500), 10e6, 'erste Messung zählt voll');
+  const r = rateStep(10e6, 0, 500);
+  assert.ok(r > 8e6 && r < 10e6, 'kurzer Aussetzer drückt die Geschwindigkeit nur wenig');
+  assert.equal(rateStep(4e6, 1, 0), 4e6, 'keine Zeit vergangen: unverändert');
+  assert.equal(etaSeconds(50e6, 200e6, 10e6), 15);
+  assert.equal(etaSeconds(50e6, 0, 10e6), null, 'ohne Gesamtgröße keine Restzeit');
+  assert.equal(etaSeconds(50e6, 200e6, 0), null, 'ohne Geschwindigkeit keine Restzeit');
+  assert.equal(etaText(1), 'noch 5 s');
+  assert.equal(etaText(12), 'noch 15 s');
+  assert.equal(etaText(61), 'noch 2 min');
+  assert.equal(etaText(4000), 'noch über 1 h');
+  assert.equal(rateText(12.4e6), '12 MB/s');
+  assert.equal(rateText(480e3), '480 KB/s');
+  assert.equal(rateText(0), '');
+  assert.equal(progressDetail({ done: 84e6, total: 210e6, rate: 12e6 }), '84 von 210 MB · 12 MB/s · noch 15 s');
+  assert.equal(progressDetail({ done: 84e6, total: 210e6 }), '84 von 210 MB');
+  assert.equal(progressDetail({ done: 3e6 }), '3 MB');
+});
