@@ -86,14 +86,14 @@ export function maskWhite(white, black, map, w, h) {
  * Dekodiert einen Durchgang mit mehreren Projektoren: je Projektor ein eigener GrayDecoder, der nur
  * seinen Bereich des Kamerabilds sieht. Schnittstelle wie GrayDecoder, soweit die Aufnahme sie braucht
  * (plan, add, litFraction, black, assess).
- * members: [{ id, W, H, map: lightCells(…) }]
+ * members: [{ id, W, H, map: lightCells(…) }]; single: feine Streifen ohne Umkehrung (feste Kamera, siehe patternPlan)
  */
 export class GroupDecoder {
-  constructor(w, h, members, shift) {
+  constructor(w, h, members, shift, { single = false } = {}) {
     this.w = w; this.h = h;
-    this.parts = members.map((m) => ({ id: m.id, map: m.map, dec: new GrayDecoder(w, h, patternPlan(m.W, m.H, shift)) }));
+    this.parts = members.map((m) => ({ id: m.id, map: m.map, dec: new GrayDecoder(w, h, patternPlan(m.W, m.H, shift, { single })) }));
     // gemeinsame Musterfolge: so viele Bits wie der größte Projektor braucht, kleinere lassen die oberen aus
-    this.plan = patternPlan(Math.max(...members.map((m) => m.W)), Math.max(...members.map((m) => m.H)), shift);
+    this.plan = patternPlan(Math.max(...members.map((m) => m.W)), Math.max(...members.map((m) => m.H)), shift, { single });
     this.white = null; this.black = null;
   }
 

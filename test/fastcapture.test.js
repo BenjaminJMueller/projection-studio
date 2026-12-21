@@ -3,7 +3,7 @@
 // merken, wenn die Strecke nicht zum gemessenen Takt passt (dann misst camcal.js normal).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stepEdge, fastTiming, captureFast, pairMismatch } from '../src/shared/fastcapture.js';
+import { stepEdge, fastTiming, captureFast, pairMismatch, stepSettled, stepDroop, exposureChange } from '../src/shared/fastcapture.js';
 import { patternPlan, patternValue, GrayDecoder } from '../src/shared/graycode.js';
 
 const PW = 1280, PH = 800, CW = 64, CH = 36, SHIFT = 3;
@@ -135,4 +135,48 @@ test('schnelle Messung: Abbrechen wirkt sofort', async () => {
   const plan = patternPlan(PW, PH, SHIFT);
   let k = 0;
   await assert.rejects(captureFast(plan.frames, timing, { ...r, now, wait, onImage: () => {}, aborted: () => ++k > 20 }), /abort/);
+});
+
+// ---------------------------------------------------------------- Kamera-Automatik aus (feste Kamera)
+test('feste Kamera: Sprung steht (stepSettled), Nachregeln fällt auf (stepDroop, exposureChange)', () => {
+  const flat = (n, v, t0 = 0) => Array.from({ length: n }, (_, i) => [t0 + 12 * (i + 1), v]);
+  const s = [...flat(4, 20), [60, 120], ...flat(8, 200, 60)];
+  assert.equal(stepSettled(20, s), true);
+  assert.equal(stepSettled(20, s.slice(0, 11)), false); // noch zu kurz
+  assert.equal(stepSettled(20, flat(14, 200)), false); // kein Bild vor dem Sprung: Verzögerung nicht messbar
+  assert.equal(stepSettled(20, flat(14, 21)), false); // kein Sprung
+  assert.ok(stepDroop(20, s) < 0.01);
+  // Belichtungsautomatik: Weiß fällt nach dem Sprung wieder ab und steht deshalb auch nicht
+  const ae = [...flat(4, 20), ...Array.from({ length: 12 }, (_, i) => [60 + 12 * i, 200 - 8 * i])];
+  assert.equal(stepSettled(20, ae), false);
+  assert.ok(stepDroop(20, ae) > 0.3);
+  const W = ideal({ kind: 'white' }), B = ideal({ kind: 'black' });
+  assert.equal(exposureChange(W, W, B), 0);
+  assert.ok(exposureChange(W, W.map((v) => Math.round(v * 0.9)), B) > 0.08);
+});
+
+test('feste Kamera: weniger Muster, gleiche Codes, schneller als die schnelle Messung mit Umkehrungen', async () => {
+  const r = rig();
+  const timing = await timingOf(r);
+  assert.ok(timing);
+  const full = patternPlan(PW, PH, SHIFT), plan = patternPlan(PW, PH, SHIFT, { single: true });
+  assert.equal(plan.frames.length, 2 + 2 * 3 * 2 + (full.bits[0] - 3) + (full.bits[1] - 3));
+  assert.ok(plan.frames.filter((f) => f.kind === 'gray' && !f.solo).every((f) => f.bit >= full.bits[f.axis === 'x' ? 0 : 1] - 3));
+  const run = async (pl, tm, minFrames) => {
+    const frames = [...pl.frames, { kind: 'white' }], images = [];
+    const t0 = now();
+    const res = await captureFast(frames, tm, { ...r, now, wait, onImage: (i, img) => { images[i] = img; } }, { minFrames });
+    return { res, images, ms: now() - t0 };
+  };
+  const a = await run(full, timing, 2);
+  const b = await run(plan, { ...timing, frames: 2, gap: timing.gap - Math.round(timing.fi) }, 1);
+  assert.ok(a.res.ok && b.res.ok, JSON.stringify([a.res, b.res]));
+  const steady = decode(b.images, plan), ref = decode(full.frames.map(ideal), full);
+  assert.deepEqual([...steady.code[0]], [...ref.code[0]]);
+  assert.deepEqual([...steady.code[1]], [...ref.code[1]]);
+  assert.deepEqual([...steady.depth[0]], [...ref.depth[0]]);
+  assert.deepEqual([...steady.depth[1]], [...ref.depth[1]]);
+  // Kontrast (Schärfemaß) hat ohne Umkehrung dieselbe Bedeutung
+  for (let k = 0; k < full.bits[0]; k++) assert.ok(Math.abs(steady.contrast[0][k] - ref.contrast[0][k]) < 0.05);
+  assert.ok(b.ms < a.ms * 0.75, `fest ${Math.round(b.ms)} ms, schnell ${Math.round(a.ms)} ms`);
 });

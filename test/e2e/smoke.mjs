@@ -789,6 +789,45 @@ await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
 const fastRun = await win.evaluate(() => ({ mode: window.__app.camcal.state.lastMode, timing: window.__app.camcal.state.timing }));
 console.log('Schnell messen (simulierte Strecke):', ((Date.now() - tFast) / 1000).toFixed(1), 's', JSON.stringify(fastRun));
 if (!fastOn || fastRun.mode !== 'fast') errors.push('error: Schnell messen nicht benutzt ' + JSON.stringify({ fastOn, ...fastRun }));
+// vierter Standort mit „Kamera-Automatik aus“ (feste Kamera): weniger Muster, gleiche Genauigkeit
+{
+  const errFast = await errOf('result');
+  await win.evaluate(() => { localStorage.setItem('kalib.steadyCamera', '1'); window.__sim.aimAtImage('P3', 0.3, 0.3); });
+  await win.click('#btnCamAnother');
+  await win.waitForSelector('#btnCamMeasure:not([disabled])');
+  const steadyOn = await win.evaluate(() => document.getElementById('swCamSteady')?.checked);
+  await win.screenshot({ path: path.join(outDir, '14-kamera-automatik-aus.png') });
+  const t0 = Date.now();
+  await win.click('#btnCamMeasure');
+  await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
+  const mode = await win.evaluate(() => window.__app.camcal.state.lastMode);
+  const errSteady = await errOf('result');
+  console.log('Kamera-Automatik aus (simulierte Strecke):', ((Date.now() - t0) / 1000).toFixed(1), 's', mode, JSON.stringify({ errFast, errSteady }));
+  if (!steadyOn || mode !== 'steady') errors.push('error: Kamera-Automatik aus nicht benutzt ' + JSON.stringify({ steadyOn, mode }));
+  // Haken gesetzt, aber die Kamera regelt langsam nach (4 % je Sekunde dunkler): das fällt erst am Weiß am
+  // Ende auf. Dann muss wie ohne Haken neu vorbereitet und gemessen werden, mit gültigem Ergebnis.
+  const simUrl = new URL('./simCamera.js', import.meta.url).href;
+  await win.evaluate(async (simUrl) => {
+    const { withLatency } = await import(simUrl);
+    const src = withLatency(window.__sim), read = src.read, t0 = performance.now();
+    src.read = () => { const f = read(); const k = Math.max(0.6, 1 - 0.04 * (performance.now() - t0) / 1000); for (let i = 0; i < f.data.length; i++) f.data[i] = Math.round(f.data[i] * k); return f; };
+    window.__app.camcal.useSource(src);
+    window.__sim.aimAtImage('P3', 0.7, 0.3);
+  }, simUrl);
+  await win.click('#btnCamAnother');
+  await win.waitForSelector('#btnCamMeasure:not([disabled])');
+  await win.click('#btnCamMeasure');
+  await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 180000 });
+  const back = await win.evaluate(() => ({ mode: window.__app.camcal.state.lastMode, off: window.__app.camcal.state.steadyOff }));
+  const errBack = await errOf('result');
+  console.log('Kamera-Automatik aus, Kamera regelt nach:', JSON.stringify(back), errBack.toFixed(2), 'px');
+  if (!back.off || back.mode === 'steady' || !(errBack < 3)) errors.push('error: Rückfall bei nachregelnder Kamera ' + JSON.stringify({ ...back, errBack }));
+  await win.evaluate(async (simUrl) => {
+    localStorage.removeItem('kalib.steadyCamera');
+    const { withLatency } = await import(simUrl);
+    window.__app.camcal.useSource(withLatency(window.__sim));
+  }, simUrl);
+}
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(outDir, '14-kamera-erster-3.png') });
 const self2 = await errOf('result');
