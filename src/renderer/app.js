@@ -19,7 +19,7 @@ import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
-import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, SAMPLE_RATES, BUFFER_SIZES, speakerAt } from './audio.js';
+import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, LISTED_SOURCES, SAMPLE_RATES, BUFFER_SIZES, speakerAt, resolveRoute } from './audio.js';
 import { defaultWarp, resizeWarp, isIdentity, inverse, forward, gridBase, touchDesignerShader, makeWarp, GRID_SIZES, minJacobian, setBezierHandle, fixOffset } from '../shared/warp.js';
 import { visibleBezierHandles } from '../shared/warpdraw.js';
 import { tr, setLang, getLang, locale, LANGS, translateDom } from '../shared/i18n.js';
@@ -1796,6 +1796,8 @@ const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
 const items = () => S.project.playback.items;
 const total = () => totalDuration(items());
 const audio = new AudioEngine();
+// Kanalzahl des Videos geändert: „Auto“-Anzeige im Mischpult nachziehen
+audio.onSources = () => { if (document.getElementById('mixer')?.offsetParent) refresh(); };
 
 // Länge und Größe der Einträge nacheinander bestimmen (ein Element, nur Metadaten)
 const metaVideo = document.createElement('video');
@@ -2162,15 +2164,22 @@ function setSpeaker(k, patch, rebuild = true) {
   syncAudio();
   if (rebuild) refresh();
 }
-const ROUTES = () => [['off', 'Aus'], ...Array.from({ length: SOURCE_CHANNELS }, (_, i) => [String(i), `${i + 1}${i === 0 ? ' · L' : i === 1 ? ' · R' : ''}`]), ['sum', 'Mono']];
+// Quellen zur Wahl: mindestens 16, mehr wenn das Video mehr Kanäle hat (bis 32)
+function routeOptions(k, count) {
+  const auto = resolveRoute('auto', k, audio.srcCount);
+  return [['auto', `Auto · ${auto + 1}`], ['off', 'Aus'],
+    ...Array.from({ length: count }, (_, i) => [String(i), `${i + 1}${i === 0 ? ' · L' : i === 1 ? ' · R' : ''}`]), ['sum', 'Mono']];
+}
+const parseRoute = (v) => (v === 'off' || v === 'sum' || v === 'auto' ? v : Number(v));
 
 function audioGroup() {
   const a = A();
   const info = audio.info();
   const maxCh = Math.min(MAX_SPEAKERS, info?.maxChannels || MAX_SPEAKERS);
   const dev = audioDevices.find((d) => d.deviceId === (a.deviceId || 'default')) || audioDevices.find((d) => d.deviceId === 'default');
-  const sub = !a.enabled ? null : info ? `${dev?.label || 'Standardgerät'} · ${a.speakers} Kanäle · ${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms` : 'Startet …';
+  const sub = !a.enabled ? null : info ? `${dev?.label || 'Standardgerät'} · ${Math.min(a.speakers, info.maxChannels)} von ${info.maxChannels} Kanälen · ${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms` : 'Startet …';
   const speakers = Array.from({ length: Math.min(a.speakers, maxCh) }, (_, k) => speakerAt(a, k));
+  const srcListed = Math.min(SOURCE_CHANNELS, Math.max(LISTED_SOURCES, audio.srcCount, ...speakers.map((c) => (typeof c.route === 'number' ? c.route + 1 : 0))));
   return [
     group(
       r('Ton ausgeben', switchCtl(a.enabled, async (on) => { a.enabled = on; markDirty(); refresh(); if (on) await refreshAudioDevices(); await syncAudio(); refresh(); }, { id: 'swAudio' }), { sub }),
@@ -2191,10 +2200,10 @@ function audioGroup() {
       )),
     more('audioMix', 'Kanäle und Pegel',
       el('div', { class: 'group mixer', id: 'mixer' },
-        el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', { 'data-tip': 'Pegelanzeige nach Gesamt- und Einzelpegel' }, 'Pegel'), el('span', {})),
+        el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Auto: Lautsprecher 1 bekommt Kanal 1, 2 bekommt 2 usw.; hat das Video weniger Kanäle, geht es reihum weiter. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', { 'data-tip': 'Pegelanzeige nach Gesamt- und Einzelpegel' }, 'Pegel'), el('span', {})),
         ...speakers.map((c, k) => el('div', { class: `mx-row ${c.mute ? 'muted-ch' : ''}` },
           el('span', { class: 'mx-n' }, String(k + 1)),
-          select(ROUTES(), String(c.route), (v) => setSpeaker(k, { route: v === 'off' || v === 'sum' ? v : Number(v) }), { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
+          select(routeOptions(k, srcListed), String(c.route ?? 'auto'), (v) => setSpeaker(k, { route: parseRoute(v) }), { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
           el('div', { class: 'mx-level' },
             el('div', { class: 'meter', 'data-k': k }, el('i')),
             rangeCtl(c.gain, -60, 6, 0.5, dbText, (v) => setSpeaker(k, { gain: v }, false), () => {})),
