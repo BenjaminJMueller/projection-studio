@@ -24,17 +24,22 @@ export function fromGray(g) {
 /**
  * Ablauf der Muster für einen Projektor mit W×H Pixeln und Streifenbreite 2^shift.
  * Rückgabe: { shift, bits: [bx, by], frames: [{ kind: 'white'|'black'|'gray', axis, bit, inv }] }
+ * single: die feinen Bits ohne Umkehrung (solo: true), nur die drei gröbsten je Achse behalten sie. Ein
+ * Muster ohne Umkehrung wird gegen die Mitte aus Weiß und Schwarz verglichen; das setzt voraus, dass die
+ * Kamera zwischendurch nichts nachregelt (feste Belichtung). Bei den groben Streifen ist das Streulicht
+ * im Raum ungleich verteilt, dort ist der Vergleich mit der Umkehrung deutlich sicherer.
  */
-export function patternPlan(W, H, shift = 3) {
+export function patternPlan(W, H, shift = 3, { single = false } = {}) {
   const bx = Math.max(1, Math.ceil(Math.log2(Math.ceil(W / 2 ** shift))));
   const by = Math.max(1, Math.ceil(Math.log2(Math.ceil(H / 2 ** shift))));
   const frames = [{ kind: 'white' }, { kind: 'black' }];
   for (const [axis, n] of [['x', bx], ['y', by]]) {
     for (let bit = n - 1; bit >= 0; bit--) {
+      if (single && bit < n - 3) { frames.push({ kind: 'gray', axis, bit, inv: false, solo: true }); continue; }
       frames.push({ kind: 'gray', axis, bit, inv: false }, { kind: 'gray', axis, bit, inv: true });
     }
   }
-  return { W, H, shift, bits: [bx, by], frames };
+  return { W, H, shift, bits: [bx, by], frames, single };
 }
 
 /** Wert (0/1) eines Musters am Projektorpixel (u, v). */
@@ -100,8 +105,10 @@ export class GrayDecoder {
   add(f, img) {
     if (f.kind === 'white') { this.white = img; return; }
     if (f.kind === 'black') { this.black = img; this.#mask(); return; }
-    if (!f.inv) { this.pending = { f, img }; return; }
-    const pos = this.pending.img, neg = img;
+    // Ohne Umkehrung (f.solo): Muster gegen die Mitte aus Weiß und Schwarz, d = 2·Muster − Weiß − Schwarz
+    // hat denselben Wertebereich wie Muster − Umkehrung, alle Schwellen und der Kontrast gelten unverändert.
+    if (!f.solo && !f.inv) { this.pending = { f, img }; return; }
+    const pos = f.solo ? img : this.pending.img, neg = f.solo ? null : img;
     this.pending = null;
     const a = f.axis === 'x' ? 0 : 1;
     const nb = this.plan.bits[a];
@@ -112,7 +119,7 @@ export class GrayDecoder {
     for (let i = 0; i < pos.length; i++) {
       const range = W[i] - B[i];
       if (range < this.minShadow) continue;
-      const d = pos[i] - neg[i];
+      const d = neg ? pos[i] - neg[i] : 2 * pos[i] - W[i] - B[i];
       const ad = d < 0 ? -d : d;
       sd += ad;
       if (tSum) tSum[this.tiles.of[i]] += ad;

@@ -4,7 +4,7 @@
 // kalibrierten Projektoren und das Nachmessen der Überlappungen (Feinkorrektur, core/overlap.js).
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
 import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, cameraMoved, SHARP_LIMIT } from '../shared/graycode.js';
-import { stepEdge, fastTiming, captureFast } from '../shared/fastcapture.js';
+import { stepEdge, fastTiming, captureFast, stepSettled, stepDroop, exposureChange } from '../shared/fastcapture.js';
 import { Camera, listCameras, findCamera } from './camera.js';
 import { PhoneLink, PHONE_ID } from './phoneCamera.js';
 import { projectPoint } from '../core/solver.js';
@@ -17,6 +17,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const FAST_KEY = 'kalib.fastMeasure';
 export function fastEnabled() { try { return localStorage.getItem(FAST_KEY) !== '0'; } catch { return true; } }
 function setFastEnabled(on) { try { localStorage.setItem(FAST_KEY, on ? '1' : '0'); } catch { /* egal */ } }
+// „Kamera-Automatik aus“ (Rechner-Einstellung, Standard aus): Kamera mit fest eingestellter Belichtung,
+// Fokus und Weißabgleich, z. B. Spiegelreflex. Dann entfällt das Einstellen der Kamera, die Verzögerung
+// wird nur so lange gemessen, bis das Bild steht, und die feinen Streifenmuster laufen ohne Umkehrung.
+const STEADY_KEY = 'kalib.steadyCamera';
+export function steadyEnabled() { try { return localStorage.getItem(STEADY_KEY) === '1'; } catch { return false; } }
+function setSteadyEnabled(on) { try { localStorage.setItem(STEADY_KEY, on ? '1' : '0'); } catch { /* egal */ } }
 
 export function createCamcal(h) {
   const { el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, toggleOutputs } = h;
@@ -30,13 +36,13 @@ export function createCamcal(h) {
     step: 'setup', targetId: null, cameras: [], cameraId: '', cameraLabel: '', cameraIndex: 0, cam: null, source: null, lost: false,
     busy: false, message: '', progress: null, level: 255, settle: 250, live: false, best: 0, focusNow: 0,
     sessions: [], result: null, blur: null, controls: {}, locked: null, abort: false,
-    timing: null, fastOff: false, lastMode: null,
+    timing: null, fastOff: false, steadyOff: false, lastMode: null,
   };
   // Abbrechen muss immer sofort wirken, auch wenn die Kamera gerade nicht antwortet: jeder Schritt der
   // Messung läuft gegen dieses Versprechen, das „Abbrechen“ sofort verwirft.
   let aborted = null, abortNow = () => {};
   function startRun() {
-    W.abort = false; W.fastOff = false; W.timing = null; W.lastMode = null;
+    W.abort = false; W.fastOff = false; W.steadyOff = false; W.timing = null; W.lastMode = null;
     aborted = new Promise((_, reject) => { abortNow = () => reject(new Error('abort')); });
     aborted.catch(() => {});
   }
@@ -272,14 +278,20 @@ export function createCamcal(h) {
   async function prepare(ids) {
     const src = W.source;
     W.progress = { text: tr('Belichtung wird eingestellt …'), value: 0 }; render();
-    await g(src.auto?.());
-    await g(showOrFail(ids, { kind: 'white' }));
-    await pause(quick() ? 0 : 1500);
-    W.locked = (await g(src.lock?.())) || null;
+    // Kamera-Automatik aus: die Kamera ist fest eingestellt, nichts an ihr ändern und nichts einregeln lassen
+    const steady = useSteady();
+    W.prepIds = ids;
+    W.locked = null;
+    if (!steady) {
+      await g(src.auto?.());
+      await g(showOrFail(ids, { kind: 'white' }));
+      await pause(quick() ? 0 : 1500);
+      W.locked = (await g(src.lock?.())) || null;
+    }
     // Kamera ohne feste Belichtung (häufig unter macOS): sie regelt selbst nach, die Messung geht trotzdem,
     // weil jedes Streifenmuster gegen sein Gegenbild verglichen wird. Projektorhelligkeit regelt das Übersteuern.
     const fixed = !!W.locked?.exposure;
-    if (!fixed && !W.simulated) W.message = tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.');
+    if (!fixed && !steady && !W.simulated) W.message = tr('Belichtung bleibt automatisch (diese Kamera lässt sie nicht feststellen). Raum möglichst dunkel halten.');
     // Weiß darf nicht übersteuern: je Projektor einzeln prüfen (Überlappungen wären sonst doppelt hell)
     W.progress = { text: tr('Helligkeit wird geprüft …'), value: 0 }; render();
     await g(showOrFail(ids, { kind: 'black' })); await pause(quick() ? 0 : 400);
@@ -309,15 +321,19 @@ export function createCamcal(h) {
         const f = await frame(true);
         const t = f.t ?? performance.now();
         samples.push([t - t0, mean(f)]); times.push(t);
+        if (steady && stepSettled(before, samples)) break; // feste Kamera: Sprung ist da und steht
       }
       return { before, samples, times };
     };
     const rise = await step('white', quick() ? 50 : 1500);
+    // Regelt die Kamera trotz Haken sichtbar nach (Weiß fällt nach dem Sprung wieder ab)? Dann wie gewohnt.
+    if (steady && !quick() && stepDroop(rise.before, rise.samples) > 0.08) { steadyFailed(); return prepare(ids); }
     W.settle = quick() ? 0 : estimateSettle(rise.before, rise.samples);
     // Für „Schnell messen“ auch den Sprung nach Schwarz: beide Übergänge müssen in den Takt passen
     W.timing = null;
     if (fastEnabled() && !quick() && W.source.tick && !W.source.remote) {
       const fall = await step('black', 1000);
+      if (W.abort) throw new Error('abort');
       W.timing = fastTiming([stepEdge(rise.before, rise.samples), stepEdge(fall.before, fall.samples)], [...rise.times, ...fall.times]);
     }
   }
@@ -347,14 +363,17 @@ export function createCamcal(h) {
   }
 
   /** Schnelle Messung (Muster im Kameratakt, shared/fastcapture.js). null: nicht sicher, normal messen. */
-  async function captureQuick(p, label) {
+  async function captureQuick(p, label, single = false) {
     const src = W.source;
-    const plan = patternPlan(p.resolution[0], p.resolution[1], SHIFT);
+    const plan = patternPlan(p.resolution[0], p.resolution[1], SHIFT, { single });
     const dec = new GrayDecoder(src.width, src.height, plan);
     const frames = [...plan.frames, { kind: 'white' }]; // am Ende noch einmal Weiß: Bewegungsprüfung
     let white0 = null, white1 = null;
     const n = plan.frames.length;
-    const r = await captureFast(frames, W.timing, {
+    // Feste Kamera: ein sauberes Bild je Muster genügt (kein Nachregeln, das sich ausmitteln müsste)
+    const less = single && W.timing.frames >= 2 ? 1 : 0;
+    const timing = less ? { ...W.timing, frames: W.timing.frames - less, gap: W.timing.gap - Math.round(W.timing.fi) } : W.timing;
+    const r = await captureFast(frames, timing, {
       show: (f) => g(showOrFail([p.id], f)),
       tick: () => g(src.tick()),
       read: () => src.read().data,
@@ -368,12 +387,20 @@ export function createCamcal(h) {
         dec.add(frames[i], img);
         if (i === 1 && dec.litFraction < 0.002) throw Object.assign(new Error('fast: kein Licht'), { fastFail: true });
       },
-    }).catch((e) => { if (e.fastFail) return { ok: false, reason: 'light' }; throw e; });
+    }, { minFrames: single ? 1 : 2 }).catch((e) => { if (e.fastFail) return { ok: false, reason: 'light' }; throw e; });
     if (!r.ok) return null;
+    // Ohne Umkehrungen muss die Belichtung über die ganze Folge gleich geblieben sein
+    if (single && exposureChange(white0, white1, dec.black) > 0.04) return null;
     return { dec, moved: cameraMoved(white0, white1, dec.black, src.width, src.height), white: white0 };
   }
   // Handy: immer Einzelbilder in voller Qualität (der Videostrom ist komprimiert), daher nicht im Kameratakt
   const useQuick = () => !!W.timing && !W.fastOff && fastEnabled() && !!W.source?.tick && !W.source?.remote;
+  // Kamera-Automatik aus: nur zusammen mit der Messung im Kameratakt
+  const useSteady = () => steadyEnabled() && !W.steadyOff && fastEnabled() && !W.fastOff && !quick() && !!W.source?.tick && !W.source?.remote;
+  function steadyFailed() {
+    W.steadyOff = true;
+    W.message = tr('Die Kamera regelt noch selbst nach oder das Bild war nicht sicher genug. Es wird wie ohne „Kamera-Automatik aus“ gemessen.'); render();
+  }
   function quickFailed() {
     W.fastOff = true; W.lastMode = 'fallback';
     W.message = tr('Schnelle Messung war hier nicht sicher genug. Es wird normal gemessen.'); render();
@@ -384,10 +411,20 @@ export function createCamcal(h) {
     let triedAf = false, repeats = 0, slower = false;
     // Schnell messen: nur übernehmen, wenn alles so gut ist wie bei der normalen Messung (Licht, ruhig,
     // scharf). Sonst diesen und alle weiteren Projektoren dieses Durchgangs normal messen.
+    if (useQuick() && useSteady()) {
+      // Feste Kamera: weniger Muster, ein Bild je Muster. Gleiche Prüfungen; sonst weiter mit der schnellen Messung.
+      const c = await captureQuick(p, label, true);
+      const a = c && !c.moved ? c.dec.assess() : null;
+      if (a && a.sharp >= SHARP_LIMIT) { c.assess = a; W.lastMode ||= 'steady'; return c; }
+      // Ab hier wie ohne Schalter, auch für die folgenden Projektoren: Kamera einstellen lassen und die
+      // Verzögerung in voller Länge neu messen (die Kurzmessung gilt nur für eine Kamera, die nicht regelt).
+      steadyFailed();
+      await prepare(W.prepIds);
+    }
     if (useQuick()) {
       const c = await captureQuick(p, label);
       const a = c && !c.moved ? c.dec.assess() : null;
-      if (a && a.sharp >= SHARP_LIMIT) { c.assess = a; W.lastMode ||= 'fast'; return c; }
+      if (a && a.sharp >= SHARP_LIMIT) { c.assess = a; if (!W.lastMode || W.lastMode === 'steady') W.lastMode = 'fast'; return c; }
       quickFailed();
     }
     if (W.lastMode !== 'fallback') W.lastMode = 'normal';
@@ -407,7 +444,7 @@ export function createCamcal(h) {
       c.assess = a;
       if (a.sharp >= SHARP_LIMIT) return c;
       // Unschärfe: erst die Kamera nachfokussieren lassen, dann neu messen
-      if (!triedAf && W.controls.autofocus) {
+      if (!triedAf && W.controls.autofocus && !useSteady()) {
         triedAf = true;
         W.progress = { text: tr('Bild ist unscharf. Kamera stellt neu scharf …'), value: 0 }; updateProgress();
         await g(showOrFail([p.id], { kind: 'focus' }));
@@ -729,9 +766,17 @@ export function createCamcal(h) {
     ];
   }
 
-  /** Startwert: die Punkte von Hand dieses Projektors. */
-  /** Schalter „Schnell messen“ (gilt für diesen Rechner). */
+  /** Schalter „Schnell messen“ und „Kamera-Automatik aus“ (gelten für diesen Rechner). */
   function fastRow() {
+    return [fastSwitch(), steadySwitch()];
+  }
+  function steadySwitch() {
+    if (usingPhone()) return null; // Handy: Einzelbilder, Automatik lässt sich dort nicht abschalten
+    return el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera-Automatik aus'),
+      h.infoBtn('Einschalten, wenn Belichtung, Fokus und Weißabgleich an der Kamera fest eingestellt sind, z. B. Spiegelreflexkamera im manuellen Modus. Projection Studio stellt dann nichts an der Kamera ein, misst die Verzögerung kürzer und zeigt die feinen Streifenmuster ohne Umkehrung, also etwa ein Drittel weniger Muster mit je einem Kamerabild. Etwa doppelt so schnell wie „Schnell messen“ allein, das dafür eingeschaltet sein muss. Regelt die Kamera doch nach oder ist das Bild nicht sicher genug, wird automatisch wie gewohnt gemessen. Gilt für diesen Rechner.')),
+      el('div', { class: 'ctl' }, el('input', { type: 'checkbox', class: 'switch', id: 'swCamSteady', checked: steadyEnabled(), onchange: (e) => setSteadyEnabled(e.target.checked) })));
+  }
+  function fastSwitch() {
     return el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Schnell messen'),
       h.infoBtn('Zeigt die Streifenmuster im Takt der Kamera, statt nach jedem Muster die ganze Verzögerung von Ausgang, Controller, Projektor und Kamera abzuwarten. Etwa doppelt bis dreimal so schnell, gleich genau. Ist die schnelle Messung einmal nicht sicher, misst Projection Studio automatisch normal weiter. Gilt für diesen Rechner.')),
       el('div', { class: 'ctl' }, el('input', { type: 'checkbox', class: 'switch', id: 'swCamFast', checked: fastEnabled(), onchange: (e) => setFastEnabled(e.target.checked) })));

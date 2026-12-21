@@ -27,6 +27,50 @@ export function stepEdge(before, samples) {
 }
 
 /**
+ * Feste Kamera: Ist der Sprung angekommen und steht das Bild? Dann muss nicht länger gemessen werden.
+ * Die letzten `hold` Bilder liegen alle innerhalb von 3 % der Sprunghöhe beieinander.
+ */
+export function stepSettled(before, samples, { hold = 8, min = 12 } = {}) {
+  const n = samples.length;
+  if (n < min) return false;
+  let lo = Infinity, hi = -Infinity, s = 0;
+  for (let i = n - hold; i < n; i++) { const m = samples[i][1]; lo = Math.min(lo, m); hi = Math.max(hi, m); s += m; }
+  const step = Math.abs(s / hold - before);
+  if (step < 6 || hi - lo > Math.max(0.5, 0.03 * step)) return false;
+  // davor muss es ein Bild ohne das neue Muster geben, sonst ist die Verzögerung nicht messbar
+  return Math.abs(samples[0][1] - before) < 0.05 * step;
+}
+
+/**
+ * Wie weit fällt die Helligkeit nach dem Sprung wieder zurück (Anteil der Sprunghöhe)? Eine Kamera mit
+ * Belichtungsautomatik regelt Weiß gleich wieder herunter, eine fest eingestellte nicht.
+ */
+export function stepDroop(before, samples) {
+  if (samples.length < 4) return 0;
+  let far = before, fd = 0;
+  for (const [, m] of samples) if (Math.abs(m - before) > fd) { fd = Math.abs(m - before); far = m; }
+  if (fd < 6) return 0;
+  const k = Math.min(3, samples.length);
+  let last = 0;
+  for (let i = samples.length - k; i < samples.length; i++) last += samples[i][1] / k;
+  return Math.abs(far - last) / fd;
+}
+
+/**
+ * Hat sich die Belichtung zwischen zwei Weißbildern geändert? Mittlere Helligkeit der beleuchteten, nicht
+ * übersteuerten Stellen, Unterschied relativ zu Weiß − Schwarz.
+ */
+export function exposureChange(w0, w1, black, step = 5) {
+  let a = 0, b = 0, r = 0, n = 0;
+  for (let i = 0; i < w0.length; i += step) {
+    const rg = w0[i] - black[i];
+    if (rg < 12 || w0[i] >= 250 || w1[i] >= 250) continue;
+    a += w0[i]; b += w1[i]; r += rg; n++;
+  }
+  return n < 20 || r <= 0 ? 0 : Math.abs(b - a) / r;
+}
+
+/**
  * Takt der schnellen Messung aus den gemessenen Sprüngen (hell und dunkel) und den Ankunftszeiten der
  * Kamerabilder. frames: so viele Bildabstände liegen sauber in jedem Musterfenster (2 werden gemittelt,
  * eins ist Reserve). null: schnelle Messung hier nicht sicher, also normal messen.
