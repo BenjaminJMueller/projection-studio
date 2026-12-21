@@ -68,7 +68,12 @@ test('Gesamtausgleich Innenring: grobe Startwerte mit falscher Spiegelung und Ne
     }
     sessions.push({ views, camW: src.width, camH: src.height, group: 'cam' });
   }
-  const res = globalCalibrate({ projectors, sessions }, intersect);
+  const steps = [];
+  const res = globalCalibrate({ projectors, sessions }, intersect, (kind, i, n) => steps.push([kind, i, n]));
+  // Anzeige beim Rechnen: vier Schritte in fester Reihenfolge, mit Zähler je Projektor und Standort
+  assert.deepEqual([...new Set(steps.map((x) => x[0]))], ['single', 'site', 'joint', 'result']);
+  assert.deepEqual(steps.find((x) => x[0] === 'site').slice(1), [1, sessions.length]);
+  assert.equal(steps.filter((x) => x[0] === 'single').length, projectors.length);
   assert.ok(res.ok, res.message);
   const msg = ids.map((id) => `${id}: ${imageError(truth[id], projectors.find((p) => p.id === id).start).toFixed(1)} → ${res.results[id]?.ok ? imageError(truth[id], res.results[id].solution).toFixed(2) : '–'} px`).join(' · ');
   console.log(msg, `· Kamera ${res.camRms.toFixed(2)} px, ${res.ms} ms`);

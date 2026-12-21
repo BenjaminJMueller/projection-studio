@@ -3,7 +3,7 @@
 // (Gray-Code), Schärfe- und Bewegungsprüfung, mehrere Standorte. Dazu der Gesamtausgleich aller
 // kalibrierten Projektoren und das Nachmessen der Überlappungen (Feinkorrektur, core/overlap.js).
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
-import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, cameraMoved, SHARP_LIMIT } from '../shared/graycode.js';
+import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, cameraMoved, mergeSharpness, SHARP_LIMIT } from '../shared/graycode.js';
 import { stepEdge, fastTiming, captureFast, stepSettled, stepDroop, exposureChange } from '../shared/fastcapture.js';
 import { lightCells, patternGroups, GroupDecoder } from '../shared/multicap.js';
 import { Camera, listCameras, findCamera } from './camera.js';
@@ -43,8 +43,8 @@ export function createCamcal(h) {
   const worker = new Worker(new URL('./camcalWorker.js', import.meta.url), { type: 'module' });
   let seq = 0, meshKey = null;
   const pending = new Map();
-  worker.onmessage = (e) => { const p = pending.get(e.data.id); pending.delete(e.data.id); e.data.ok ? p?.resolve(e.data.result) : p?.reject(new Error(e.data.error)); };
-  const run = (msg) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
+  worker.onmessage = (e) => { const p = pending.get(e.data.id); if (e.data.step) return p?.onStep?.(e.data.step); pending.delete(e.data.id); e.data.ok ? p?.resolve(e.data.result) : p?.reject(new Error(e.data.error)); };
+  const run = (msg, onStep) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject, onStep }); worker.postMessage({ ...msg, id }); });
 
   const W = {
     step: 'setup', targetId: null, cameras: [], cameraId: '', cameraLabel: '', cameraIndex: 0, cam: null, source: null, lost: false,
@@ -442,21 +442,31 @@ export function createCamcal(h) {
   // ------------------------------------------------------------ Anzeige beim Rechnen
   // Die Muster sind durch, die Projektoren werden dunkel, der Balken läuft und die Sekunden zählen:
   // so ist zu sehen, dass gerechnet wird und nichts hängt.
-  let compTimer = 0;
+  let compTimer = 0, compText = '', compT0 = 0;
+  const compShow = () => { W.progress = { text: `${compText}\u00a0${Math.round((performance.now() - compT0) / 1000)}\u00a0s`, value: 1 }; updateProgress(); };
   function computing(text) {
     W.message = ''; W.computing = true;
-    const t0 = performance.now(), label = tr(text);
-    W.progress = { text: label, value: 1 };
+    compT0 = performance.now(); compText = tr(text);
+    W.progress = { text: compText, value: 1 };
     show([], { kind: 'black' });
     render();
     clearInterval(compTimer);
-    compTimer = setInterval(() => { W.progress = { text: `${label}\u00a0${Math.round((performance.now() - t0) / 1000)}\u00a0s`, value: 1 }; updateProgress(); }, 1000);
+    compTimer = setInterval(compShow, 1000);
+  }
+  /** Woran der Gesamtausgleich gerade rechnet: vier Schritte, mit Zähler je Projektor und Standort. */
+  function compStep({ kind, i, n }) {
+    if (!W.computing) return;
+    compText = kind === 'single' ? tr(`Schritt 1 von 4: Projektor ${i} von ${n} einzeln`)
+      : kind === 'site' ? tr(`Schritt 2 von 4: Kamera-Standort ${i} von ${n}`)
+        : kind === 'joint' ? tr('Schritt 3 von 4: alle gemeinsam')
+          : kind === 'result' ? tr(`Schritt 4 von 4: Ergebnis für Projektor ${i} von ${n}`) : tr(kind);
+    compShow();
   }
   function computed() { clearInterval(compTimer); W.computing = false; }
 
   /** Aufnehmen mit Schärfe-, Bewegungs- und Plausibilitätsprüfung; greift bei Unschärfe selbst ein. */
   async function captureChecked(p, label, job = null) {
-    let triedAf = false, repeats = 0, slower = false, pre = null;
+    let triedAf = false, repeats = 0, slower = false;
     const name = job?.name || displayName(p);
     // Schnell messen: nur übernehmen, wenn alles so gut ist wie bei der normalen Messung (Licht, ruhig, scharf).
     if (useQuick() && useSteady()) {
@@ -468,27 +478,26 @@ export function createCamcal(h) {
       steadyFailed();
       await prepare(W.prepIds);
     }
-    for (let tries = 0; useQuick(); tries++) {
-      const c = await captureQuick(p, label, false, job);
-      if (c && !c.moved) {
-        W.fastFails = 0;
-        if (!W.lastMode || W.lastMode === 'steady') W.lastMode = 'fast';
-        if (verdict(c).ok) return c;
-        // Sauber aufgenommen, nur unscharf: nicht noch einmal langsam messen, gleich zur Schärfe-Hilfe
-        pre = c;
-        break;
+    // Eine Aufnahme: schnell, solange das gilt, sonst normal. null = bei „Immer“ an diesem Standort ausgelassen.
+    // Auch nach der Schärfe-Hilfe wird so neu gemessen, also wieder schnell.
+    let quickHere = true;
+    const take = async () => {
+      for (let tries = 0; quickHere && useQuick(); tries++) {
+        const c = await captureQuick(p, label, false, job);
+        if (c && !c.moved) {
+          W.fastFails = 0;
+          if (!W.lastMode || W.lastMode === 'steady') W.lastMode = 'fast';
+          return c;
+        }
+        if (!fastAlways()) { quickHere = false; quickFailed(name); break; }
+        // „Immer“: einmal wiederholen, dann diesen Durchgang auslassen (Ausgleich) oder mit Hinweis aufhören
+        if (tries < 1) continue;
+        if (W.global) return null;
+        throw new Error(tr('Schnelle Messung war nicht sicher genug. Kamera fest aufstellen und Raum abdunkeln, oder „Schnell messen“ auf „An“ stellen.'));
       }
-      if (!fastAlways()) { quickFailed(name); break; }
-      // „Immer“: einmal wiederholen, dann diesen Durchgang auslassen (Ausgleich) oder mit Hinweis aufhören
-      if (tries < 1) continue;
-      if (W.global) return null;
-      throw new Error(tr('Schnelle Messung war nicht sicher genug. Kamera fest aufstellen und Raum abdunkeln, oder „Schnell messen“ auf „An“ stellen.'));
-    }
-    if (!pre && W.lastMode !== 'fallback') W.lastMode = 'normal';
-    for (;;) {
-      let c = pre;
-      pre = null;
-      if (!c) {
+      if (W.lastMode !== 'fallback') W.lastMode = 'normal';
+      for (;;) {
+        let c;
         try { c = await capture(p, label, job); } catch (e) {
           // Kein Licht gesehen: oft nur zu kurz gewartet (Controller, Kamera mit automatischer Belichtung).
           // Einmal mit langer Wartezeit wiederholen, erst dann aufgeben.
@@ -499,7 +508,12 @@ export function createCamcal(h) {
         }
         if (c.moved && repeats++ < 1) { W.message = tr('Kamera oder Licht hat sich während der Messung verändert. Messung wird wiederholt.'); render(); continue; }
         if (c.moved) throw new Error(tr('Kamera oder Licht verändert sich während der Messung. Kamera fest aufstellen, Raum abdunkeln.'));
+        return c;
       }
+    };
+    for (;;) {
+      const c = await take();
+      if (!c) return null;
       const v = verdict(c);
       if (v.ok) return c;
       // Unschärfe: erst die Kamera nachfokussieren lassen, dann neu messen
@@ -562,7 +576,9 @@ export function createCamcal(h) {
       if (!ids.length) throw new Error(tr('Die Kamera sieht keinen kalibrierten Projektor. Kamera auf die Projektionsfläche richten.'));
       if (W.overlap && ids.length < 2) throw new Error(tr('Die Kamera sieht nur einen Projektor. Kamera auf eine Stelle richten, an der sich zwei Projektorbilder überschneiden.'));
       const src = W.source, views = [], skipped = [];
-      let sharp = 1, map = null, white = null;
+      // Schärfeansicht: alle Projektoren des Standorts in einer Karte, darunter das hellste Weißbild je Pixel
+      let sharp = 1, white = null;
+      const smaps = [];
       // Durchgänge: nacheinander je Projektor einer; gleichzeitig alle zusammen, die sich im Kamerabild nicht berühren
       const rounds = maps ? patternGroups(ids, maps) : ids.map((id) => [id]);
       if (maps) { W.groups = rounds; render(); }
@@ -587,11 +603,14 @@ export function createCamcal(h) {
           const cells = filterCells(dec.cells(assess.drop));
           views.push({ id: p.id, cells: W.overlap ? cells : thinCells(cells, p.resolution[0], p.resolution[1], 300) });
           dense?.push({ id: p.id, cells });
-          if (assess.sharp < sharp || !map) { sharp = assess.sharp; map = dec.sharpnessMap(assess.probe); white = { data: t.white, w: src.width, h: src.height }; }
+          sharp = Math.min(sharp, assess.sharp);
+          smaps.push(dec.sharpnessMap(assess.probe));
         }
+        if (!white) white = { data: t.white.slice(), w: src.width, h: src.height };
+        else { const d = white.data, n = t.white; for (let i = 0; i < d.length; i++) if (n[i] > d[i]) d[i] = n[i]; }
       }
-      if (!views.length) throw new Error(tr('Schnelle Messung war nicht sicher genug. Kamera fest aufstellen und Raum abdunkeln, oder „Schnell messen“ auf „An“ stellen.'));
-      W.sessions.push({ views, dense, skipped, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}`, sharp, map, white });
+      if (!views.length || (W.overlap && skipped.length && views.length < 2)) throw new Error(tr('Schnelle Messung war nicht sicher genug. Kamera fest aufstellen und Raum abdunkeln, oder „Schnell messen“ auf „An“ stellen.'));
+      W.sessions.push({ views, dense, skipped, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}`, sharp, map: mergeSharpness(smaps), white });
       computing(W.overlap ? 'Überlappungen werden berechnet …' : 'Alle Projektoren und Standorte werden gemeinsam berechnet …');
       const before = W.result;
       await solve();
@@ -665,10 +684,11 @@ export function createCamcal(h) {
       W.result = await run({ kind: 'global', opts: {
         projectors: calibrated().filter((p) => W.start[p.id]).map((p) => ({ id: p.id, start: W.start[p.id], manual: p.points, width: p.resolution[0], height: p.resolution[1], lens: lensFor(p, S.project), mountMode: p.mountMode })),
         sessions: W.sessions.map(({ views, camW, camH, group }) => ({ views, camW, camH, group })),
-      } });
+      } }, compStep);
       // Überlappungen mitmessen: dieselben Aufnahmen, bezogen auf die ausgeglichenen Lösungen (Vorschau fürs
       // Ergebnis; beim Übernehmen wird mit den endgültigen Lösungen noch einmal gerechnet)
       const ds = denseSessions(), res = W.result;
+      if (res?.ok && ds.length) compStep({ kind: 'Überlappungen werden berechnet …' });
       if (res?.ok && ds.length) res.overlap = await overlapRun(ds, (p) => (res.results[p.id]?.ok ? res.results[p.id].solution : p.solution)).catch((e) => ({ ok: false, message: e.message }));
       return;
     }

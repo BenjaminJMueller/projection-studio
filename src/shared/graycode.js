@@ -229,7 +229,7 @@ export class GrayDecoder {
       }
       out.push(v);
     }
-    return { tx, ty, values: out };
+    return { tx, ty, values: out, light: Array.from(range) };
   }
 
   /**
@@ -506,4 +506,22 @@ export function focusMeasure(img, w, h, mask = null) {
     }
   }
   return n && b ? s / b : 0;
+}
+
+/**
+ * Schärfekarten mehrerer Projektoren im selben Kamerabild zu einer zusammenlegen: je Kachel gilt der
+ * Projektor, von dem dort am meisten Licht kommt (null, wo keiner bewertet wurde).
+ */
+export function mergeSharpness(maps) {
+  const first = maps.find(Boolean);
+  if (!first) return null;
+  const { tx, ty } = first, values = new Array(tx * ty).fill(null), light = new Array(tx * ty).fill(0);
+  for (const m of maps) {
+    if (!m || m.tx !== tx || m.ty !== ty) continue;
+    for (let t = 0; t < tx * ty; t++) {
+      const l = m.light?.[t] ?? 0;
+      if (m.values[t] !== null && (values[t] === null || l > light[t])) { values[t] = m.values[t]; light[t] = l; }
+    }
+  }
+  return { tx, ty, values, light };
 }
