@@ -20,6 +20,7 @@ Projection Studio: Electron 33 + three.js app (macOS + Windows) for calibrating 
 - Every new UI string needs an English entry in `src/shared/i18n.js` (German strings are the keys).
 - Keep `README.md`/`README.en.md` and `docs/technik.md`/`docs/technik.en.md` in sync (README = how to use, `docs/technik*` = how it computes). Add user-visible changes to `CHANGELOG.md`. `node test/e2e/screenshots.mjs` renews the README screenshots in both languages.
 - Every change to the project must be undoable: call `pushUndo()` before it (`capture`/`restore` in `app.js`). Destructive actions run at once and offer *Rückgängig* via `undoToast`, no confirm step. Calibration points may only be edited in step *Kalibrieren*. No menu accelerator on Esc.
+- New undoable settings outside projectors/blend/groups go into `UNDO_PARTS` (`app.js`); on/off switches and device choices stay out, undo must not switch running outputs. Step *Ausgabe* has tabs (`OUT_TABS`, `data-out=image|sound|light|link`); put new controls into one of them.
 - UI follows Apple HIG; explanations go into info buttons/tooltips (`tip`), not `sub` text under rows (`sub` only for live status).
 - `test/e2e/smoke.mjs` steps must restore UI state (mode, active projector, point). Camera calibration with the simulated camera lives in `test/e2e/camera.mjs` (own app start via `test/e2e/lib/app.mjs`); new camera steps go there, so CI can run it in parallel.
 
