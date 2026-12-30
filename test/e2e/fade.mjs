@@ -8,6 +8,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const { app, win, errors } = await launchApp();
 const check = (ok, text) => { if (!ok) errors.push(`error: ${text}`); };
 const ev = (fn, arg) => win.evaluate(fn, arg);
+const until = (w, fn, text, arg = null) => w.waitForFunction(fn, arg, { timeout: 15000 }).catch(() => errors.push(`error: ${text}`));
 await skipOnboarding(win);
 await calibrateDemo(win);
 const out = await openOutputA(app, win, errors);
@@ -135,4 +136,21 @@ await still(3.5); const P5 = await grab();
 console.log('Muster:', { unterschied: diff(V, P).toFixed(1), videoMuster: diff(VP, mid(V, P)).toFixed(2), musterVideo: diff(PV, mid(V, P5)).toFixed(2), bewegt: diff(P0, P5).toFixed(2) });
 check(diff(V, P) > 5 && diff(VP, mid(V, P)) < 1.5, 'Übergang Video zu Muster stimmt nicht');
 check(diff(PV, mid(V, P5)) < 1.5, 'Übergang Muster zu Video stimmt nicht');
+
+// 8. Standbilder: blenden wie Videos, untereinander und mit Video
+await ev(() => {
+  const { S, refresh } = window.__app, img = (id) => ({ src: `still:${id}`, name: id, kind: 'image', duration: 4, width: 4096, height: 4096 });
+  S.project.playback.items = [S.project.playback.items[0], img('stars'), img('blue')];
+  refresh();
+});
+const loaded = (id) => until(out, (x) => !!window.__out.stills.map.get(`still:${x}`)?.tex, `Standbild ${id} lädt nicht`, id);
+await still(4); await loaded('stars'); await loaded('blue');
+const S1 = await grab('bild');
+await still(7.5); const S2 = await grab();
+await still(4, { index: 0, local: 1, t0: 3.5 }); const VS = await grab('video-bild');
+await still(1.5, { index: 1, local: 0, t0: 1 }); const SV = await grab();
+await still(7.5, { index: 1, local: 0, t0: 7 }); const SS = await grab('bild-bild');
+console.log('Standbilder:', { unterschied: diff(S1, S2).toFixed(1), videoBild: diff(VS, mid(V, S1)).toFixed(2), bildVideo: diff(SV, mid(V, S1)).toFixed(2), bildBild: diff(SS, mid(S1, S2)).toFixed(2) });
+check(diff(S1, S2) > 5 && diff(SS, mid(S1, S2)) < 1.5, 'Übergang zwischen Standbildern stimmt nicht');
+check(diff(VS, mid(V, S1)) < 1.5 && diff(SV, mid(V, S1)) < 1.5, 'Übergang zwischen Video und Standbild stimmt nicht');
 await finish(app, errors);

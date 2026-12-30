@@ -81,12 +81,12 @@ function broadcastAddresses() {
   return [...out];
 }
 
-/** Dateien, die die Ausgänge brauchen: Modell und Videos (lokale Pfade). */
+/** Dateien, die die Ausgänge brauchen: Modell, Videos und Bilder (lokale Pfade). */
 export function referencedFiles(state) {
   const out = [];
   if (state?.modelPath) out.push(state.modelPath);
-  for (const it of playlistOf(state?.project?.playback)) if (it.src) out.push(it.src);
-  return [...new Set(out.filter((p) => !/^(https?|data|blob):/i.test(p)))];
+  for (const it of playlistOf(state?.project?.playback)) if (it.src && it.kind !== 'pattern') out.push(it.src);
+  return [...new Set(out.filter((p) => !/^(https?|data|blob|still):/i.test(p)))]; // still: = mitgeliefertes Standbild, zeichnet jeder Rechner selbst
 }
 
 /**

@@ -13,6 +13,9 @@ import { paintMask, maskActive } from '../shared/masks.js';
 import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
 import { fileUrl, playState, totalDuration, startOf, seekState, clockAt, fadeOf, fadeTo, keepFade, toggleBlack, isVideo } from '../shared/playback.js';
+import { STILL_PREFIX, STILL_SECONDS, IMAGE_EXT, isImageFile, stillById, stillIdOf, isBeamerStill } from '../shared/stills.js';
+import { loadStill } from '../shared/stillcache.js';
+import { createStills } from './stills.js';
 import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediainfo.js';
 import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
@@ -86,7 +89,7 @@ const undoStack = [], redoStack = [];
 const active = () => S.project.projectors.find((p) => p.id === S.activeId);
 const activePoint = () => active()?.points.find((x) => x.id === S.activePointId);
 
-// Muster haben eigene Regler, bei Videos ändert sich nur die Endlosschleife
+// Muster und Bilder haben eigene Einstellungen, bei Videos ändert sich nur die Endlosschleife
 const itemState = (it) => [it, !!it.loop, isVideo(it) ? '' : JSON.stringify(it)];
 // Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
 const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution', 'address'];
@@ -155,6 +158,7 @@ function restore(entry) {
       }
       pr.playback.items = entry.items.map(([it]) => it);
     });
+    probeNext(); // Bild, dessen Größe zum gesicherten Zeitpunkt noch nicht gelesen war
   }
   // Übergang und Blendzeit verschieben die Einträge auf der Uhr: Position im laufenden Eintrag halten
   const applyParts = () => Object.entries(UNDO_PARTS).forEach(([part, keys], i) => keys.forEach((k, j) => {
@@ -1884,11 +1888,12 @@ function renderOutput() {
       r('Bild ausgeben', switchCtl(isOpen, (on) => toggleOutputs(on), { id: 'swOutputs' }), { tip: 'Vollbild auf den zugeordneten Bildschirmen' }),
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
+      r('Standbild', el('button', { class: 'btn', id: 'btnTestStill', onclick: () => stills.open() }, v.outputMode === 'still' && stillById(v.still) ? stills.name(v.still) : 'Auswählen …'), { tip: 'Prüfbilder zum Ausrichten, für Helligkeit, Farbe und Schärfe sowie Motive.' }),
       r('Masken anwenden', switchCtl(v.showMask, (on) => { pushUndo(); v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { tip: 'Überblendung und eigene Masken' }),
       r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { tip: 'Hält die Ausgabe an, wenn sich ein Bildschirm ständig neu anmeldet. Verhindert Flackern.' }),
       r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { pushUndo(); v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model && !S.model.wallTriangles ? 'Keine Wände im Modell erkannt' : null, tip: 'Senkrechte Flächen (Wände, Seiten der Bögen) bleiben schwarz, auch im Export für TouchDesigner.' }),
     ),
-    gtitle('Wiedergabe', infoBtn('Spielt Videos nacheinander über alle Projektoren ab. Reihenfolge durch Ziehen ändern.')),
+    gtitle('Wiedergabe', infoBtn('Spielt Videos und Bilder nacheinander über alle Projektoren ab. Reihenfolge durch Ziehen ändern.')),
     playbackGroup(),
   );
   else if (tab === 'sound') put('#paneOutput', tabs, gtitle('Ton', infoBtn('Ton der Videos, bis zu 32 Kanäle.')), audioGroup());
@@ -1930,7 +1935,13 @@ metaVideo.preload = 'metadata';
 let probing = null;
 function probeNext() {
   if (probing) return;
-  probing = items().find((it) => isVideo(it) && it.duration == null && !it.error) || null;
+  probing = items().find((it) => it.kind !== 'pattern' && it.duration == null && !it.error) || null;
+  // Bild: Größe lesen, Standzeit wie beim vorigen Bild der Liste
+  if (probing?.kind === 'image') {
+    const it = probing;
+    loadStill(it.src, { max: 64 }).then(({ image, width, height }) => { image.close(); return { duration: stillSeconds(), width, height }; }, () => ({ error: true })).then((info) => { if (probing === it) probeDone(info); });
+    return;
+  }
   if (!probing) { metaVideo.removeAttribute('src'); return; }
   metaVideo.src = fileUrl(probing.src);
   metaVideo.load();
@@ -1985,7 +1996,9 @@ const mediaOf = (it) => media.get(it?.src) || null;
 const fmtSize = (b) => (b >= 1e9 ? `${nf(b / 1e9, 1)} GB` : b >= 1e6 ? `${nf(b / 1e6, 1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 const chromaOf = (v) => [v.bitDepth ? `${v.bitDepth} Bit` : '', v.chroma || ''].filter(Boolean).join(' ');
 /** Zeilen der Medien-Infos (schon übersetzt). */
-function mediaLines(m) {
+function mediaLines(m, it) {
+  if (it?.kind === 'pattern') return [`${tr('Muster')} · ${it.size} × ${it.size}`];
+  if (it && !isVideo(it)) return [[tr('Standbild'), it.width && `${it.width} × ${it.height}`].filter(Boolean).join(' · ')];
   const i = m?.info;
   if (!i?.container) return [tr(m?.pending ? 'Wird untersucht …' : 'Format nicht erkannt')];
   const v = i.video, a = i.audio;
@@ -2033,20 +2046,43 @@ function renderMediaHud() {
   const outs = Object.values(S.outStats).filter((x) => now - x.at < 5000 && outputsOn()).sort((a, b) => String(a.outputId).localeCompare(String(b.outputId)));
   const k = m?.verdict?.kind || '';
   box.replaceChildren(
-    el('b', {}, `${list.length > 1 ? `${ci + 1}/${list.length} · ` : ''}${it.name}`),
-    ...(isVideo(it) ? mediaLines(m) : [`${tr('Muster')} · ${it.size} × ${it.size}`]).slice(0, k === 'sw' || k === 'no' ? -1 : undefined).map((line) => el('div', { class: line.startsWith(`${tr('Dekodierung')}:`) ? `dec ${k}` : '' }, line)),
+    el('b', {}, `${list.length > 1 ? `${ci + 1}/${list.length} · ` : ''}${itemName(it)}`),
+    ...mediaLines(m, it).slice(0, k === 'sw' || k === 'no' ? -1 : undefined).map((line) => el('div', { class: line.startsWith(`${tr('Dekodierung')}:`) ? `dec ${k}` : '' }, line)),
     el('div', { class: 'tm' }, `${fmtTime(t)} / ${fmtTime(tt)}`),
     ...outs.map((x) => el('div', { class: 'out' }, `${tr('Ausgang')} ${x.outputId}: ${Math.round(x.fps)} fps · ${x.droppedSum || 0} ${tr('Bilder verworfen')}`)));
 }
 
 
 async function chooseVideo() {
-  const files = await api.openDialog({ title: 'Videos hinzufügen', filters: [{ name: 'Video', extensions: VIDEO_EXT }], properties: ['openFile', 'multiSelections'] });
+  const files = await api.openDialog({ title: 'Videos und Bilder hinzufügen', filters: [{ name: 'Video und Bild', extensions: [...VIDEO_EXT, ...IMAGE_EXT] }], properties: ['openFile', 'multiSelections'] });
   if (files?.length) addVideos(files);
 }
-const itemOf = (file) => ({ src: file, name: file.split(/[\\/]/).pop() });
+const itemOf = (file) => ({ src: file, name: file.split(/[\\/]/).pop(), ...(isImageFile(file) ? { kind: 'image' } : {}) });
+/** Mitgelieferte Standbilder heißen in der eingestellten Sprache, Dateien wie die Datei. */
+const itemName = (it) => (stillIdOf(it.src) ? tr(it.name) : it.name);
+/** Standzeit für ein neues Bild: wie das letzte Bild der Liste. */
+const stillSeconds = () => items().findLast((it) => it.kind === 'image' && it.duration > 0)?.duration || STILL_SECONDS;
+/** Mitgeliefertes Standbild an die Playlist hängen (Testbild bleibt, wie es ist). */
+function addStill(id) {
+  const s = stillById(id);
+  if (!s || isBeamerStill(id)) return;
+  pushUndo();
+  if (!items().length) S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
+  const size = s.size || 4096;
+  editPlaylist(() => items().push({ src: STILL_PREFIX + id, name: s.name, kind: 'image', duration: stillSeconds(), width: size, height: size }));
+  undoToast(`${tr(s.name)} hinzugefügt`);
+}
+/** Standzeit eines Bilds oder (it = null) aller Bilder. */
+function setStillSeconds(it, v) {
+  const secs = Math.round(Math.max(1, Math.min(36000, Number(v) || STILL_SECONDS)) * 10) / 10;
+  pushUndo();
+  editPlaylist(() => { for (const x of it ? [it] : items()) if (x.kind === 'image' && !x.error) x.duration = secs; });
+}
+const secsField = (it, value) => el('span', { class: 'pl-secs' }, input(value, (v) => setStillSeconds(it, v), 'number', { min: 1, max: 36000, step: 1, stepper: false, 'aria-label': it ? 'Standzeit in Sekunden' : 'Standzeit aller Bilder in Sekunden' }), 's');
+const stills = createStills({ el, tr, icon, infoBtn, S, add: addStill,
+  show(id) { S.project.view.outputMode = 'still'; S.project.view.still = id; markDirty(); refresh(); } });
 function addVideos(files) {
-  files.forEach((f) => announce.add(f));
+  files.forEach((f) => { if (!isImageFile(f)) announce.add(f); });
   addItems(files.map(itemOf));
 }
 function addItems(list) {
@@ -2062,7 +2098,7 @@ function addItems(list) {
 }
 /** Ein einzelnes Video setzen (ersetzt die Liste). */
 function setVideo(file) {
-  announce.add(file);
+  if (!isImageFile(file)) announce.add(file);
   S.project.playback.items = [itemOf(file)];
   S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
   S.project.view.outputMode = 'video';
@@ -2081,7 +2117,7 @@ function editPlaylist(fn) {
   markDirty();
   refresh();
 }
-function removeVideo(i) { pushUndo(); const { name } = items()[i]; editPlaylist(() => items().splice(i, 1)); undoToast(`${name} entfernt`); }
+function removeVideo(i) { pushUndo(); const name = itemName(items()[i]); editPlaylist(() => items().splice(i, 1)); undoToast(`${name} entfernt`); }
 function moveVideo(from, to) { if (from === to) return; pushUndo(); editPlaylist(() => items().splice(to, 0, items().splice(from, 1)[0])); }
 
 function currentIndex() { return items().length ? clock().index : -1; }
@@ -2103,7 +2139,7 @@ function step(d) {
 
 function setPlay(action) {
   const pb = S.project.playback;
-  if (!items().length) return toast('Erst ein Video wählen.');
+  if (!items().length) return toast('Erst ein Video oder Bild hinzufügen.');
   const loc = clock();
   S.play = playState({ ...S.play, loop: pb.loop }, action, total(), Date.now(), loc.t);
   if (action !== 'restart') S.play = keepFade(S.play, loc);
@@ -2194,19 +2230,19 @@ function timeline() {
 /** Wiederholen-Knopf je Eintrag: Video läuft in Endlosschleife, bis ein anderes gewählt wird. */
 function loopBtn(it, single) {
   if (single) return el('span');
-  const tip = it.loop ? 'Endlosschleife aus' : 'Dieses Video in Endlosschleife';
+  const tip = isVideo(it) ? (it.loop ? 'Endlosschleife aus' : 'Dieses Video in Endlosschleife') : it.loop ? 'Nach der Standzeit weiter' : 'Dieses Bild stehen lassen';
   return el('button', { class: `icon-btn pl-loop ${it.loop ? 'on' : ''}`, 'data-tip': tip, 'aria-label': tip, 'aria-pressed': String(!!it.loop),
     onclick: () => { pushUndo(); editPlaylist(() => { if (it.loop) delete it.loop; else it.loop = true; }); }, html: icon('repeat', 14) });
 }
 function playlistRow(it, i, ci, single) {
-  const pat = !isVideo(it), m = pat ? null : mediaOf(it), codec = m?.info?.video?.name;
+  const pat = it.kind === 'pattern', m = mediaOf(it), codec = m?.info?.video?.name;
   const sub = pat ? ['Muster', fmtTime(it.duration)].join(' · ') : it.error ? (codec && m.verdict.kind === 'no' ? `${codec} · ${tr('Lässt sich nicht abspielen')}` : 'Lässt sich nicht abspielen')
-    : it.duration == null ? 'Lädt …' : [codec, `${it.width} × ${it.height}`, fmtTime(it.duration)].filter(Boolean).join(' · ');
+    : it.duration == null ? 'Lädt …' : isVideo(it) ? [codec, `${it.width} × ${it.height}`, fmtTime(it.duration)].filter(Boolean).join(' · ') : [tr('Standbild'), stillIdOf(it.src) ? '' : `${it.width} × ${it.height}`].filter(Boolean).join(' · ');
   const row = el('div', { class: `pl-row ${i === ci ? 'cur' : ''} ${it.error ? 'bad' : ''}`, draggable: 'true', 'data-i': i },
     el('span', { class: 'grip', 'aria-hidden': 'true', html: icon('grip', 14) }),
     el('span', { class: 'pl-n' }, String(i + 1)),
-    el('button', { class: 'pl-name', 'data-tip': pat ? it.file || 'Abspielen' : it.src, onclick: () => jumpTo(i) }, el('b', {}, it.name), el('span', { class: 'sub' }, sub)),
-    pat ? patterns.editBtn(it) : decodeTag(m) || el('span'),
+    el('button', { class: 'pl-name', 'data-tip': pat ? it.file || 'Abspielen' : stillIdOf(it.src) ? itemName(it) : it.src, onclick: () => jumpTo(i) }, el('b', {}, itemName(it)), el('span', { class: 'sub' }, sub)),
+    pat ? patterns.editBtn(it) : it.kind === 'image' && it.duration > 0 ? secsField(it, it.duration) : decodeTag(m) || el('span'),
     loopBtn(it, single),
     el('button', { class: 'icon-btn', 'data-tip': 'Aus der Liste entfernen', 'aria-label': 'Aus der Liste entfernen', onclick: () => removeVideo(i), html: icon('close', 14) }));
   row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-pl', String(i)); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
@@ -2239,22 +2275,24 @@ function playbackGroup() {
   // Dateien aus dem Finder/Explorer in die Liste ziehen
   pl.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
   pl.addEventListener('drop', (e) => {
-    const files = [...(e.dataTransfer.files || [])].map((f) => api.pathForFile?.(f) || f.path).filter((f) => f && VIDEO_EXT.includes(f.split('.').pop().toLowerCase()));
+    const files = [...(e.dataTransfer.files || [])].map((f) => api.pathForFile?.(f) || f.path).filter((f) => f && (VIDEO_EXT.includes(f.split('.').pop().toLowerCase()) || isImageFile(f)));
     if (files.length) { e.preventDefault(); addVideos(files); }
   });
   return [
     group(
-      list.length ? pl : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Keine Videos'))),
-      el('div', { class: 'r' }, el('div', { class: 'lbl' }, list.length > 1 ? el('span', { class: 'sub' }, `${list.length} ${list.every(isVideo) ? 'Videos' : 'Einträge'} · ${fmtTime(total())}`) : null),
-        el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: chooseVideo, id: 'btnVideo' }, ic('plus', 14), 'Hinzufügen …'),
-          el('button', { class: 'btn', onclick: () => patterns.open(), id: 'btnPattern' }, 'Muster …'))),
+      list.length ? pl : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Playlist ist leer'))),
+      el('div', { class: 'r sw' }, el('div', { class: 'lbl' }),
+        el('div', { class: 'ctl' },
+          el('button', { class: 'btn', onclick: () => stills.open(), id: 'btnStills' }, 'Bilder …'),
+          el('button', { class: 'btn', onclick: () => patterns.open(), id: 'btnPattern' }, 'Muster …'),
+          el('button', { class: 'btn', onclick: chooseVideo, id: 'btnVideo' }, ic('plus', 14), 'Dateien …'))),
     ),
     list.length ? group(
       el('div', { class: 'r sw' },
         el('div', { class: 'lbl', style: 'gap:6px' },
           el('button', { class: 'btn primary', id: 'btnPlay', style: 'min-width:92px', onclick: togglePlay }, ic(S.play.playing ? 'pause' : 'play', 14), S.play.playing ? 'Pause' : 'Abspielen'),
-          list.length > 1 ? iconBtn('prev', 'Vorheriges Video', () => step(-1)) : null,
-          list.length > 1 ? iconBtn('next', 'Nächstes Video', () => step(1)) : null,
+          list.length > 1 ? iconBtn('prev', 'Vorheriger Eintrag', () => step(-1)) : null,
+          list.length > 1 ? iconBtn('next', 'Nächster Eintrag', () => step(1)) : null,
           iconBtn('restart', 'Von vorn', () => setPlay('restart')))),
       timeline(),
       list.length > 1 ? r('Übergang', select([['cut', 'Schnitt'], ['fade', 'Ineinander'], ['black', 'Über Schwarz']], pb.transition, (v) => { pushUndo(); editPlaylist(() => { pb.transition = v; }); }, { id: 'selTransition' }),
@@ -2268,7 +2306,8 @@ function playbackGroup() {
       r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pushUndo(); pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
         { tip: 'Dreht das Video auf allen Ausgängen. Die Kalibrierung bleibt unverändert.' }),
       r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { pushUndo(); S.play = { ...seekState(S.play, clock().t), loop: v }; pb.loop = v; markDirty(); refresh(); }, { id: 'swLoop' }),
-        list.length > 1 ? { tip: 'Beginnt nach dem letzten Video von vorn. Einzelne Videos wiederholen: Symbol in der Liste.' } : undefined),
+        list.length > 1 ? { tip: 'Beginnt nach dem letzten Eintrag von vorn. Einzelne Videos wiederholen: Symbol in der Liste.' } : undefined),
+      list.filter((it) => it.kind === 'image' && it.duration > 0).length > 1 ? r('Standzeit aller Bilder', secsField(null, stillSeconds()), { tip: 'So lange bleibt jedes Bild stehen. Einzelne Bilder: Zahl in der Liste.' }) : null,
     ) : null,
     list.length ? more('playMore', 'Bildrate und Synchronisierung', group(
       r('Bildrate', select(FPS_CHOICES.map((f) => [f, f ? `${f} fps` : 'Wie Video']), pb.fps || 0, (v) => { pushUndo(); pb.fps = Number(v); markDirty(); refresh(); }),
@@ -2663,6 +2702,7 @@ window.addEventListener('keydown', (e) => {
     if (f?.type !== 'range' && lights.key(e)) e.preventDefault();
     return;
   }
+  if (stills.isOpen) { if (e.key === 'Escape') stills.close(); return; }
   if (!$('#camSheet').classList.contains('hidden')) { if (e.key === 'Escape') camcal.close(); return; }
   if (!$('#onboarding').classList.contains('hidden')) {
     if (e.key === 'Escape') closeOnboarding(false);
@@ -3093,7 +3133,7 @@ window.addEventListener('drop', async (e) => {
 async function dropFiles(files) {
   const ext = (f) => f.split('.').pop().toLowerCase();
   const proj = files.find((f) => OPEN_EXTS.includes(ext(f))), obj = files.find((f) => ext(f) === 'obj');
-  const vids = files.filter((f) => VIDEO_EXT.includes(ext(f)));
+  const vids = files.filter((f) => VIDEO_EXT.includes(ext(f)) || isImageFile(f));
   if (proj) return openProject(proj);
   if (obj && (await loadModelFromPath(obj))) markDirty();
   const shaders = files.filter((f) => SHADER_EXT.includes(ext(f)));
@@ -3235,6 +3275,7 @@ function applyLang(l) {
   labelPreviewBig();
   if (!$('#helpMenu').classList.contains('hidden')) { $('#helpMenu').classList.add('hidden'); toggleHelp(); }
   if (!$('#onboarding').classList.contains('hidden')) renderOnboarding();
+  stills.render();
   renderDocState();
   refresh();
   broadcast();
@@ -3313,5 +3354,5 @@ function showUpdateProgress(m) {
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, patterns, jumpTo, audio, setPlay, clock, toggleBlackout, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, stills, camcal, view, refresh, assignDisplay, setVideo, addVideos, patterns, jumpTo, audio, setPlay, clock, toggleBlackout, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

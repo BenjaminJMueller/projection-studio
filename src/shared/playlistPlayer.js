@@ -1,11 +1,17 @@
 // Spielt eine Playlist synchron zur gemeinsamen Uhr ab (Bild in den Ausgabefenstern, Ton im Hauptfenster).
 // Zwei Medienelemente: eines spielt, das andere hält den nächsten Eintrag bereit (geladen, auf 0).
 // Beim Wechsel wird nur getauscht, dadurch fast ohne Lücke. Bei einem Übergang laufen kurz beide.
+// Standbilder kommen aus einem StillCache, die Medienelemente ruhen dann.
 import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt, fadeOf, fadeWeights, isVideo } from './playback.js';
 
 export class PlaylistPlayer {
-  /** make(): neues HTMLMediaElement. onSwap(element, index): aktives Element hat gewechselt. */
-  constructor(make, onSwap = () => {}) {
+  /**
+   * make(): neues HTMLMediaElement. onSwap(element, index): gezeigter Inhalt hat gewechselt (Element oder Standbild).
+   * stills: StillCache (Ton: keiner).
+   */
+  constructor(make, onSwap = () => {}, stills = null) {
+    this.stills = stills;
+    this.still = null; // Standbild des aktuellen Eintrags (aus dem StillCache), bei Video und Muster null
     this.players = [0, 1].map(() => ({ el: make(), url: '' }));
     this.cur = 0;
     this.onSwap = onSwap;
@@ -25,12 +31,19 @@ export class PlaylistPlayer {
     this.cur = i;
     this.onSwap(this.players[i].el, i);
   }
-  stop() { clearTimeout(this.due); this.tr = null; for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
+  setStill(still) {
+    if (this.still === still) return;
+    this.still = still;
+    this.onSwap(this.el, this.cur);
+  }
+  /** Fertiges Standbild eines Eintrags oder null; lädt es sonst im Hintergrund. */
+  stillOf(it) { return it?.kind === 'image' ? this.stills?.get(it.src) || null : null; }
+  stop() { clearTimeout(this.due); this.tr = null; this.setStill(null); for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
 
   /**
-   * Was gerade zu sehen ist: [{ item, local, looping, el, w }], im Übergang der alte und der neue Eintrag mit
-   * ihren Anteilen, sonst einer mit w = 1. el ist das Videoelement, null bei Einträgen ohne Video.
-   * Ist das neue Video noch nicht geladen, bleibt das alte stehen, bis es so weit ist, und blendet dann
+   * Was gerade zu sehen ist: [{ item, local, looping, el, still, w }], im Übergang der alte und der neue Eintrag mit
+   * ihren Anteilen, sonst einer mit w = 1. el ist das Videoelement, null bei Einträgen ohne Video,
+   * still das Standbild. Ist das neue Video oder Bild noch nicht geladen, bleibt das alte stehen, bis es so weit ist, und blendet dann
    * in der restlichen Zeit über. Wird je gezeichnetem Bild aufgerufen, rechnet nur auf der Uhr.
    */
   layers(pb, play, delayMs = 0) {
@@ -38,17 +51,22 @@ export class PlaylistPlayer {
     if (!items.length || !play) { this.tr = null; return [{ item: null, local: 0, looping: false, el: this.el, w: 1 }]; }
     const loc = clockAt(items, play, Date.now() - delayMs, fadeOf(pb));
     const elOf = (it) => { const u = fileUrl(it.src); return this.players.find((pl) => pl.url === u)?.el; };
-    const layer = (x, el, w) => ({ item: items[x.index], local: x.local, looping: x.looping ?? !!items[x.index].loop, el, w });
-    const to = items[loc.index], video = isVideo(to);
-    const from = loc.from && items[loc.from.index], a = from && (isVideo(from) ? elOf(from) : null);
-    if (!from || a === undefined) { this.tr = null; return [layer(loc, video ? this.el : null, 1)]; }
-    const b = video ? elOf(to) : null, ready = !video || (!!b && b.readyState >= 2);
+    const layer = (x, el, still, w) => ({ item: items[x.index], local: x.local, looping: x.looping ?? !!items[x.index].loop, el, still, w });
+    const to = items[loc.index], video = isVideo(to), image = to.kind === 'image', still = this.stillOf(to);
+    const from = loc.from && items[loc.from.index], a = from && (isVideo(from) ? elOf(from) : null), fromStill = this.stillOf(from);
+    if (!from || a === undefined || (from.kind === 'image' && !fromStill)) {
+      this.tr = null;
+      // Standbild noch nicht geladen: bis dahin bleibt stehen, was vorher zu sehen war
+      const shown = still || (image ? this.still : null);
+      return [layer(loc, video || (image && !shown) ? this.el : null, shown, 1)];
+    }
+    const b = video ? elOf(to) : null, ready = video ? !!b && b.readyState >= 2 : !image || !!still;
     const key = `${loc.from.index}>${loc.index}`;
     if (this.tr?.key !== key) this.tr = { key, m0: 0 };
     let m = loc.mix;
     if (!ready) { this.tr.m0 = m; m = 0; } else if (play.playing) m = Math.max(0, (m - this.tr.m0) / (1 - this.tr.m0));
     const [wa, wb] = fadeWeights(pb.transition, m);
-    return ready ? [layer(loc.from, a, wa), layer(loc, b, wb)] : [layer(loc.from, a, wa)];
+    return ready ? [layer(loc.from, a, fromStill, wa), layer(loc, b, still, wb)] : [layer(loc.from, a, fromStill, wa)];
   }
   /** Läuft im zuletzt mit layers() abgefragten Bild ein Übergang? */
   get mixing() { return !!this.tr; }
@@ -61,7 +79,7 @@ export class PlaylistPlayer {
    * Kosten: ein paar Rechenschritte pro Videobild.
    */
   frameSync(el, meta, pb, play, delayMs = 0) {
-    if (el !== this.el || !play?.playing || !meta) return;
+    if (el !== this.el || this.still || !play?.playing || !meta) return;
     const dur = el.duration;
     if (!(dur > 0)) return;
     // Bilddauer aus aufeinanderfolgenden Bildern schätzen
@@ -129,12 +147,15 @@ export class PlaylistPlayer {
     if (!items.length || !play) return this.stop();
     const fade = fadeOf(pb);
     const loc = clockAt(items, play, now, fade), { index, local, looping } = loc;
-    // Übergang pünktlich beginnen, nicht erst beim nächsten Abgleich
+    // Übergang und Ende eines Bilds oder Musters pünktlich, nicht erst beim nächsten Abgleich (Videos melden ihr Ende)
     clearTimeout(this.due);
-    if (fade > 0 && play.playing && loc.left < 0.3) this.due = setTimeout(() => this.sync(pb, play, lead, delayMs), loc.left * 1000 + 2);
+    if ((fade > 0 || !isVideo(items[index])) && play.playing && loc.left < 0.3) this.due = setTimeout(() => this.sync(pb, play, lead, delayMs), loc.left * 1000 + 2);
     const to = items[index], from = loc.from && items[loc.from.index];
     const fromVideo = !!from && isVideo(from);
+    this.stillOf(items[(index + 1) % items.length]); // Nächstes schon laden
+    const still = this.stillOf(to);
     if (!isVideo(to)) {
+      if (still || to.kind !== 'image') this.setStill(still);
       if (fromVideo) this.keepOnly(from, loc.from.local, play);
       else this.idle(items[(index + 1) % items.length]);
       this.onMix?.(loc, pb, play);
@@ -154,6 +175,7 @@ export class PlaylistPlayer {
       } else if (spare.url && spare.url !== url) this.setSrc(spare, '');
       if (!spare.el.paused) spare.el.pause();
     }
+    this.setStill(null);
     this.onMix?.(loc, pb, play);
     const single = items.length === 1;
     const lp = single ? !!play.loop : looping;

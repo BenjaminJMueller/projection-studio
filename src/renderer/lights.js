@@ -7,6 +7,7 @@
 // sonst einmal pro Sekunde zum Halten. Das Videobild wird auf der GPU verkleinert (Canvas ohne
 // willReadFrequently), zurückgelesen werden nur die kleinen Messbilder, nie das ganze Videobild.
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
+import { StillCache } from '../shared/stillcache.js';
 import { playlistOf, clockAt, blackLevel, fadeOf } from '../shared/playback.js';
 import { isPattern } from '../shared/patterns.js';
 import { PatternCanvas } from '../shared/patterngpu.js';
@@ -24,7 +25,10 @@ export function createLights(h) {
   const L = () => (S.project.lights ||= DEFAULT_LIGHTS());
 
   // ------------------------------------------------------------ Messung und Senden
-  const player = new PlaylistPlayer(() => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; return v; });
+  const player = new PlaylistPlayer(() => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; return v; },
+    () => {}, new StillCache({ max: 512 }));
+  /** Gezeigtes Bild: Standbild oder Videoelement, mit Größe. */
+  const source = () => (player.still ? { img: player.still.image, w: player.still.image.width, h: player.still.image.height } : { img: player.el, w: player.el.videoWidth, h: player.el.videoHeight });
   const cv = document.createElement('canvas');
   const cx = cv.getContext('2d', { willReadFrequently: true });
   // Zwischenstufe auf der GPU: doppelt so groß wie das Messbild, damit der Browser sie beschleunigt
@@ -45,8 +49,8 @@ export function createLights(h) {
     entry = c && { ...c, item: items[c.index] };
     pattern = isPattern(entry?.item);
   }
-  const layerReady = (l) => isPattern(l.item) || (l.el.readyState >= 2 && l.el.videoWidth > 0);
-  const layerImage = (l) => (isPattern(l.item) ? (patternCanvas ||= new PatternCanvas(SAMPLE_W * 2)).render(l.item, l.local, l.looping) : l.el);
+  const layerReady = (l) => isPattern(l.item) || !!l.still || (l.el?.readyState >= 2 && l.el.videoWidth > 0);
+  const layerImage = (l) => (isPattern(l.item) ? (patternCanvas ||= new PatternCanvas(SAMPLE_W * 2)).render(l.item, l.local, l.looping) : l.still ? l.still.image : l.el);
   /** Aktuelles Bild (im Übergang beide) so gedreht, wie es auf dem Modell liegt, in ein Canvas zeichnen. */
   function drawFrame(ctx, w, h, level = 1) {
     const rot = ((S.project.playback.rotate || 0) % 360 + 360) % 360;
@@ -67,9 +71,9 @@ export function createLights(h) {
   /** Seitenverhältnis (Breite/Höhe) des Bilds, wie es auf dem Modell liegt. */
   function frameAspect() {
     if (pattern) return 1;
-    const v = player.el;
+    const v = source();
     const it = playlistOf(S.project.playback)[0];
-    const w = v.videoWidth || it?.width || 16, h = v.videoHeight || it?.height || 9;
+    const w = v.w || it?.width || 16, h = v.h || it?.height || 9;
     const rot = ((S.project.playback.rotate || 0) % 180 + 180) % 180;
     return rot ? h / w : w / h;
   }
