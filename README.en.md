@@ -72,7 +72,7 @@ In dark images, overlaps show as brighter rectangles because projectors emit som
 
 ### 4. Output
 
-This step has four tabs: *Image* (projectors and playback), *Sound*, *Lights* and *Connection* (TouchDesigner). A green dot shows that sound, lights or the live link is currently on.
+This step has four tabs: *Image* (projectors and playback), *Audio*, *Lights* and *Connection* (TouchDesigner). A green dot shows that audio, lights or the live link is currently on.
 
 ![Output](docs/screenshots/en/08b-wiedergabe.webp)
 
