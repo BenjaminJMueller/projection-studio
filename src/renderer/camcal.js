@@ -1,7 +1,8 @@
 // Assistent „Mit Kamera kalibrieren“: pro Projektor. Start sind immer die (groben) Punkte von Hand
 // dieses Projektors, mindestens 4; danach werden Projektor und Kamera gemeinsam gelöst. Testmuster
 // (Gray-Code), Schärfe- und Bewegungsprüfung, mehrere Standorte. Dazu der Gesamtausgleich aller
-// kalibrierten Projektoren und das Nachmessen der Überlappungen (Feinkorrektur, core/overlap.js).
+// kalibrierten Projektoren, das Nachmessen der Überlappungen (Feinkorrektur, core/overlap.js) und der
+// Tagesabgleich gegen eine Referenz (core/daily.js).
 // Rechnung: shared/graycode.js (Muster, Dekodierung, Schärfe) und core/autocal.js (3D, Solver).
 import { patternPlan, GrayDecoder, filterCells, thinCells, focusMeasure, estimateSettle, cameraMoved, mergeSharpness, SHARP_LIMIT } from '../shared/graycode.js';
 import { stepEdge, fastTiming, captureFast, stepSettled, stepDroop, exposureChange } from '../shared/fastcapture.js';
@@ -9,6 +10,7 @@ import { lightCells, patternGroups, GroupDecoder } from '../shared/multicap.js';
 import { Camera, listCameras, findCamera } from './camera.js';
 import { PhoneLink, PHONE_ID } from './phoneCamera.js';
 import { projectPoint } from '../core/solver.js';
+import { dropFromRef } from '../core/daily.js';
 import { suggestImageMode, IMAGE_MODES } from '../core/lenses.js';
 import { Coverage3D } from './coverage3d.js';
 
@@ -247,8 +249,13 @@ export function createCamcal(h) {
   /** Überlappungen nachmessen: wie der Gesamtausgleich alle Projektoren je Standort, Ergebnis ist die Feinkorrektur. */
   async function openOverlap() { await open(null, true, true); }
 
-  async function open(projectorId, global = false, overlap = false) {
+  /** Tagesabgleich: 'ref' nimmt die Referenz auf, 'check' misst dagegen. Ergebnis ist die Tageskorrektur (warp.day). */
+  async function openDay(kind) { await open(null, true, false, kind); }
+
+  async function open(projectorId, global = false, overlap = false, day = null) {
     W.global = global;
+    W.day = day;
+    W.refSite = null;
     W.overlap = overlap;
     W.targetId = global ? null : projectorId || active().id;
     Object.assign(W, { step: 'setup', sessions: [], result: null, keepManual: false, blur: null, message: '', busy: false, progress: null, level: 255, groups: null });
@@ -458,7 +465,7 @@ export function createCamcal(h) {
   function computing() {
     W.message = ''; W.computing = true; W.stage = 'compute'; W.comp = null;
     // nur der Gesamtausgleich rechnet in mehreren Teilen
-    W.compute = W.global && !W.overlap ? COMP.filter(([k]) => k !== 'overlap' || W.sessions.some((x) => x.dense)) : null;
+    W.compute = W.global && !W.overlap && !W.day ? COMP.filter(([k]) => k !== 'overlap' || W.sessions.some((x) => x.dense)) : null;
     compT0 = performance.now();
     show([], { kind: 'black' });
     compShow();
@@ -575,16 +582,18 @@ export function createCamcal(h) {
     render();
     try {
       await ensureMesh();
+      const image = W.day === 'ref' ? await g(aimImage()) : null;
       const all = calibrated().map((p) => p.id);
       // Gleichzeitig: die Kennung (je Projektor Weiß gegen Schwarz) fällt bei der Helligkeitsprüfung mit an
-      const maps = W.overlap || !allAtOnce() ? null : {};
-      const dense = !W.overlap && withOverlap() ? [] : null;
+      const maps = W.day || (!W.overlap && allAtOnce()) ? {} : null;
+      const dense = !W.overlap && !W.day && withOverlap() ? [] : null;
       W.groups = null;
       await prepare(all, maps && ((id, w, b) => { maps[id] = lightCells(w, b, W.source.width, W.source.height); }));
       W.progress = { text: tr('Sichtbare Projektoren werden gesucht …'), value: 0 }; updateProgress();
       const ids = maps ? all.filter((id) => maps[id]?.fraction > 0.005) : await visible(all);
       if (!ids.length) throw new Error(tr('Die Kamera sieht keinen kalibrierten Projektor. Kamera auf die Projektionsfläche richten.'));
       if (W.overlap && ids.length < 2) throw new Error(tr('Die Kamera sieht nur einen Projektor. Auf eine Überlappung richten.'));
+      if (W.day && ids.length < 2) throw new Error(tr('Die Kamera sieht nur einen Projektor. Sie muss mindestens zwei sehen.'));
       const src = W.source, views = [], skipped = [];
       // Schärfeansicht: alle Projektoren des Standorts in einer Karte, darunter das hellste Weißbild je Pixel
       let sharp = 1, white = null;
@@ -615,7 +624,7 @@ export function createCamcal(h) {
         for (const { p, dec, assess } of parts) {
           // Überlappungen: alle Zellen (dicht), Gesamtausgleich: gleichmäßig ausgedünnt
           const cells = filterCells(dec.cells(assess.drop));
-          views.push({ id: p.id, cells: W.overlap ? cells : thinCells(cells, p.resolution[0], p.resolution[1], 300) });
+          views.push({ id: p.id, cells: W.overlap || W.day ? cells : thinCells(cells, p.resolution[0], p.resolution[1], 300) });
           dense?.push({ id: p.id, cells });
           sharp = Math.min(sharp, assess.sharp);
           smaps.push(dec.sharpnessMap(assess.probe));
@@ -624,7 +633,7 @@ export function createCamcal(h) {
         else { const d = white.data, n = t.white; for (let i = 0; i < d.length; i++) if (n[i] > d[i]) d[i] = n[i]; }
       }
       if (!views.length || (W.overlap && skipped.length && views.length < 2)) throw new Error(tr('Schnell messen war nicht sicher genug. Kamera fest aufstellen, Raum abdunkeln oder „Schnell messen“ auf „An“ stellen.'));
-      W.sessions.push({ views, dense, skipped, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}`, sharp, map: mergeSharpness(smaps), white });
+      W.sessions.push({ views, dense, skipped, image, camW: src.width, camH: src.height, group: `${W.cameraId}|${src.width}x${src.height}`, sharp, map: mergeSharpness(smaps), white });
       computing();
       const before = W.result;
       await solve();
@@ -685,10 +694,27 @@ export function createCamcal(h) {
   }
 
   /** Überlappungen aus dichten Zellen; solOf(p): Lösung, auf die sich die Korrektur bezieht. */
-  const overlapRun = (sessions, solOf = (p) => p.solution) => run({ kind: 'overlap', opts: {
-    projectors: calibrated().map((p) => ({ id: p.id, solution: solOf(p), width: p.resolution[0], height: p.resolution[1], visible: lensFor(p, S.project).visible, warp: p.warp || null })),
+  const overlapRun = (sessions, solOf = (p) => p.solution, warpOf = (p) => p.warp || null) => run({ kind: 'overlap', opts: {
+    projectors: calibrated().map((p) => ({ id: p.id, solution: solOf(p), width: p.resolution[0], height: p.resolution[1], visible: lensFor(p, S.project).visible, warp: warpOf(p) })),
     sessions,
   } });
+  /** Neu kalibriert: Tageskorrektur und Referenz dieser Projektoren gelten für die alte Lage und entfallen. */
+  function forgetDay(ps) {
+    for (const p of ps) if (p.warp?.day) delete p.warp.day;
+    const had = S.project.dayRef;
+    S.project.dayRef = dropFromRef(had, ps.map((p) => p.id));
+    return had !== S.project.dayRef ? ` · ${tr('Referenz für den Tagesabgleich neu aufnehmen')}` : '';
+  }
+  /** Kamerabild beim Ausrichten, klein, als Vorlage zum Aufstellen an den folgenden Tagen. */
+  async function aimImage() {
+    const f = await W.source.frame(true), k = Math.max(1, Math.ceil(f.w / 480));
+    const c = document.createElement('canvas');
+    c.width = Math.floor(f.w / k); c.height = Math.floor(f.h / k);
+    const x2 = c.getContext('2d'), img = x2.createImageData(c.width, c.height);
+    for (let y = 0, i = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, i += 4) { img.data[i] = img.data[i + 1] = img.data[i + 2] = f.data[y * k * f.w + x * k]; img.data[i + 3] = 255; }
+    x2.putImageData(img, 0, 0);
+    return c.toDataURL('image/jpeg', 0.6);
+  }
   /** Standorte des Gesamtausgleichs, bei denen die Überlappungen mitgemessen wurden. */
   const denseSessions = () => W.sessions.filter((s) => s.dense).map(({ dense, camW, camH }) => ({ views: dense, camW, camH }));
   /**
@@ -727,6 +753,14 @@ export function createCamcal(h) {
   }
 
   async function solve() {
+    if (W.day) {
+      W.result = await run({ kind: W.day === 'ref' ? 'dayRef' : 'day', opts: {
+        projectors: calibrated().map((p) => ({ id: p.id, solution: p.solution, width: p.resolution[0], height: p.resolution[1], warp: p.warp || null })),
+        sessions: W.sessions.map(({ views, camW, camH, image }) => ({ views, camW, camH, image })),
+        ref: W.day === 'ref' ? null : { sites: S.project.dayRef.sites.map(({ image, ...s }) => s) },
+      } });
+      return;
+    }
     if (W.overlap) {
       W.result = await overlapRun(W.sessions.map(({ views, camW, camH }) => ({ views, camW, camH })));
       return;
@@ -742,7 +776,8 @@ export function createCamcal(h) {
       // Ergebnis; beim Übernehmen wird mit den endgültigen Lösungen noch einmal gerechnet)
       const ds = denseSessions(), res = W.result;
       if (res?.ok && ds.length) compStep({ kind: 'overlap' });
-      if (res?.ok && ds.length) res.overlap = await overlapRun(ds, (p) => (res.results[p.id]?.ok ? res.results[p.id].solution : p.solution)).catch((e) => ({ ok: false, message: e.message }));
+      if (res?.ok && ds.length) res.overlap = await overlapRun(ds, (p) => (res.results[p.id]?.ok ? res.results[p.id].solution : p.solution),
+        (p) => (res.results[p.id]?.ok && p.warp ? { ...p.warp, day: null } : p.warp || null)).catch((e) => ({ ok: false, message: e.message }));
       return;
     }
     const p = target();
@@ -808,6 +843,7 @@ export function createCamcal(h) {
     if (!res?.ok || W.busy) return;
     const ov = res.overlap?.ok;
     h.pushUndo?.();
+    const note = forgetDay(S.project.projectors.filter((p) => res.results[p.id]?.ok));
     let n = 0, off = 0, fixed = 0;
     const done = [];
     for (const [id, r] of Object.entries(res.results)) {
@@ -840,7 +876,7 @@ export function createCamcal(h) {
     markDirty();
     close();
     refresh();
-    toast(tr(`Gesamtausgleich: ${n} Projektoren übernommen`) + (off ? ` · ${tr(`${off} Punkte von Hand abgewählt`)}` : '') + (fixed ? ` · ${tr(`Überlappungen bei ${fixed} Projektoren korrigiert`)}` : ''));
+    toast(tr(`Gesamtausgleich: ${n} Projektoren übernommen`) + (off ? ` · ${tr(`${off} Punkte von Hand abgewählt`)}` : '') + (fixed ? ` · ${tr(`Überlappungen bei ${fixed} Projektoren korrigiert`)}` : '') + note);
   }
 
   /** Überlappungs-Korrektur in die Feinkorrektur der Projektoren übernehmen (Gitter und Pins bleiben). */
@@ -861,12 +897,35 @@ export function createCamcal(h) {
     toast(tr(`Überlappungen: ${n} Projektoren korrigiert.`));
   }
 
+  /** Referenz bzw. Tageskorrektur übernehmen. Lösung und übrige Feinkorrektur bleiben, wie sie sind. */
+  function applyDay() {
+    const res = W.result;
+    if (!res?.ok) return;
+    h.pushUndo?.();
+    const date = new Date().toISOString();
+    let n = 0;
+    if (W.day === 'ref') { S.project.dayRef = { ...res.ref, date }; n = res.projectors.length; }
+    else for (const p of S.project.projectors) {
+      const r = res.results[p.id];
+      if (!r?.ok) continue;
+      h.ensureWarp(p).day = { ...r.day, date };
+      n++;
+    }
+    const text = W.day === 'ref' ? `Referenz mit ${n} Projektoren aufgenommen.` : `Tagesabgleich: ${n} Projektoren angepasst.`;
+    markDirty();
+    close();
+    refresh();
+    toast(tr(text));
+  }
+
   function apply() {
+    if (W.day) return applyDay();
     if (W.overlap) return applyOverlap();
     if (W.global) return applyGlobal();
     const p = target(), res = W.result;
     if (!res?.ok) return;
     h.pushUndo?.();
+    const note = forgetDay([p]);
     const pts = thinCells(res.points.map((x) => ({ u: x.image[0], v: x.image[1], x: 0, y: 0, pt: x })), p.resolution[0], p.resolution[1], 400).map((c) => c.pt);
     p.autoPoints = pts.map((x) => ({ world: x.world.map((v) => +v.toFixed(5)), image: [+x.image[0].toFixed(2), +x.image[1].toFixed(2)] }));
     p.autoCal = { date: new Date().toISOString(), positions: W.sessions.length, sharp: +Math.min(...W.sessions.map((s) => s.sharp)).toFixed(2), self: true, lens: res.distortion || 0 };
@@ -876,7 +935,7 @@ export function createCamcal(h) {
     markDirty();
     close();
     refresh();
-    toast(tr(`${displayName(p)}: ${pts.length} Kamera-Punkte übernommen`) + (off ? ` · ${tr(`${off} grobe Punkte abgewählt`)}` : ''));
+    toast(tr(`${displayName(p)}: ${pts.length} Kamera-Punkte übernommen`) + (off ? ` · ${tr(`${off} grobe Punkte abgewählt`)}` : '') + note);
   }
 
   // ------------------------------------------------------------ Oberfläche
@@ -1044,7 +1103,69 @@ export function createCamcal(h) {
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
     ];
   }
+  function daySetupStep() {
+    const outputsOk = S.openOutputs?.size > 0, n = calibrated().length, ref = W.day === 'ref';
+    const camRow = W.simulated ? null : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Kamera')),
+      el('div', { class: 'ctl' }, el('select', { onchange: (e) => chooseCamera(e.target.value) }, ...cameraOptions())));
+    const notes = [];
+    if (n < 2) notes.push('Erst mindestens zwei Projektoren kalibrieren.');
+    if (!outputsOk) notes.push('Die Ausgänge sind geschlossen.');
+    // Bild vom Aufnehmen der Referenz halb durchsichtig über dem Kamerabild: so steht die Kamera schnell wieder richtig
+    const images = ref ? [] : (S.project.dayRef?.sites || []).map((s) => s.image);
+    const at = Math.min(images.length - 1, W.refSite ?? W.sessions.length);
+    const view = preview();
+    if (images[at] && W.ghost !== false) view.append(el('img', { class: 'cam-ghost', src: images[at], alt: '' }));
+    return [
+      el('h1', {}, ref ? 'Referenz aufnehmen' : 'Tagesabgleich'),
+      el('p', { class: 'lead' }, ref
+        ? W.sessions.length ? 'Kamera auf die übrigen Projektoren richten.' : 'Nur aufnehmen, wenn das Bild gut sitzt. Die Kamera sollte möglichst viele Projektoren sehen und täglich dort stehen können.'
+        : 'Kamera so aufstellen, dass sich ihr Bild mit dem Referenzbild deckt. Ungefähr reicht.'),
+      view,
+      el('div', { class: 'group' }, camRow,
+        images[at] ? el('div', { class: 'r sw' }, el('div', { class: 'lbl' }, el('span', {}, 'Referenzbild einblenden')),
+          el('div', { class: 'ctl', style: 'display:flex;gap:10px;align-items:center' },
+            images.length > 1 ? el('div', { class: 'seg', id: 'segDaySite', 'aria-label': 'Standort' }, ...images.map((_, i) => el('button', { class: i === at ? 'on' : '', onclick: () => { W.refSite = i; render(); } }, String(i + 1)))) : null,
+            el('input', { type: 'checkbox', class: 'switch', id: 'swDayGhost', checked: W.ghost !== false, onchange: (e) => { W.ghost = e.target.checked; render(); } }))) : null,
+        el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Projektoren'),
+          h.infoBtn(ref ? 'Merkt sich, wo jeder Projektorpixel im Kamerabild ankommt. Sieht die Kamera nicht alle Projektoren, weitere Standorte aufnehmen.'
+            : 'Vergleicht mit der Referenz und schiebt jedes verrutschte Bild zurück. Bewegen sich alle Projektoren gemeinsam, ist das nicht zu erkennen.')),
+          el('div', { class: 'ctl' }, el('span', { class: 'muted' }, tr(`${n} kalibriert`)))),
+        focusBar(), fastRow()),
+      notes.length ? el('div', { class: 'notes cam-notes' }, ...notes.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
+      !outputsOk ? el('button', { class: 'btn', onclick: async () => { await toggleOutputs(true); render(); showAim(); } }, 'Ausgänge öffnen') : null,
+      W.message ? el('p', { class: 'lead tune-msg bad' }, W.message) : null,
+    ];
+  }
+  function dayResultStep() {
+    const res = W.result, ref = W.day === 'ref', tips = [];
+    const inRef = ref ? calibrated() : calibrated().filter((p) => S.project.dayRef?.sites.some((s) => s.views.some((v) => v.id === p.id)));
+    let okN = 0, gone = 0, failed = false;
+    const rows = inRef.map((p) => {
+      const r = ref ? { ok: !!res?.projectors?.includes(p.id) } : res?.results?.[p.id];
+      if (r?.ok) okN++; else if (r?.message) failed = true; else gone++;
+      const text = !r?.ok ? tr(r?.message || 'nicht gesehen') : ref ? 'aufgenommen'
+        : r.before.rms < 0.7 ? 'unverändert' : tr(`${nf(r.before.rms, 1)} → ${nf(r.after.rms, 1)} px`);
+      return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, displayName(p), r?.ok && !ref ? el('span', { class: 'sub' }, tr(`${Math.round(r.measured * 100)} % gemessen`)) : null)),
+        el('div', { class: 'ctl' }, el('span', { class: r?.ok && !(r.before?.rms < 0.7) ? '' : 'muted' }, text)));
+    });
+    if (gone || (ref && okN < inRef.length)) tips.push(ref ? 'Nicht gesehene Projektoren werden nicht abgeglichen. Für sie einen weiteren Standort aufnehmen.' : 'Nicht gesehene Projektoren bleiben unverändert. Für sie einen weiteren Standort messen.');
+    if (failed) tips.push('Projektoren ohne Ergebnis bleiben unverändert. Weiteren Standort messen oder neu kalibrieren.');
+    if (res?.moved > 0.3) tips.push(tr(`Die Kamera steht etwa ${Math.round(res.moved * 100)} cm neben dem Referenz-Standort. Näher daran wird es genauer.`));
+    const last = W.sessions.at(-1);
+    return [
+      el('h1', {}, 'Ergebnis'),
+      el('div', { class: `status ${res?.ok && !tips.length ? 'ok' : 'warn'}` },
+        el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(res?.ok ? 'check' : 'alert', 16)),
+          el('div', {}, el('b', {}, !res?.ok ? 'Keine Lösung' : ref ? tr(`${okN} Projektoren in der Referenz`) : tr(`${okN} Projektoren abgeglichen`)),
+            el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
+          res?.ok && !ref ? h.infoBtn('Verschiebung gegenüber der Referenz jetzt und nach dem Übernehmen, in Projektorpixeln.') : null)),
+      el('div', { class: 'group' }, ...rows),
+      last ? resultMaps(last, null, null) : null,
+      tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
+    ];
+  }
   function setupStep() {
+    if (W.day) return daySetupStep();
     if (W.overlap) return overlapSetupStep();
     if (W.global) return globalSetupStep();
     const p = target();
@@ -1131,6 +1252,7 @@ export function createCamcal(h) {
     ];
   }
   function resultStep() {
+    if (W.day) return dayResultStep();
     if (W.overlap) return overlapResultStep();
     if (W.global) return globalResultStep();
     const res = W.result, p = target();
@@ -1227,7 +1349,7 @@ export function createCamcal(h) {
     const r = root();
     if (!r || r.classList.contains('hidden')) return;
     const body = W.step === 'setup' ? setupStep() : W.step === 'measure' ? measureStep() : resultStep();
-    const canMeasure = !!W.source && (W.global ? calibrated().length > (W.overlap ? 1 : 0) : hasStart()) && S.openOutputs?.size > 0;
+    const canMeasure = !!W.source && (W.global ? calibrated().length > (W.overlap || W.day ? 1 : 0) : hasStart()) && S.openOutputs?.size > 0;
     const foot = W.blur
       ? [el('button', { class: 'btn', onclick: () => W.blur.resolve('cancel') }, 'Abbrechen'),
         el('button', { class: 'btn', onclick: () => W.blur.resolve('use') }, 'Trotzdem verwenden'),
@@ -1247,5 +1369,5 @@ export function createCamcal(h) {
     updateProgress();
   }
 
-  return { open, openGlobal, openOverlap, close, cancel, render, onShown, useSource, state: W };
+  return { open, openGlobal, openOverlap, openDay, close, cancel, render, onShown, useSource, state: W };
 }

@@ -124,6 +124,15 @@ Mit *Gleichzeitig* zeigen Projektoren, deren Bilder sich nicht berühren, ihre M
 
 Grenzen: Es braucht für jeden Projektor mindestens 4 Punkte von Hand, und auf einer ebenen Fläche (eine einzelne Wand) lässt sich der Projektor so nicht eindeutig bestimmen. Wie weit sich Belichtung und Fokus feststellen lassen, hängt von Kamera und System ab (unter macOS oft eingeschränkt); dann den Raum abdunkeln.
 
+### Täglich abgleichen
+
+Über Nacht verrutschen Projektoren oder Spiegel leicht um einige Pixel. Der *Tagesabgleich* (*Kalibrieren* → *Kamera*) holt das vor der Öffnung zurück, ohne neu zu kalibrieren:
+
+1. Einmal, wenn nach Kalibrierung und Feinkorrektur alles sitzt: *Referenz aufnehmen …*. Die Kamera sollte möglichst viele Projektoren sehen (mindestens zwei). Für die übrigen weitere Standorte aufnehmen.
+2. An jedem Tag: *Abgleichen …*. Das Referenzbild liegt halb durchsichtig über dem Kamerabild, so steht die Kamera schnell wieder ungefähr richtig. Messen, Ergebnis ansehen, *Übernehmen*.
+
+Die Korrektur kommt als eigene Ebene dazu. Kalibrierung und Feinkorrektur bleiben unverändert, sie lässt sich ausschalten und entfernen, und jeder Abgleich bezieht sich wieder auf die Referenz. Wird ein Projektor mit der Kamera neu kalibriert, danach die Referenz neu aufnehmen. Haben sich alle Projektoren gemeinsam verschoben, kann die Kamera das nicht erkennen.
+
 ### Handy als Kamera
 
 Statt einer Webcam kann ein Handy (z. B. iPhone) die Kamera sein. In der Kameraauswahl des Assistenten *Handy oder iPhone (WLAN)* wählen, den QR-Code scannen, die Warnung zum Zertifikat einmal bestätigen und *Kamera freigeben* tippen. Handy und Rechner müssen im selben WLAN sein, Internet ist nicht nötig. Das Handy fest aufstellen (Stativ), quer halten, die Seite offen und das Display an lassen. *Display abdunkeln* schaltet das Vorschaubild auf dem Handy aus, damit es den Raum nicht aufhellt. Unter macOS erscheint ein iPhone über die Integrationskamera (Continuity Camera) auch direkt als normale Kamera in der Auswahl.
@@ -222,7 +231,7 @@ Für die Live-Verbindung braucht es in TouchDesigner einen OSC In DAT auf Port 7
 | 3D-Modell | nur OBJ, Materialien und Texturen werden ignoriert. Die Demo hat rund 16 000 Dreiecke, deutlich größere Modelle sind nicht erprobt. |
 | Projektor-Typen | Datenbank mit geprüften Datenblattwerten (Epson EB-535W, BenQ MW632ST, Optoma GT1080HDR, Epson EB-L1050U, Panasonic PT-VMZ60), eigene Typen aus dem Datenblatt (native Auflösung, Wurfverhältnis, Zoom, fester Offset oder Lens Shift), dazu allgemeine Voreinstellungen. Verzeichnung des Objektivs wird bei der Kalibrierung mit Kamera mitgerechnet, Reste gleicht die Feinkorrektur aus. |
 | Kalibrierung | von Hand ab 4 Punktpaaren (6 gut verteilte sind ideal), danach auf Wunsch genauer mit Kamera und Testmustern, siehe unten. Mögliche Punkte (Ecken und Grate des Modells) werden im 3D-Modell angezeigt. Optional Standort des Projektors mit Toleranz vorgeben und Bildmodus des Projektors (Normal/16:9, Zoom, Nativ) einstellen. |
-| Feinkorrektur | Gitter 2 bis 33 Stützpunkte je Richtung, optional Bézier-Anfasser, bis zu 200 freie Punkte je Projektor, Korrektur der Überlappungen mit der Kamera |
+| Feinkorrektur | Gitter 2 bis 33 Stützpunkte je Richtung, optional Bézier-Anfasser, bis zu 200 freie Punkte je Projektor, Korrektur der Überlappungen und Tagesabgleich mit der Kamera |
 | Masken | automatische Überblendung mit Vorrang für den näheren Projektor, Masken malen oder als Vieleck, Nachbar übernimmt ausgeblendete Stellen |
 | Video | Playlist, Start/Pause mit Leertaste, *Schleife* bzw. *Liste wiederholen*, einzelne Videos der Playlist in Endlosschleife (Wiederholen-Symbol in der Liste, läuft bis ein anderes Video gewählt wird), Bildrate einstellbar (frei, 24, 25, 30, 50, 60), Anzeige der aktuellen Bildrate. Formate, die Chromium abspielt: H.264 und AAC in MP4/MOV, VP8, VP9 und AV1 in WebM/MKV. H.265/HEVC nur, wenn das System es in Hardware dekodiert. ProRes, HAP, DXV und Bildsequenzen werden nicht unterstützt. Zwischen zwei Videos der Playlist kann ein Bild hängen bleiben. Die mögliche Auflösung hängt von Decoder und Grafikkarte ab. In der Playlist steht je Video der Codec und eine Marke *HW* (Grafik dekodiert) oder *CPU* (Prozessor, kann ruckeln), Details im Tooltip. *Medien-Infos einblenden* zeigt über der 3D-Ansicht Codec, Auflösung, Bildrate, Datenrate und Dekodierung sowie je Ausgang Bildrate und verworfene Bilder. Empfohlen: H.264 oder HEVC, 8 Bit, 4:2:0, konstante 30 fps. |
 | Muster | 12 generative Muster als Einträge der Playlist, mit Farben, Reglern, Dauer und Auflösung (1024, 2048 oder 4096 Pixel im Quadrat). Eigene Shader als ISF-Datei (.fs) oder Shadertoy-Code mit `mainImage`; Bilder und Ton als Eingang sowie mehrere Durchgänge werden nicht unterstützt. |
@@ -300,7 +309,7 @@ npm run test:e2e   # einmal komplett durch die App klicken, Screenshots landen i
 npm run dist       # Installer für das eigene System bauen
 ```
 
-Auf Linux ohne Bildschirm läuft der E2E-Test mit `xvfb-run -a npm run test:e2e`. Er besteht aus `test/e2e/smoke.mjs` (Klickpfad) und `test/e2e/camera.mjs` (Kamera-Kalibrierung mit simulierter Kamera, Teile `einzeln` und `gesamt`), die sich auch einzeln starten lassen. `node test/e2e/ui.mjs` prüft die Bedienung: Schutz vor Fehlbedienung, Rückgängig, Tastatur und abgeschnittene Texte in beiden Sprachen. In der CI laufen Unit-Tests und die E2E-Teile gleichzeitig auf getrennten Rechnern.
+Auf Linux ohne Bildschirm läuft der E2E-Test mit `xvfb-run -a npm run test:e2e`. Er besteht aus `test/e2e/smoke.mjs` (Klickpfad) und `test/e2e/camera.mjs` (Kamera-Kalibrierung mit simulierter Kamera, Teile `einzeln`, `gesamt` und `tag`), die sich auch einzeln starten lassen. `node test/e2e/ui.mjs` prüft die Bedienung: Schutz vor Fehlbedienung, Rückgängig, Tastatur und abgeschnittene Texte in beiden Sprachen. In der CI laufen Unit-Tests und die E2E-Teile gleichzeitig auf getrennten Rechnern.
 
 Die wichtigsten Ordner:
 

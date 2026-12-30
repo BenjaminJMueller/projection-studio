@@ -108,11 +108,12 @@ function capture() {
     auto: pr.projectors.map((p) => [p.autoPoints, p.autoCal]),
     outputs: [...pr.outputs],
     items: pr.playback.items.map(itemState),
+    dayRef: pr.dayRef || null, // Referenz des Tagesabgleichs: wird nur als Ganzes ersetzt
     activeId: S.activeId, activePointId: S.activePointId,
   };
 }
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => (Array.isArray(x) ? sameList(x, b[i]) : x === b[i]));
-const sameState = (a, b) => a.snap === b.snap && ['projectors', 'auto', 'outputs', 'items', 'tune'].every((k) => sameList(a[k], b[k]));
+const sameState = (a, b) => a.snap === b.snap && a.dayRef === b.dayRef && ['projectors', 'auto', 'outputs', 'items', 'tune'].every((k) => sameList(a[k], b[k]));
 let lastStepField = null;
 function pushUndo() {
   // Pfeile am Zahlenfeld: aufeinanderfolgende Schritte im selben Feld sind ein Rückgängig-Schritt
@@ -142,6 +143,7 @@ function restore(entry) {
   });
   pr.blend = blend;
   pr.groups = groups;
+  pr.dayRef = entry.dayRef;
   // Bildschirm und Rechner je Ausgang bleiben, wie sie jetzt sind (Fenster sind evtl. offen)
   pr.outputs = entry.outputs.map((o, i) => Object.assign(pr.outputs.find((x) => x.id === o.id) || o, { layout: layouts[i][1] }));
   if (!sameList(entry.items, pr.playback.items.map(itemState))) {
@@ -1695,7 +1697,7 @@ function warpPane(p) {
       S.activePin != null
         ? el('button', { class: 'link danger', onclick: () => removeActivePin(p) }, 'Punkt entfernen')
         : el('button', { class: 'link danger', disabled: S.activeHandle == null, onclick: () => { pushUndo(); w.offsets[S.activeHandle] = [0, 0]; markDirty(); refresh(); } }, 'Punkt zurücksetzen'),
-      el('button', { class: 'link danger', disabled: !gridChanged && !pinCount, onclick: () => { pushUndo(); p.warp = Object.assign(defaultWarp(w.cols, w.rows, w.aspect), w.fix ? { fix: w.fix } : {}); selectWarp(null, null); markDirty(); refresh(); undoToast('Feinkorrektur zurückgesetzt.'); } }, 'Alles zurücksetzen')),
+      el('button', { class: 'link danger', disabled: !gridChanged && !pinCount, onclick: () => { pushUndo(); p.warp = Object.assign(defaultWarp(w.cols, w.rows, w.aspect), w.fix ? { fix: w.fix } : {}, w.day ? { day: w.day } : {}); selectWarp(null, null); markDirty(); refresh(); undoToast('Feinkorrektur zurückgesetzt.'); } }, 'Alles zurücksetzen')),
     ...overlapGroup(p, w),
   ];
 }
@@ -2367,7 +2369,26 @@ function cameraGroup(p) {
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch'), infoBtn('Kalibriert diesen Projektor mit Webcam und Testmustern.')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …'))),
       r('Gesamtausgleich', el('button', { class: 'btn', id: 'btnCamGlobal', disabled: !S.model || !S.project.projectors.some((x) => x.solution), onclick: () => camcal.openGlobal() }, 'Alle ausgleichen …'),
-        { tip: 'Misst mit der Kamera mehrere Projektoren und gleicht sie gemeinsam aus, damit die Übergänge passen. Grobe Lösungen reichen als Start.' })),
+        { tip: 'Misst mit der Kamera mehrere Projektoren und gleicht sie gemeinsam aus, damit die Übergänge passen. Grobe Lösungen reichen als Start.' }),
+      ...dayRows()),
+  ];
+}
+/** Tagesabgleich: Referenz aufnehmen, täglich dagegen abgleichen (core/daily.js). Gilt für alle Projektoren. */
+function dayRows() {
+  const ref = S.project.dayRef, few = S.project.projectors.filter((x) => x.solution && x.enabled !== false).length < 2;
+  const days = S.project.projectors.filter((x) => x.warp?.day).map((x) => x.warp.day);
+  const date = (d) => new Date(d || Date.now()).toLocaleDateString(locale());
+  const change = (fn) => { pushUndo(); for (const x of S.project.projectors) if (x.warp?.day) fn(x.warp); markDirty(); refresh(); };
+  const on = days.some((d) => !d.off);
+  const take = (label) => el('button', { class: 'btn', id: 'btnDayRef', disabled: !S.model || few, onclick: () => camcal.openDay('ref') }, label);
+  return [
+    r('Tagesabgleich', ref ? el('button', { class: 'btn', id: 'btnDay', disabled: !S.model || few, onclick: () => camcal.openDay('check') }, 'Abgleichen …') : take('Referenz aufnehmen …'),
+      { tip: 'Gleicht vor der Öffnung aus, was seit der Kalibrierung verrutscht ist. Einmal die Referenz aufnehmen, wenn das Bild sitzt, danach täglich abgleichen. Kalibrierung und Feinkorrektur bleiben unverändert.' }),
+    ref ? r('Referenz', take('Neu aufnehmen …'), { sub: date(ref.date) }) : null,
+    days.length ? r('Tageskorrektur', el('div', { style: 'display:flex;gap:10px;align-items:center' },
+      el('button', { class: 'link quiet', id: 'btnDayClear', onclick: () => { change((w) => { delete w.day; }); undoToast('Tageskorrektur entfernt.'); } }, 'Entfernen'),
+      switchCtl(on, (v) => change((w) => { w.day = { ...w.day, off: !v }; }), { id: 'swDay' })),
+    { sub: date(days[0].date), tip: 'Gilt für alle abgeglichenen Projektoren. Zum Vergleichen ausschalten.' }) : null,
   ];
 }
 function tuningGroup() {
@@ -2421,8 +2442,8 @@ function broadcast() {
     bcQueued = false;
     api.broadcast({
       type: 'state',
-      // Kamera-Punkte braucht die Ausgabe nicht (spart Kopieren bei jeder Änderung)
-      project: { ...S.project, projectors: S.project.projectors.map(({ autoPoints, ...rest }) => rest) },
+      // Kamera-Punkte und Referenz braucht die Ausgabe nicht (spart Kopieren bei jeder Änderung)
+      project: { ...S.project, dayRef: null, projectors: S.project.projectors.map(({ autoPoints, ...rest }) => rest) },
       activeId: S.activeId,
       activePointId: S.activePointId,
       dark: [...S.dark].filter((id) => S.project.projectors.some((p) => p.id === id)),

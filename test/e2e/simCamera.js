@@ -78,7 +78,7 @@ export function makeSimSource(model, truths, { w = 480, h = 270, hfov = 67, belo
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
   const src = {
-    width: w, height: h, video: null, pattern: null, aimAt, aimAtImage,
+    width: w, height: h, video: null, pattern: null, aimAt, aimAtImage, aimAtPoint: setCamera,
     controls: () => ({}),
     auto: async () => {}, lock: async () => null, darker: async () => false, autofocus: async () => false,
     render() {
