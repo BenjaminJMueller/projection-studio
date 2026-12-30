@@ -46,7 +46,7 @@ To black out a projector for a moment, for example while testing or calibrating 
 
 If a projector receives a signal that does not match its panel (e.g. 1920 × 1080 on a 1280 × 800 panel), the *Image mode* setting appears. It has to match the projector's menu (aspect ratio): *Normal / 16:9* shows the whole signal with borders, *Zoom* fills the panel and crops the sides, *Native* shows the pixels 1:1 and crops all round. Calibration, 3D view, preview and blending use the part that is actually visible. A stretched image (*Full*) is not supported because the pixels are then no longer square.
 
-Under *Planning* you can set a projector's position (X, Y, Z in meters), direction, tilt, rotation and throw ratio by hand before it is set up or calibrated. The 3D model then shows its image area and the overlaps with the other projectors, with a dashed outline. *Copy from* takes another projector's values as a start, *Rotate around model center* turns them by 90°, handy for projectors around a column. The plan is stored separately from the calibration: once a projector is calibrated, the model shows the calibration and the plan stays only as a faint outline for comparison. It does not change calibration, blending, outputs or export. *Use as location* takes the planned position as the approximate location for calibration. With a mirror, as for the location, the mirror image of the lens counts.
+Under *Planning* you can set a projector's position (X, Y, Z in meters), direction, tilt, rotation and throw ratio by hand before it is set up or calibrated. The 3D model then shows its image area and the overlaps with the other projectors, with a dashed outline. *Copy from* takes another projector's values as a start, *Rotate around centre* turns them by 90°, handy for projectors around a column. The plan is stored separately from the calibration: once a projector is calibrated, the model shows the calibration and the plan stays only as a faint outline for comparison. It does not change calibration, blending, outputs or export. *Use as location* takes the planned position as the approximate location for calibration. With a mirror, as for the location, the mirror image of the lens counts.
 
 ### 2. Calibrate
 
@@ -72,6 +72,8 @@ In dark images, overlaps show as brighter rectangles because projectors emit som
 
 ### 4. Output
 
+This step has four tabs: *Image* (projectors and playback), *Audio*, *Lights* and *Connection* (switching projectors, TouchDesigner). A green dot shows that audio, lights or the live link is currently on.
+
 ![Output](docs/screenshots/en/08b-wiedergabe.webp)
 
 *Projectors on/off* (top right, ⇧⌘O or Ctrl+⇧+O) opens the outputs as borderless full-screen windows on the assigned displays. Esc does not turn them off, so nothing goes dark by accident while running. Test images (edges, grid, white, black, number) help with checking. *Hide walls* keeps all vertical surfaces of the model (walls, sides of the arches) black, in every test image and in the video, even without masks, so only the ceiling receives an image. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. *Patterns …* adds moving patterns that the graphics card computes itself: the pencil icon in the playlist opens colours and controls. Custom shaders (ISF or Shadertoy) can be loaded there or dragged into the window, and refreshed with *Reload* after the file has changed. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
@@ -85,7 +87,7 @@ Projects are saved automatically. On first launch an introduction explains the s
 
 ### Controls and keyboard
 
-Almost everything can be undone: points, camera calibration, fine correction, masks, blend sliders, the playlist, and adding or removing projectors. One slider drag counts as one step.
+Almost everything can be undone: points, camera calibration, fine correction, masks, blend sliders, the playlist, audio channels, lights, and adding or removing projectors. One slider drag counts as one step.
 
 | Key | Effect |
 |---|---|
@@ -156,7 +158,7 @@ The project, masks and every change go live to the output computers. Model and v
 
 ### Precise sync
 
-Under *Output → Playback → Frame rate and synchronization*, off by default. Each output measures for every video frame when it actually reaches the screen and corrects from that instead of estimating. Costs a few calculations per frame. When on, a delay in ms can be set per HDMI output to compensate fixed differences (e.g. a projector with longer image processing). To adjust: show the edges pattern, play fast motion and change the delay until the edge is steady.
+Under *Output → Image → Frame rate and synchronization*, off by default. Each output measures for every video frame when it actually reaches the screen and corrects from that instead of estimating. Costs a few calculations per frame. When on, a delay in ms can be set per HDMI output to compensate fixed differences (e.g. a projector with longer image processing). To adjust: show the edges pattern, play fast motion and change the delay until the edge is steady.
 
 ### Network and limits
 
@@ -164,7 +166,7 @@ Without hardware genlock the computers can be up to about one frame apart, which
 
 ## Switching projectors over the network
 
-*Output → Projectors over the network* turns projectors on and off and blanks their image, all together or one by one (blanking only together). This works with any projector that supports PJLink. Each projector shows its state, lamp hours and notes such as *Check air filter*.
+*Output → Connection → Projectors over the network* turns projectors on and off and blanks their image, all together or one by one (blanking only together). This works with any projector that supports PJLink. Each projector shows its state, lamp hours and notes such as *Check air filter*.
 
 1. Connect each projector to the computer's network with a cable and set a fixed IP address in the projector menu.
 2. In the projector menu set *Standby Mode* to *Communication On* (Epson: *ECO* menu). Otherwise the projector cannot be reached while it is off and cannot be turned on.
@@ -189,7 +191,7 @@ Saturation boosts colours (averages of large areas otherwise look grey), smoothi
 
 ## TouchDesigner
 
-Under *Output → TouchDesigner → Export …* choose the folder of the `.toe` file. A folder `kalibrierung/` is created there:
+Under *Output → Connection → Export …* choose the folder of the `.toe` file. A folder `kalibrierung/` is created there:
 
 ```
 kalibrierung/

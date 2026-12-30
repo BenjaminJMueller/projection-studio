@@ -44,7 +44,7 @@ Um einen Projektor kurz dunkel zu schalten, etwa während ein anderer getestet o
 
 Bekommt ein Projektor ein Signal, das nicht zu seinem Panel passt (z. B. 1920 × 1080 an einem Panel mit 1280 × 800), erscheint die Einstellung *Bildmodus*. Sie muss dem Menü des Projektors (Seitenverhältnis) entsprechen: *Normal / 16:9* zeigt das ganze Signal mit Rand, *Zoom* füllt das Panel und schneidet seitlich ab, *Nativ* zeigt die Pixel 1:1 und schneidet rundum ab. Kalibrierung, 3D-Ansicht, Vorschau und Überblendung rechnen mit dem tatsächlich sichtbaren Ausschnitt. Ein gestrecktes Bild (*Voll*) wird nicht unterstützt, weil die Pixel dann nicht mehr quadratisch sind.
 
-Unter *Planung* lassen sich Position (X, Y, Z in Metern), Richtung, Neigung, Drehung und Wurfverhältnis eines Projektors von Hand vorgeben, bevor er aufgebaut oder kalibriert ist. Das 3D-Modell zeigt dann seine Bildfläche und die Überschneidungen mit den anderen Projektoren, der Umriss ist gestrichelt. *Übernehmen von* nimmt die Werte eines anderen Projektors als Start, *Um Modellmitte drehen* dreht sie um 90°, praktisch bei Projektoren rings um eine Säule. Die Planung steht getrennt von der Kalibrierung: Sobald ein Projektor kalibriert ist, gilt im Modell die Kalibrierung, die Planung bleibt nur als blasser Umriss zum Vergleich. Kalibrierung, Überblendung, Ausgänge und Export ändert sie nicht. *Als Standort vorgeben* übernimmt die geplante Position als ungefähren Standort für die Kalibrierung. Bei einem Spiegel zählt wie beim Standort das Spiegelbild des Objektivs.
+Unter *Planung* lassen sich Position (X, Y, Z in Metern), Richtung, Neigung, Drehung und Wurfverhältnis eines Projektors von Hand vorgeben, bevor er aufgebaut oder kalibriert ist. Das 3D-Modell zeigt dann seine Bildfläche und die Überschneidungen mit den anderen Projektoren, der Umriss ist gestrichelt. *Übernehmen von* nimmt die Werte eines anderen Projektors als Start, *Um Mitte drehen* dreht sie um 90°, praktisch bei Projektoren rings um eine Säule. Die Planung steht getrennt von der Kalibrierung: Sobald ein Projektor kalibriert ist, gilt im Modell die Kalibrierung, die Planung bleibt nur als blasser Umriss zum Vergleich. Kalibrierung, Überblendung, Ausgänge und Export ändert sie nicht. *Als Standort vorgeben* übernimmt die geplante Position als ungefähren Standort für die Kalibrierung. Bei einem Spiegel zählt wie beim Standort das Spiegelbild des Objektivs.
 
 ### 2. Kalibrieren
 
@@ -70,6 +70,8 @@ In dunklen Bildern sieht man Überlappungen als hellere Rechtecke, weil Projekto
 
 ### 4. Ausgabe
 
+Der Schritt hat vier Reiter: *Bild* (Projektoren und Wiedergabe), *Ton*, *Licht* und *Verbindung* (Projektoren schalten, TouchDesigner). Ein grüner Punkt zeigt, dass Ton, Licht oder die Live-Verbindung gerade an ist.
+
 ![Ausgabe](docs/screenshots/08b-wiedergabe.webp)
 
 Mit *Projektoren an/aus* (oben rechts, ⇧⌘O bzw. Strg+⇧+O) öffnen sich die Ausgänge als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Esc schaltet sie nicht aus, damit im laufenden Betrieb nichts versehentlich dunkel wird. Testbilder (Kanten, Raster, Weiß, Schwarz, Nummer) helfen beim Prüfen. *Wände ausblenden* lässt alle senkrechten Flächen des Modells (Wände, Seiten der Bögen) schwarz, in jedem Testbild und im Video, auch ohne Masken. So bekommt nur die Decke Bild. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Mit *Muster …* kommen bewegte Muster dazu, die die Grafikkarte selbst rechnet: Farben und Regler öffnet das Stift-Symbol in der Playlist. Eigene Shader (ISF oder Shadertoy) lassen sich dort laden oder ins Fenster ziehen und nach einer Änderung an der Datei mit *Neu laden* auffrischen. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
@@ -83,7 +85,7 @@ Projekte werden automatisch gesichert. Eine Einführung erklärt beim ersten Sta
 
 ### Bedienung und Tastatur
 
-Fast alles lässt sich rückgängig machen: Punkte, Kalibrierung mit Kamera, Feinkorrektur, Masken, Regler der Überblendung, Playlist sowie Hinzufügen und Entfernen von Projektoren. Ein Reglerzug ist dabei ein Schritt.
+Fast alles lässt sich rückgängig machen: Punkte, Kalibrierung mit Kamera, Feinkorrektur, Masken, Regler der Überblendung, Playlist, Tonkanäle, Leuchten sowie Hinzufügen und Entfernen von Projektoren. Ein Reglerzug ist dabei ein Schritt.
 
 | Taste | Wirkung |
 |---|---|
@@ -154,7 +156,7 @@ Projekt, Masken und jede Änderung gehen live an die Ausgaberechner. Modell und 
 
 ### Präzise Synchronisierung
 
-Unter *Ausgabe → Wiedergabe → Bildrate und Synchronisierung*, standardmäßig aus. Jeder Ausgang misst bei jedem Videobild, wann es tatsächlich auf dem Bildschirm erscheint, und regelt danach nach, statt nur zu schätzen. Kostet ein paar Rechenschritte pro Bild. Ist sie an, lässt sich je HDMI-Ausgang eine Verzögerung in ms einstellen, um feste Unterschiede auszugleichen (z. B. ein Beamer mit längerer Bildverarbeitung). Einstellen: Kanten-Muster anzeigen, schnelle Bewegung abspielen und die Verzögerung ändern, bis die Kante ruhig steht.
+Unter *Ausgabe → Bild → Bildrate und Synchronisierung*, standardmäßig aus. Jeder Ausgang misst bei jedem Videobild, wann es tatsächlich auf dem Bildschirm erscheint, und regelt danach nach, statt nur zu schätzen. Kostet ein paar Rechenschritte pro Bild. Ist sie an, lässt sich je HDMI-Ausgang eine Verzögerung in ms einstellen, um feste Unterschiede auszugleichen (z. B. ein Beamer mit längerer Bildverarbeitung). Einstellen: Kanten-Muster anzeigen, schnelle Bewegung abspielen und die Verzögerung ändern, bis die Kante ruhig steht.
 
 ### Netzwerk und Grenzen
 
@@ -162,7 +164,7 @@ Ohne Hardware-Genlock liegen die Rechner bis zu etwa ein Bild auseinander, an Ü
 
 ## Projektoren über Netzwerk schalten
 
-Unter *Ausgabe → Projektoren über Netzwerk* lassen sich Projektoren einschalten, ausschalten und dunkel schalten, alle zusammen oder einzeln (dunkel nur zusammen). Das geht mit jedem Projektor, der PJLink kann. Je Projektor stehen dort Zustand, Lampenstunden und Hinweise wie *Luftfilter prüfen*.
+Unter *Ausgabe → Verbindung → Projektoren über Netzwerk* lassen sich Projektoren einschalten, ausschalten und dunkel schalten, alle zusammen oder einzeln (dunkel nur zusammen). Das geht mit jedem Projektor, der PJLink kann. Je Projektor stehen dort Zustand, Lampenstunden und Hinweise wie *Luftfilter prüfen*.
 
 1. Jeden Projektor per Netzwerkkabel mit dem Netz des Rechners verbinden und im Projektormenü eine feste IP-Adresse vergeben.
 2. Im Projektormenü den *Standby-Modus* auf *Kommunikation ein* stellen (Epson: Menü *ECO*). Sonst ist der ausgeschaltete Projektor im Netz nicht erreichbar und lässt sich nicht einschalten.
@@ -187,7 +189,7 @@ Sättigung hebt die Farben an (Mittelwerte großer Bereiche wirken sonst grau), 
 
 ## TouchDesigner
 
-Unter *Ausgabe → TouchDesigner → Exportieren …* wählt man den Ordner der `.toe`-Datei. Dort entsteht ein Ordner `kalibrierung/`:
+Unter *Ausgabe → Verbindung → Exportieren …* wählt man den Ordner der `.toe`-Datei. Dort entsteht ein Ordner `kalibrierung/`:
 
 ```
 kalibrierung/
@@ -206,7 +208,7 @@ Projektion_Px → Blend_Px (× Maske_Px) → Fein_Px (GLSL TOP) → …
 
 Läuft das Skript ein zweites Mal, aktualisiert es nur, was schon da ist.
 
-Für die Live-Verbindung braucht es in TouchDesigner einen OSC In DAT auf Port 7000 mit `osc_callbacks.py` als Callbacks DAT. Wie genau, steht oben in der Datei. In der App dann unter *Ausgabe* „Live senden“ einschalten. Ab da landet jede Änderung sofort auf den Kameras.
+Für die Live-Verbindung braucht es in TouchDesigner einen OSC In DAT auf Port 7000 mit `osc_callbacks.py` als Callbacks DAT. Wie genau, steht oben in der Datei. In der App dann unter *Ausgabe → Verbindung* „Live senden“ einschalten. Ab da landet jede Änderung sofort auf den Kameras.
 
 ## Funktionsumfang und Grenzen
 
