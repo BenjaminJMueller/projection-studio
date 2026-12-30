@@ -1,5 +1,42 @@
 # Änderungen
 
+Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter [Releases](https://github.com/BenjaminJMueller/projection-studio/releases). Hier stehen die wichtigsten Änderungen, die neuesten oben.
+
+## Dezember 2026
+
+**Bedienung**
+
+- Fast alles ist rückgängig zu machen, auch Kamera-Kalibrierung, Regler, Playlist und entfernte Projektoren.
+- Kalibrierpunkte lassen sich nur noch im Schritt *Kalibrieren* verschieben und löschen. Esc schaltet die Projektoren nicht mehr aus.
+- Neue Tastenkürzel für Arbeitsschritte (⌘1 bis ⌘4 bzw. Strg) und *Projektoren an/aus* (⇧⌘O bzw. Strg+⇧+O), Doppelklick auf einen Regler stellt den Standardwert ein.
+- Projekt, 3D-Modell und Videos lassen sich in das Fenster ziehen. Fehlt die Datei des 3D-Modells, bleibt das Projekt erhalten und die App fragt danach.
+- Besser lesbare Farben, Erklärungen in Info-Knöpfen, selten Gebrauchtes ausklappbar.
+- Projekte als *.psproj*, Doppelklick öffnet sie. Ältere *.json*-Projekte öffnen weiterhin.
+
+**Kalibrieren**
+
+- Kamera: *Schnell messen*, *Kamera-Automatik aus*, Handy oder iPhone als Kamera im WLAN, Schrittliste beim Messen.
+- Gesamtausgleich: mehrere Projektoren gleichzeitig messen, Überlappungen mitmessen.
+- Verzeichnung von Kamera und Projektor-Objektiv wird mitgerechnet. *Kontrollfehler* zeigt, wie gut die Lösung im Raum passt.
+- Überlappungen mit der Kamera nachmessen, Projektoren vorab planen.
+
+**Überblenden**
+
+- Näherer Projektor zuerst, Masken im Projektorbild malen, ein Nachbar übernimmt ausgeblendete Stellen.
+- Überblendung live an den Projektoren, weiche Ränder an Wänden und Bogenseiten, Schwarzwert-Ausgleich.
+
+**Ausgabe**
+
+- Zeitleiste, Endlosschleife je Video, Anzeige von Codec und Hardware-Dekodierung, Ton bis 32 Kanäle.
+- Licht per DMX passend zum Bild (Art-Net, sACN).
+- *Ausgänge live*, *Wände ausblenden*, einzelne Projektoren dunkel schalten, Schutz bei instabilem Bildschirmsignal.
+
+## November 2026
+
+- Kalibrieren mit Kamera, Gesamtausgleich über alle Projektoren, *Maus springt mit*.
+- Raumeinmessung für den Ton, mehrere Rechner im Netz, Englisch.
+- Update aus der App, Installationshilfe im DMG.
+
 ## 1.0.0 – 2026-11-17
 
 Erste vollständige Version.

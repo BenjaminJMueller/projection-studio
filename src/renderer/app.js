@@ -33,7 +33,7 @@ const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k.startsWith('on')) { if (v) e.addEventListener(k.slice(2), v); }
     else if (k === 'html') e.innerHTML = v;
     else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : TR_ATTRS.has(k) ? tr(v) : v);
   }
@@ -82,42 +82,72 @@ const undoStack = [], redoStack = [];
 const active = () => S.project.projectors.find((p) => p.id === S.activeId);
 const activePoint = () => active()?.points.find((x) => x.id === S.activePointId);
 
-function snapshot() {
-  return JSON.stringify(S.project.projectors.map((p) => ({ id: p.id, points: p.points, masks: p.masks, nextPointId: p.nextPointId, centerHint: p.centerHint || null, warp: p.warp || null, output: p.output, quadrant: p.quadrant, positionPrior: p.positionPrior || null, imageMode: p.imageMode || 'fit' })));
+// Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
+const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution'];
+/** Zustand für Rückgängig: Einstellungen als Kopie, große unveränderliche Teile (Projektoren, Kamera-Punkte) als Verweis. */
+function capture() {
+  const pr = S.project;
+  return {
+    snap: JSON.stringify([pr.projectors.map((p) => [p.id, UNDO_FIELDS.map((k) => p[k] ?? null)]), pr.blend, pr.groups || [], pr.outputs.map((o) => [o.id, o.layout])]),
+    projectors: [...pr.projectors],
+    auto: pr.projectors.map((p) => [p.autoPoints, p.autoCal]),
+    outputs: [...pr.outputs],
+    items: pr.playback.items.map((it) => [it, !!it.loop]),
+    activeId: S.activeId, activePointId: S.activePointId,
+  };
 }
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => (Array.isArray(x) ? sameList(x, b[i]) : x === b[i]));
+const sameState = (a, b) => a.snap === b.snap && ['projectors', 'auto', 'outputs', 'items'].every((k) => sameList(a[k], b[k]));
 let lastStepField = null;
 function pushUndo() {
   // Pfeile am Zahlenfeld: aufeinanderfolgende Schritte im selben Feld sind ein Rückgängig-Schritt
   // (wie Tippen in einem Textfeld). Jede andere Änderung beginnt einen neuen.
   if (stepping && stepping === lastStepField) return;
   lastStepField = stepping || null;
-  undoStack.push({ snap: snapshot(), activeId: S.activeId, activePointId: S.activePointId });
-  if (undoStack.length > 300) undoStack.shift();
+  const now = capture(), top = undoStack[undoStack.length - 1];
   redoStack.length = 0;
+  if (top && sameState(top, now)) return; // seit dem letzten Schritt nichts geändert: kein leerer Schritt
+  undoStack.push(now);
+  if (undoStack.length > 300) undoStack.shift();
 }
 function restore(entry) {
   lastStepField = null;
-  const data = JSON.parse(entry.snap);
-  for (const d of data) {
-    const p = S.project.projectors.find((x) => x.id === d.id);
-    if (!p) continue;
-    const key = (x) => JSON.stringify([x.points, x.positionPrior || null, x.imageMode || 'fit', x.centerHint || null]);
-    const changed = key(p) !== key(d);
-    Object.assign(p, d);
-    if (changed) scheduleSolve(p);
+  const [list, blend, groups, layouts] = JSON.parse(entry.snap);
+  const pr = S.project;
+  pr.projectors = [...entry.projectors];
+  const key = (p) => JSON.stringify([p.points, p.positionPrior || null, p.imageMode || 'fit', p.centerHint || null, p.lens, p.mountMode, p.resolution]);
+  list.forEach(([, values], i) => {
+    const p = pr.projectors[i], before = key(p);
+    // Fehlte ein Feld, bleibt es weg (null und „nicht gesetzt“ sind überall gleichbedeutend)
+    UNDO_FIELDS.forEach((k, f) => { if (values[f] != null) p[k] = values[f]; else if (p[k] != null) p[k] = null; });
+    const [pts, cal] = entry.auto[i], auto = p.autoPoints !== pts;
+    if (auto) p.autoPoints = pts;
+    p.autoCal = cal;
+    if (auto || key(p) !== before) scheduleSolve(p);
+  });
+  pr.blend = blend;
+  pr.groups = groups;
+  // Bildschirm und Rechner je Ausgang bleiben, wie sie jetzt sind (Fenster sind evtl. offen)
+  pr.outputs = entry.outputs.map((o, i) => Object.assign(pr.outputs.find((x) => x.id === o.id) || o, { layout: layouts[i][1] }));
+  if (!sameList(entry.items, pr.playback.items.map((it) => [it, !!it.loop]))) {
+    editPlaylist(() => {
+      for (const [it, loop] of entry.items) if (loop) it.loop = true; else delete it.loop;
+      pr.playback.items = entry.items.map(([it]) => it);
+    });
   }
-  S.activeId = entry.activeId;
+  S.activeId = pr.projectors.some((p) => p.id === entry.activeId) ? entry.activeId : pr.projectors[0].id;
   S.activePointId = entry.activePointId;
+  markDirty();
   refresh();
 }
 function undo() {
   if (!undoStack.length) return toast('Nichts rückgängig zu machen');
-  redoStack.push({ snap: snapshot(), activeId: S.activeId, activePointId: S.activePointId });
+  redoStack.push(capture());
   restore(undoStack.pop());
 }
 function redo() {
   if (!redoStack.length) return;
-  undoStack.push({ snap: snapshot(), activeId: S.activeId, activePointId: S.activePointId });
+  undoStack.push(capture());
   restore(redoStack.pop());
 }
 
@@ -201,8 +231,9 @@ const preview = new Preview($('#preview3d'), $('#preview2d'), {
   onPaintPointer: (uv, phase, e) => onPaintPointer(uv, phase, e),
   onWarpPointer: (uv, phase) => onWarpPointer(uv, phase),
   // in der kleinen Ansicht nichts ändern (versehentliche Klicks), ein Klick vergrößert sie
-  canEdit: () => !!S.previewBig,
-  onSmallClick: () => setPreviewBig(true),
+  // und Kalibrierpunkte nur im Schritt Kalibrieren verschieben
+  canEdit: () => !!S.previewBig && (S.mode === 'calibrate' || ['paint', 'masks'].includes(preview.mode)),
+  onSmallClick: () => { if (!S.previewBig) setPreviewBig(true); },
 });
 
 function setImage(pt, u, v, solveDelay = 0) {
@@ -386,7 +417,7 @@ function clearPaint() {
   m.strokes = [];
   markDirty();
   refresh();
-  toast('Gemalte Maske gelöscht. Mit Strg/Cmd+Z rückgängig.');
+  undoToast('Gemalte Maske gelöscht.');
 }
 
 // ------------------------------------------------------------------ Masken-Editor
@@ -429,9 +460,12 @@ function onMaskPointer(uv, phase, e) {
 }
 
 // ------------------------------------------------------------------ Arbeitsschritte
+const paneScroll = {}; // Scrollposition des Inspektors je Schritt
 const MODES = ['setup', 'calibrate', 'blend', 'output'];
 function setMode(m) {
   if (!MODES.includes(m)) m = 'calibrate';
+  const panes = $('.panes');
+  if (m !== S.mode) { paneScroll[S.mode] = panes.scrollTop; requestAnimationFrame(() => requestAnimationFrame(() => { panes.scrollTop = paneScroll[m] || 0; })); }
   S.mode = m;
   try { localStorage.setItem('kalib.mode', m); } catch { /* egal */ }
   for (const x of MODES) document.body.classList.toggle(`mode-${x}`, x === m);
@@ -503,7 +537,7 @@ function refresh(light = false) {
     view.addMode = S.pendingAdd || !!S.pickCenter; // nach „+“ setzt jeder Klick einen neuen Punkt
     view.update(S.project, S.activeId, S.activePointId, S.pendingRepick, showSuggest() ? S.results[S.activeId]?.candidates : null);
     preview.mode = previewMode();
-    preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, activeMaskId: S.activeMaskId, brush: S.paintTool ? { r: S.brush / 2, erase: S.paintTool === 'erase', a: S.brushAlpha } : null, blendImg: preview.mode === 'blend' || preview.mode === 'paint' ? blendPreviewFor(active()) : null });
+    preview.set(active(), S.activePointId, { visible: lensFor(active(), S.project).visible, activeHandle: S.activeHandle, activePin: S.activePin, suggest: showSuggest() ? S.results[S.activeId]?.suggest : null, hidePoints: S.mode !== 'calibrate', activeMaskId: S.activeMaskId, brush: S.paintTool ? { r: S.brush / 2, erase: S.paintTool === 'erase', a: S.brushAlpha } : null, blendImg: preview.mode === 'blend' || preview.mode === 'paint' ? blendPreviewFor(active()) : null });
     previewLabel(active(), preview.mode);
     $('#previewCaption').replaceChildren(el('span', {}, el('b', {}, displayName(active())), outputLabel(active())), el('span', { class: 'pc-right' }, `${active().resolution[0]} × ${active().resolution[1]}`, infoBtn(previewTip)));
     $('#btnUndo').disabled = !undoStack.length;
@@ -625,12 +659,16 @@ let stepFieldSeq = 0;
 const stepHold = { t: 0, stop() { clearTimeout(this.t); this.t = 0; } };
 for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => stepHold.stop());
 /** Schieberegler im macOS-Stil: dünne Spur mit Füllung, runder Knopf, Wert rechts, optional Teilstriche. */
-function rangeCtl(value, min, max, step, fmt, oninput, onchange, ticks = 0) {
+function rangeCtl(value, min, max, step, fmt, oninput, onchange, ticks = 0, { def = null, before = null } = {}) {
   const out = el('output', {}, fmt(value));
   const pct = (v) => `${((v - min) / (max - min)) * 100}%`;
+  let moving = false; // before() einmal je Zug, vor der ersten Änderung (für Rückgängig)
+  const begin = () => { if (!moving) { moving = true; before?.(); } };
+  const input = (rg) => { begin(); const v = Number(rg.value); rg.style.setProperty('--p', pct(v)); out.textContent = tr(fmt(v)); oninput?.(v); };
+  const change = (rg) => { begin(); moving = false; onchange(Number(rg.value)); };
   const rg = el('input', { type: 'range', min, max, step, value, style: `--p:${pct(value)}`,
-    oninput: (e) => { const v = Number(e.target.value); e.target.style.setProperty('--p', pct(v)); out.textContent = fmt(v); oninput?.(v); },
-    onchange: (e) => onchange(Number(e.target.value)) });
+    oninput: (e) => input(e.target), onchange: (e) => change(e.target),
+    ondblclick: def == null ? null : (e) => { if (Number(e.target.value) === def) return; e.target.value = def; input(e.target); change(e.target); } });
   const track = el('div', { class: 'slider' }, rg, ticks > 1 ? el('div', { class: 'ticks', 'aria-hidden': 'true' }, ...Array.from({ length: ticks }, () => el('i'))) : null);
   return el('div', { class: `range ${ticks > 1 ? 'has-ticks' : ''}` }, track, out);
 }
@@ -681,7 +719,8 @@ function projRow(p) {
   const i = indexOf(p);
   const st = statusOf(p);
   const dark = S.dark.has(p.id);
-  return el('div', { class: `proj-row ${p.id === S.activeId ? 'active' : ''} ${p.enabled ? '' : 'disabled'} ${dark ? 'dark' : ''}`, onclick: () => selectProjector(p.id), role: 'button', tabindex: 0, 'aria-label': displayName(p),
+  return el('div', { class: `proj-row ${p.id === S.activeId ? 'active' : ''} ${p.enabled ? '' : 'disabled'} ${dark ? 'dark' : ''}`, onclick: () => selectProjector(p.id), role: 'button', tabindex: 0, 'aria-pressed': String(p.id === S.activeId),
+    onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); selectProjector(p.id); } }, 'aria-label': displayName(p),
     draggable: 'true', ondragstart: (e) => { S.dragProj = p.id; e.dataTransfer.setData('text/x-projector', p.id); e.dataTransfer.effectAllowed = 'move'; }, ondragend: () => { S.dragProj = null; document.querySelectorAll('.proj-group.drop').forEach((x) => x.classList.remove('drop')); } },
     el('span', { class: 'badge', style: `background:${p.color}` }, String(i + 1)),
     el('span', { class: 't' }, el('span', { class: 'name' }, displayName(p)), el('span', { class: 'sub' }, outputLabel(p))),
@@ -758,7 +797,12 @@ function renderModes() {
     blend: !!S.blendSeen && ps.filter((p) => p.solution).length > 1,
     output: false,
   };
-  document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('done', done[b.dataset.mode] && !b.classList.contains('on')));
+  document.querySelectorAll('#modes button').forEach((b) => {
+    const ok = !!done[b.dataset.mode] && !b.classList.contains('on');
+    b.classList.toggle('done', ok);
+    const n = b.querySelector('.n'), want = ok ? 'ok' : 'n';
+    if (n.dataset.k !== want) { n.dataset.k = want; n.innerHTML = ok ? icon('check', 11) : String(MODES.indexOf(b.dataset.mode) + 1); }
+  });
 }
 
 function renderDocState() {
@@ -1116,7 +1160,7 @@ function modelRow() {
   const m = S.model;
   return el('div', { class: 'r sw' },
     el('div', { class: 'lbl', style: 'gap:10px' }, ic('model', 20),
-      el('span', { style: 'overflow:hidden' }, el('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', 'data-tip': S.project.model.name || '' }, S.project.model.name || 'Kein Modell'), el('span', { class: 'sub' }, m ? `${nf(m.triangles, 0, true)} Dreiecke · ${nf(m.featureVertices.length / 3, 0, true)} Ecken` : 'OBJ-Datei wählen'))),
+      el('span', { style: 'overflow:hidden' }, el('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', 'data-tip': S.project.model.name || '' }, S.project.model.name || 'Kein Modell'), el('span', { class: 'sub' }, m ? `${nf(m.triangles, 0, true)} Dreiecke · ${nf(m.featureVertices.length / 3, 0, true)} Ecken` : S.project.model.path ? 'Datei nicht gefunden' : 'OBJ-Datei wählen'))),
     el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: chooseModel }, m ? 'Ändern …' : 'Wählen …')));
 }
 
@@ -1143,18 +1187,14 @@ function renderSetup() {
   const p = active();
   const lens = lensFor(p, S.project);
   const o = S.project.outputs.find((x) => x.id === p.output);
-  const set = (fn, solve = false) => { fn(); if (solve) scheduleSolve(p); markDirty(); refresh(); };
+  const set = (fn, solve = false) => { pushUndo(); fn(); if (solve) scheduleSolve(p); markDirty(); refresh(); };
   put('#paneSetup', 
     gtitle('3D-Modell'),
     group(modelRow()),
     gtitle('Bildschirme', infoBtn('Links einen Projektor wählen, dann hier auf sein Feld klicken. „Nummern zeigen“ hilft, die Projektoren zu erkennen.')),
     group(connectionRow(), identRow(), ...outputRows(),
       S.project.outputs.filter((x) => !x.solo).length < MAX_VIDEO_OUTPUTS ? el('div', { class: 'r' }, el('div', { class: 'lbl' }),
-        el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnAddOutput', onclick: () => { const o = addOutput(S.project); if (o) { markDirty(); refresh(); toast(`${o.name} angelegt`); } } }, ic('plus', 14), 'Ausgang hinzufügen'))) : null,
-      r('Maus springt mit', switchCtl(!!S.project.view.mouseFollow, (v) => { S.project.view.mouseFollow = v; markDirty(); refresh(); }),
-        { tip: 'Nach einem Klick ins Modell springt der Mauszeiger auf diese Stelle am Projektor.' })),
-    gtitle('Mehrere Rechner', infoBtn('Weitere Rechner im selben Netz übernehmen Ausgänge. Dort „Ausgaberechner“ wählen, hier „Hauptrechner“. Projekt und Videos werden übertragen, Ton kommt nur vom Hauptrechner.')),
-    group(...clusterGroup()),
+        el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnAddOutput', onclick: () => { const o = addOutput(S.project); if (o) { markDirty(); refresh(); toast(`${o.name} angelegt`); } } }, ic('plus', 14), 'Ausgang hinzufügen'))) : null),
     gtitle(displayName(p)),
     group(
       r('Name', input(displayName(p), (v) => set(() => { p.name = v.trim() || `P${indexOf(p) + 1}`; }))),
@@ -1169,7 +1209,7 @@ function renderSetup() {
         for (const pt of p.points) if (pt.image) pt.image = [pt.image[0] * sx, pt.image[1] * sy];
         p.resolution = [w, h];
         p.solution = null;
-        set(() => {}, true);
+        scheduleSolve(p); markDirty(); refresh();
       }), { tip: 'Auflösung des Signals, das der Beamer bekommt, nicht die native Panelauflösung.' }),
     ),
     group(
@@ -1184,13 +1224,14 @@ function renderSetup() {
     ),
     gtitle('Planung', infoBtn('Aufbau vorab im 3D-Modell ansehen. Gilt nur, solange der Projektor nicht kalibriert ist, danach bleibt ein gestrichelter Umriss. Bei einem Spiegel zählt die Stelle hinter dem Spiegel.')),
     group(...planRows(p)),
-    S.project.projectors.length > 1 ? el('div', { class: 'act' }, el('span', { class: 'hint' }, S.confirmRemove === p.id ? 'Punkte, Warp und Masken gehen verloren.' : ''),
-      el('button', { class: `btn ${S.confirmRemove === p.id ? 'danger' : ''}`, id: 'btnRemoveProj', onclick: () => removeProjector(p) }, S.confirmRemove === p.id ? 'Wirklich entfernen' : 'Projektor entfernen …')) : null,
-    more('setupAdv', 'TouchDesigner-Namen',
+    S.project.projectors.length > 1 ? el('div', { class: 'act' }, el('button', { class: 'link danger', id: 'btnRemoveProj', onclick: () => removeProjector(p) }, 'Projektor entfernen')) : null,
+    more('setupAdv', 'TouchDesigner-Namen', more.apart,
       group(
         r('Kamera', input(p.tdCamera, (v) => { p.tdCamera = v; markDirty(); }), { tip: 'Name des Camera COMP in TouchDesigner' }),
         r('Render', input(p.tdRender, (v) => { p.tdRender = v; markDirty(); }), { tip: 'Name des Render TOP, hinter den die Maske gehängt wird' }),
       )),
+    gtitle('Mehrere Rechner', infoBtn('Weitere Rechner im selben Netz übernehmen Ausgänge. Dort „Ausgaberechner“ wählen, hier „Hauptrechner“. Projekt und Videos werden übertragen, Ton kommt nur vom Hauptrechner.')),
+    group(...clusterGroup()),
   );
 }
 
@@ -1328,23 +1369,15 @@ function groupCtl(p, set) {
 }
 
 function removeProjector(p) {
-  if (S.confirmRemove !== p.id) {
-    S.confirmRemove = p.id;
-    refresh();
-    setTimeout(() => { if (S.confirmRemove === p.id) { S.confirmRemove = null; refresh(); } }, 4000);
-    return;
-  }
-  S.confirmRemove = null;
+  pushUndo();
   const ps = S.project.projectors;
   const i = ps.indexOf(p);
   ps.splice(i, 1);
-  delete S.results[p.id];
-  undoStack.length = redoStack.length = 0; // Schnappschüsse beziehen sich auf die alte Liste
   S.activeId = ps[Math.min(i, ps.length - 1)].id;
   S.activePointId = null;
   markDirty();
   refresh();
-  toast(`${displayName(p)} entfernt`);
+  undoToast(`${displayName(p)} entfernt`);
 }
 
 // ---------- 2 Kalibrieren
@@ -1402,7 +1435,7 @@ function renderCalibrate() {
       iconBtn('edit', 'Gewählten Punkt im Modell neu setzen', () => { S.pendingRepick = !S.pendingRepick; S.pendingAdd = false; refresh(); }, { disabled: !activePoint(), on: S.pendingRepick, id: 'btnRepick' }),
       iconBtn('trash', 'Gewählten Punkt löschen (Entf)', deleteActivePoint, { disabled: !activePoint(), id: 'btnDeletePoint' })),
     rows.length ? el('div', { class: 'group plist' }, ...rows) : group(el('div', { class: 'empty-note' }, p.autoPoints?.length ? 'Die Kamera-Punkte werden verwendet. Punkte von Hand sind optional.' : 'Klicke im 3D-Modell auf eine Ecke, um den ersten Punkt zu setzen.')),
-    p.points.length ? el('div', { style: 'padding:6px 4px 0' }, el('button', { class: 'link danger', id: 'btnClearPoints', onclick: clearPoints }, 'Alle Punkte löschen')) : null,
+    p.points.length ? el('div', { style: 'padding:6px 4px 10px' }, el('button', { class: 'link danger', id: 'btnClearPoints', onclick: clearPoints }, 'Alle Punkte löschen')) : null,
     group(r('Maus springt mit', switchCtl(!!S.project.view.mouseFollow, (v) => { S.project.view.mouseFollow = v; markDirty(); refresh(); }, { id: 'swMouseCal' }),
       { tip: 'Nach einem Klick ins Modell springt der Mauszeiger auf diese Stelle am Projektor.' })),
     ...cameraGroup(p),
@@ -1490,7 +1523,7 @@ function overlapGroup(p, w) {
       r('Prüfbild', el('button', { class: `btn ${checking ? 'on' : ''}`, id: 'btnOverlapCheck', 'aria-pressed': String(checking), onclick: toggleCheck }, checking ? 'Prüfbild aus' : 'Überlappung zeigen'),
         { tip: 'Jeder Projektor zeigt ein Raster in seiner Farbe. Doppelte Linien in den Überlappungen zeigen einen Versatz.' }),
     ),
-    fx ? el('div', { class: 'act' }, el('button', { class: 'link danger', id: 'btnOverlapClear', onclick: () => { pushUndo(); delete w.fix; markDirty(); refresh(); toast('Korrektur der Überlappungen entfernt. Mit Strg/Cmd+Z rückgängig.'); } }, 'Korrektur entfernen')) : null,
+    fx ? el('div', { class: 'act' }, el('button', { class: 'link danger', id: 'btnOverlapClear', onclick: () => { pushUndo(); delete w.fix; markDirty(); refresh(); undoToast('Korrektur der Überlappungen entfernt.'); } }, 'Korrektur entfernen')) : null,
   ];
 }
 
@@ -1635,7 +1668,7 @@ function warpPane(p) {
       S.activePin != null
         ? el('button', { class: 'link danger', onclick: () => removeActivePin(p) }, 'Punkt entfernen')
         : el('button', { class: 'link danger', disabled: S.activeHandle == null, onclick: () => { pushUndo(); w.offsets[S.activeHandle] = [0, 0]; markDirty(); refresh(); } }, 'Punkt zurücksetzen'),
-      el('button', { class: 'link danger', disabled: !gridChanged && !pinCount, onclick: () => { pushUndo(); p.warp = Object.assign(defaultWarp(w.cols, w.rows, w.aspect), w.fix ? { fix: w.fix } : {}); selectWarp(null, null); markDirty(); refresh(); toast('Feinkorrektur zurückgesetzt. Mit Strg/Cmd+Z rückgängig.'); } }, 'Alles zurücksetzen')),
+      el('button', { class: 'link danger', disabled: !gridChanged && !pinCount, onclick: () => { pushUndo(); p.warp = Object.assign(defaultWarp(w.cols, w.rows, w.aspect), w.fix ? { fix: w.fix } : {}); selectWarp(null, null); markDirty(); refresh(); undoToast('Feinkorrektur zurückgesetzt.'); } }, 'Alles zurücksetzen')),
     ...overlapGroup(p, w),
   ];
 }
@@ -1696,10 +1729,14 @@ function renderLegend() {
 }
 
 // ---------- 3 Überblenden
+const BLEND_DEFAULTS = newProject().blend;
 function renderBlend() {
   const b = S.project.blend;
   const p = active();
-  const set = (k, v) => { b[k] = v; markDirty(); refresh(); };
+  const put1 = (k, v) => { S.project.blend[k] = v; markDirty(); refresh(); };
+  const set = (k, v) => { pushUndo(); put1(k, v); };
+  // Regler: ein Rückgängig-Schritt je Zug, Doppelklick stellt den Standardwert ein
+  const opt = (def) => ({ def, before: pushUndo });
   // Beim Ziehen sofort wirken: Vorschau, 3D-Ansicht und Ausgänge rechnen live auf der GPU
   const live = (k) => (v) => { b[k] = v; refresh(true); };
   const m = p.masks.find((x) => x.id === S.activeMaskId && x.kind !== 'paint');
@@ -1721,35 +1758,35 @@ function renderBlend() {
           ['mix', 'Mischen', 'Beide Projektoren teilen sich die ganze Überlappung, gewichtet nach Abstand zum eigenen Bildrand.']]
           .map(([k, l, tip]) => el('button', { class: (b.priority ?? 'near') === k ? 'on' : '', 'data-tip': tip, 'data-k': k, role: 'radio', 'aria-checked': String((b.priority ?? 'near') === k), onclick: () => set('priority', k) }, l))),
         { cls: b.auto ? '' : 'dim' }),
-      r('Breite', rangeCtl(b.width, 0.05, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('width'), (v) => set('width', v), 5), { cls: b.auto ? '' : 'dim' }),
+      r('Breite', rangeCtl(b.width, 0.05, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('width'), (v) => put1('width', v), 5, opt(BLEND_DEFAULTS.width)), { cls: b.auto ? '' : 'dim' }),
       r('Gamma', input(b.gamma, (v) => set('gamma', Math.min(3, Math.max(1, v))), 'number', { step: 0.1, min: 1, max: 3, style: 'width:72px', 'aria-label': 'Gamma' }), { tip: 'Gamma der Beamer, meist 2,2. Verhindert dunkle oder helle Streifen in der Überblendung.' }),
     ),
     gtitle('Bogenseiten', infoBtn('Für Flächen, die nur von unten beleuchtet werden sollen. Gilt für alle Projektoren.')),
     group(
       r('Steile Flächen ausblenden', switchCtl(b.tiltFilter, (v) => set('tiltFilter', v)), { tip: 'Blendet Flächen aus, die steiler als der Grenzwinkel stehen, z. B. die Seiten der Bögen.' }),
-      r('ab Neigung', rangeCtl(b.maxTilt, 30, 89, 1, (v) => `${v}°`, live('maxTilt'), (v) => set('maxTilt', v), 0), { cls: b.tiltFilter ? 'indent' : 'indent dim' }),
+      r('ab Neigung', rangeCtl(b.maxTilt, 30, 89, 1, (v) => `${v}°`, live('maxTilt'), (v) => put1('maxTilt', v), 0, opt(BLEND_DEFAULTS.maxTilt)), { cls: b.tiltFilter ? 'indent' : 'indent dim' }),
       r('Streiflicht ausblenden', switchCtl(b.incFilter, (v) => set('incFilter', v)), { tip: 'Blendet Stellen aus, die ein Projektor nur sehr flach trifft. Dort ist das Bild verzerrt und ungleich hell.' }),
-      r('ab Winkel', rangeCtl(b.maxIncidence, 50, 89, 1, (v) => `${v}°`, live('maxIncidence'), (v) => set('maxIncidence', v)), { cls: b.incFilter ? 'indent' : 'indent dim' }),
+      r('ab Winkel', rangeCtl(b.maxIncidence, 50, 89, 1, (v) => `${v}°`, live('maxIncidence'), (v) => put1('maxIncidence', v), 0, opt(BLEND_DEFAULTS.maxIncidence)), { cls: b.incFilter ? 'indent' : 'indent dim' }),
     ),
     gtitle('Helligkeit'),
     group(
       r('Angleichen', switchCtl(b.brightness, (v) => set('brightness', v)), { tip: 'Dimmt hellere Bereiche auf ein gemeinsames Niveau.' }),
-      r('Stärke', rangeCtl(b.brightnessStrength, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('brightnessStrength'), (v) => set('brightnessStrength', v), 5), { cls: b.brightness ? '' : 'dim', tip: '100 % gleicht vollständig an und kostet am meisten Gesamthelligkeit.' }),
+      r('Stärke', rangeCtl(b.brightnessStrength, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('brightnessStrength'), (v) => put1('brightnessStrength', v), 5, opt(BLEND_DEFAULTS.brightnessStrength)), { cls: b.brightness ? '' : 'dim', tip: '100 % gleicht vollständig an und kostet am meisten Gesamthelligkeit.' }),
     ),
     gtitle('Schwarzwert', infoBtn('Projektoren leuchten auch bei Schwarz etwas, in Überlappungen doppelt. Der Ausgleich hebt Schwarz daneben leicht an, damit keine Kanten zu sehen sind. Kostet etwas Kontrast. Im dunklen Raum mit Testbild „Schwarz“ einstellen.')),
     group(
       r('Schwarz ausgleichen', switchCtl(!!b.black, (v) => set('black', v), { id: 'chkBlack' }), { tip: 'Macht die Kanten der Überlappungen in dunklen Bildern unauffällig.' }),
-      r('Schwarzwert', rangeCtl(Math.round((b.blackValue ?? 0.003) * 10000) / 100, 0, 2, 0.02, (v) => `${nf(v, 2)} %`, (v) => { b.blackValue = v / 100; refresh(true); }, (v) => set('blackValue', v / 100), 5), { cls: b.black ? '' : 'dim', tip: 'Erhöhen, bis die Kanten im Schwarzbild verschwinden. Zu hoch: Die Kanten kehren sich um.' }),
-      r('Fläche', rangeCtl(b.blackPanel ? Math.round(b.blackPanel * 100) : 99, 99, 160, 1, (v) => (v < 100 ? 'Auto' : `${v} %`), (v) => { b.blackPanel = v < 100 ? null : v / 100; refresh(true); }, (v) => set('blackPanel', v < 100 ? null : v / 100)), { cls: b.black ? '' : 'dim', tip: 'Wie weit das Restlicht über das Bild hinausreicht. Auto nimmt den Wert aus der Kalibrierung. Von Hand: bis an den Kanten kein helles oder dunkles Band bleibt.' }),
-      r('Übergang', rangeCtl(b.blackSoft ?? 0.3, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackSoft'), (v) => set('blackSoft', v), 5), { cls: b.black ? '' : 'dim', tip: 'Breite des Auslaufs am Bildrand. Breiter ist unauffälliger, hebt aber mehr Fläche an.' }),
-      r('Angleichen', rangeCtl(b.blackLevel ?? 0, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackLevel'), (v) => set('blackLevel', v), 5), { cls: b.black ? '' : 'dim', tip: 'Hebt Schwarz überall an. 100 %: überall dasselbe Grau, kostet am meisten Kontrast.' }),
+      r('Schwarzwert', rangeCtl(Math.round((b.blackValue ?? 0.003) * 10000) / 100, 0, 2, 0.02, (v) => `${nf(v, 2)} %`, (v) => { b.blackValue = v / 100; refresh(true); }, (v) => put1('blackValue', v / 100), 5, opt(0.3)), { cls: b.black ? '' : 'dim', tip: 'Erhöhen, bis die Kanten im Schwarzbild verschwinden. Zu hoch: Die Kanten kehren sich um.' }),
+      r('Fläche', rangeCtl(b.blackPanel ? Math.round(b.blackPanel * 100) : 99, 99, 160, 1, (v) => (v < 100 ? 'Auto' : `${v} %`), (v) => { b.blackPanel = v < 100 ? null : v / 100; refresh(true); }, (v) => put1('blackPanel', v < 100 ? null : v / 100), 0, opt(99)), { cls: b.black ? '' : 'dim', tip: 'Wie weit das Restlicht über das Bild hinausreicht. Auto nimmt den Wert aus der Kalibrierung. Von Hand: bis an den Kanten kein helles oder dunkles Band bleibt.' }),
+      r('Übergang', rangeCtl(b.blackSoft ?? 0.3, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackSoft'), (v) => put1('blackSoft', v), 5, opt(0.3)), { cls: b.black ? '' : 'dim', tip: 'Breite des Auslaufs am Bildrand. Breiter ist unauffälliger, hebt aber mehr Fläche an.' }),
+      r('Angleichen', rangeCtl(b.blackLevel ?? 0, 0, 1, 0.05, (v) => `${nf(v * 100, 0)} %`, live('blackLevel'), (v) => put1('blackLevel', v), 5, opt(0)), { cls: b.black ? '' : 'dim', tip: 'Hebt Schwarz überall an. 100 %: überall dasselbe Grau, kostet am meisten Kontrast.' }),
     ),
     gtitle(`Maske · ${displayName(p)}`, infoBtn('Malen, wo dieser Projektor kein Bild zeigen soll. Ein Nachbarprojektor übernimmt dort automatisch.')),
     group(
       el('div', { class: 'r wide' }, el('button', { class: 'btn paint-start', id: 'btnPaint', onclick: () => setPaintTool(S.paintTool ? null : 'paint') },
         ic('brush', 16), S.paintTool ? 'Malen beenden' : 'Im Projektorbild malen')),
-      pm && (pm.strength ?? 1) < 1 ? r('Stärke', rangeCtl(Math.round((pm.strength ?? 1) * 100), 0, 100, 5, (v) => `${v} %`, (v) => { pm.strength = v / 100; refresh(true); }, () => { markDirty(); refresh(); }, 5), { tip: 'Wie stark die ganze gemalte Maske wirkt. Neue Striche steuert die Deckkraft des Pinsels.' }) : null,
-      r('Weiche Kante', rangeCtl(pm?.feather ?? 30, 0, 200, 5, (v) => `${v} px`, (v) => { paintMask(p, true).feather = v; refresh(true); }, () => { markDirty(); refresh(); }), { tip: 'Wie weich der Rand der gemalten Fläche ausläuft, in Projektorpixeln.' }),
+      pm && (pm.strength ?? 1) < 1 ? r('Stärke', rangeCtl(Math.round((pm.strength ?? 1) * 100), 0, 100, 5, (v) => `${v} %`, (v) => { pm.strength = v / 100; refresh(true); }, () => { markDirty(); refresh(); }, 5, opt(100)), { tip: 'Wie stark die ganze gemalte Maske wirkt. Neue Striche steuert die Deckkraft des Pinsels.' }) : null,
+      r('Weiche Kante', rangeCtl(pm?.feather ?? 30, 0, 200, 5, (v) => `${v} px`, (v) => { paintMask(p, true).feather = v; refresh(true); }, () => { markDirty(); refresh(); }, 0, opt(30)), { tip: 'Wie weich der Rand der gemalten Fläche ausläuft, in Projektorpixeln.' }),
     ),
     el('div', { class: 'act' },
       el('button', { class: 'link danger', id: 'btnClearPaint', disabled: !pm?.strokes?.length, onclick: clearPaint }, 'Gemalte Maske löschen')),
@@ -1760,11 +1797,11 @@ function renderBlend() {
       maskRows.length ? el('div', { class: 'group plist' }, ...maskRows) : group(el('div', { class: 'empty-note' }, 'Mit + Ecken einer Fläche setzen. Für gerade Kanten genauer als Malen.')),
       m ? el('div', { style: 'height:8px' }) : null,
       m ? group(
-        r('Name', input(m.name, (v) => { m.name = v; markDirty(); refresh(); })),
+        r('Name', input(m.name, (v) => { pushUndo(); m.name = v; markDirty(); refresh(); })),
         r('Wirkung', select([['hide', 'Bereich ausblenden'], ['show', 'Nur Bereich zeigen']], m.mode, (v) => { pushUndo(); m.mode = v; markDirty(); refresh(); })),
-        r('Weiche Kante', rangeCtl(m.feather, 0, 300, 1, (v) => `${v} px`, (v) => { m.feather = v; refresh(true); }, () => { markDirty(); refresh(); })),
-        m.mode === 'hide' ? r('Stärke', rangeCtl(Math.round((m.strength ?? 1) * 100), 0, 100, 5, (v) => `${v} %`, (v) => { m.strength = v / 100; refresh(true); }, () => { markDirty(); refresh(); }, 5), { tip: 'Wie stark die Fläche abgedunkelt wird. 100 %: schwarz, ein Nachbarprojektor übernimmt ganz.' }) : null,
-        r('Aktiv', switchCtl(m.enabled !== false, (v) => { m.enabled = v; markDirty(); refresh(); })),
+        r('Weiche Kante', rangeCtl(m.feather, 0, 300, 1, (v) => `${v} px`, (v) => { m.feather = v; refresh(true); }, () => { markDirty(); refresh(); }, 0, opt(40))),
+        m.mode === 'hide' ? r('Stärke', rangeCtl(Math.round((m.strength ?? 1) * 100), 0, 100, 5, (v) => `${v} %`, (v) => { m.strength = v / 100; refresh(true); }, () => { markDirty(); refresh(); }, 5, opt(100)), { tip: 'Wie stark die Fläche abgedunkelt wird. 100 %: schwarz, ein Nachbarprojektor übernimmt ganz.' }) : null,
+        r('Aktiv', switchCtl(m.enabled !== false, (v) => { pushUndo(); m.enabled = v; markDirty(); refresh(); })),
       ) : null),
   );
 }
@@ -1820,6 +1857,8 @@ function renderOutput() {
   const btn = $('#btnOutputs');
   btn.classList.toggle('on', isOpen);
   btn.setAttribute('aria-pressed', String(isOpen));
+  const lbl = tr(isOpen ? 'Projektoren an' : 'Projektoren aus');
+  if (btn.lastElementChild.textContent !== lbl) btn.lastElementChild.textContent = lbl;
 }
 
 // ---------- Wiedergabe: Playlist, Transport, Bildrate, Ton
@@ -1957,6 +1996,7 @@ async function chooseVideo() {
 const itemOf = (file) => ({ src: file, name: file.split(/[\\/]/).pop() });
 function addVideos(files) {
   const wasEmpty = !items().length;
+  pushUndo();
   files.forEach((f) => announce.add(f));
   items().push(...files.map(itemOf));
   if (wasEmpty) S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
@@ -1986,8 +2026,8 @@ function editPlaylist(fn) {
   markDirty();
   refresh();
 }
-function removeVideo(i) { editPlaylist(() => items().splice(i, 1)); }
-function moveVideo(from, to) { if (from !== to) editPlaylist(() => items().splice(to, 0, items().splice(from, 1)[0])); }
+function removeVideo(i) { pushUndo(); const { name } = items()[i]; editPlaylist(() => items().splice(i, 1)); undoToast(`${name} entfernt`); }
+function moveVideo(from, to) { if (from === to) return; pushUndo(); editPlaylist(() => items().splice(to, 0, items().splice(from, 1)[0])); }
 
 function currentIndex() { return items().length ? clock().index : -1; }
 function jumpTo(i) {
@@ -2021,7 +2061,7 @@ function renderTransport() {
   b.disabled = !has;
   b.classList.toggle('on', S.play.playing);
   b.innerHTML = icon(S.play.playing ? 'pause' : 'play', 15);
-  const tip = tr(S.play.playing ? 'Pause (Leertaste)' : 'Abspielen (Leertaste)');
+  const tip = tr(S.play.playing ? 'Pause' : 'Abspielen');
   b.dataset.tip = tip; b.setAttribute('aria-label', tip);
   showOutStats();
 }
@@ -2088,7 +2128,7 @@ function loopBtn(it, single) {
   if (single) return el('span');
   const tip = it.loop ? 'Endlosschleife aus' : 'Dieses Video in Endlosschleife';
   return el('button', { class: `icon-btn pl-loop ${it.loop ? 'on' : ''}`, 'data-tip': tip, 'aria-label': tip, 'aria-pressed': String(!!it.loop),
-    onclick: () => { S.play = seekState(S.play, clock().t); if (it.loop) delete it.loop; else it.loop = true; markDirty(); refresh(); }, html: icon('repeat', 14) });
+    onclick: () => { pushUndo(); S.play = seekState(S.play, clock().t); if (it.loop) delete it.loop; else it.loop = true; markDirty(); refresh(); }, html: icon('repeat', 14) });
 }
 function playlistRow(it, i, ci, single) {
   const m = mediaOf(it), codec = m?.info?.video?.name;
@@ -2154,6 +2194,8 @@ function playbackGroup() {
         { tip: 'Dreht das Video auf allen Ausgängen. Die Kalibrierung bleibt unverändert.' }),
       r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { S.play = { ...seekState(S.play, clock().t), loop: v }; pb.loop = v; markDirty(); refresh(); }, { id: 'swLoop' }),
         list.length > 1 ? { tip: 'Beginnt nach dem letzten Video von vorn. Einzelne Videos wiederholen: Symbol in der Liste.' } : undefined),
+    ) : null,
+    list.length ? more('playMore', 'Bildrate und Synchronisierung', group(
       r('Bildrate', select(FPS_CHOICES.map((f) => [f, f ? `${f} fps` : 'Wie Video']), pb.fps || 0, (v) => { pb.fps = Number(v); markDirty(); refresh(); }),
         { tip: 'Höchstens so viele Bilder pro Sekunde. Weniger entlastet die Grafikkarte.' }),
       r('Medien-Infos einblenden', switchCtl(mediaHudOn, (v) => setMediaHud(v), { id: 'swMediaHud' }),
@@ -2163,7 +2205,7 @@ function playbackGroup() {
       ...(pb.precise ? S.project.outputs.filter((o) => !o.solo).map((o) => r(`Verzögerung ${o.name}`,
         el('div', { style: 'display:flex;gap:6px;align-items:center' }, input(o.delayMs || 0, (v) => { o.delayMs = Math.max(-200, Math.min(500, Math.round(Number(v) || 0))); markDirty(); refresh(); }, 'number', { style: 'width:72px', step: 1, 'aria-label': `Verzögerung ${o.name} in ms` }), el('span', { class: 'muted' }, 'ms')),
         { sub: o.host ? o.hostName || o.host : null })) : []),
-    ) : null,
+    )) : null,
   ];
 }
 const FPS_CHOICES = [0, 24, 25, 30, 50, 60];
@@ -2269,7 +2311,7 @@ function cameraGroup(p) {
     group(
       n ? r('Kamera-Punkte', el('div', { style: 'display:flex;gap:10px;align-items:center' },
         el('span', { class: 'muted' }, String(n)),
-        el('button', { class: 'link quiet', id: 'btnCamClear', onclick: () => { p.autoPoints = []; p.autoCal = null; scheduleSolve(p); markDirty(); refresh(); } }, 'Entfernen')),
+        el('button', { class: 'link quiet', id: 'btnCamClear', onclick: () => { pushUndo(); p.autoPoints = []; p.autoCal = null; scheduleSolve(p); markDirty(); refresh(); undoToast('Kamera-Punkte entfernt.'); } }, 'Entfernen')),
       { sub: tr(`${p.autoCal?.positions || 1} Standort(e) · ${new Date(p.autoCal?.date || Date.now()).toLocaleDateString(locale())}`), tip: 'Zählen zusammen mit den Punkten von Hand.' }) : null,
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch'), infoBtn('Kalibriert diesen Projektor mit Webcam und Testmustern.')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …'))),
@@ -2390,6 +2432,7 @@ api.onOutputEvent((msg) => {
       if (msg.phase === 'down') selectProjector(msg.projectorId);
       return;
     }
+    if (S.mode !== 'calibrate') return; // sonst verschiebt ein versehentlicher Klick am Projektor die Kalibrierung
     const p = active();
     if (warpEditing()) return onWarpPointer([msg.u, msg.v], msg.phase === 'down' ? 'down' : msg.phase === 'up' ? 'up' : 'move');
     // Klickposition auf dem Projektor -> Bildkoordinate vor der Feinkorrektur
@@ -2446,21 +2489,24 @@ function handleKey(e) {
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && removeActivePin(p)) return true;
     if (e.key === 'Escape' && (S.activeHandle != null || S.activePin != null)) { selectWarp(null, null); refresh(true); return true; }
-    if (e.key === 'Tab') { selectWarp(((S.activeHandle ?? -1) + (e.shiftKey ? -1 : 1) + n) % n, null); refresh(true); return true; }
+    if (e.key === 'Tab' && (S.activeHandle != null || S.activePin != null || !(e instanceof Event))) { selectWarp(((S.activeHandle ?? -1) + (e.shiftKey ? -1 : 1) + n) % n, null); refresh(true); return true; }
   }
-  if (mv && pt?.image) {
+  // Punkte nur im Schritt Kalibrieren ändern, sonst verstellt eine Pfeiltaste unbemerkt die Kalibrierung
+  const cal = S.mode === 'calibrate';
+  if (cal && mv && pt?.image) {
     if (!e.repeat) pushUndo();
     setImage(pt, pt.image[0] + mv[0], pt.image[1] + mv[1], e.repeat ? 60 : 0);
     return true;
   }
-  if (e.key === 'Tab' && p.points.length) {
+  if (cal && e.key === 'Tab' && p.points.length && (pt || !(e instanceof Event))) {
     const i = p.points.findIndex((x) => x.id === S.activePointId);
     const n = p.points.length;
     selectPoint(p.points[(i + (e.shiftKey ? -1 : 1) + n) % n].id);
     mouseToPointSoon(activePoint());
     return true;
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && pt) { deleteActivePoint(); return true; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && cal && pt) { deleteActivePoint(); return true; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && S.mode === 'blend' && S.activeMaskId) { deleteMask(); return true; }
   if (e.key === ' ' && items().length) { togglePlay(); return true; }
   if (e.key === 'Escape' && S.paintTool) { setPaintTool(null); return true; }
   if (e.key === 'Escape') { S.activePointId = null; S.pendingRepick = false; S.pendingAdd = false; S.pickCenter = false; S.activeMaskId = null; $('#helpMenu').classList.add('hidden'); refresh(); return true; }
@@ -2490,17 +2536,22 @@ function setPreviewBig(on) {
   if (!on) S.paintTool = null;
   refresh();
   document.body.classList.toggle('preview-big', on);
-  const b = $('#btnPreviewBig');
+  labelPreviewBig();
+  layoutPreviewBig();
+}
+function labelPreviewBig() {
+  const b = $('#btnPreviewBig'), on = S.previewBig;
   b.setAttribute('aria-pressed', String(on));
   b.dataset.tip = tr(on ? 'Wieder klein (Esc)' : 'Groß anzeigen, um Punkte, Feinkorrektur und Masken zu bearbeiten (Esc schließt)');
   b.setAttribute('aria-label', tr(on ? 'Verkleinern' : 'Vergrößern'));
   b.innerHTML = `${icon(on ? 'shrink' : 'expand', 14)}<span>${tr(on ? 'Verkleinern' : 'Vergrößern')}</span>`;
-  layoutPreviewBig();
 }
 $('#btnPreviewBig').onclick = () => setPreviewBig(!S.previewBig);
 setPreviewBig(false);
 window.addEventListener('resize', () => { if (S.previewBig) layoutPreviewBig(); });
 
+let tabFocus = false; // Fokus zuletzt mit Tab bewegt
+window.addEventListener('pointerdown', () => { tabFocus = false; }, true);
 window.addEventListener('keydown', (e) => {
   if (!$('#tuneSheet').classList.contains('hidden')) { if (e.key === 'Escape') tuning.close(); return; }
   if (!$('#lightsSheet').classList.contains('hidden')) { if (e.key === 'Escape' && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) lights.close(); return; }
@@ -2517,8 +2568,11 @@ window.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); return redo(); }
   if (mod) return;
+  // Mit Tab angesteuerte Knöpfe behalten Leertaste und Tab; nach einem Mausklick gelten die Kürzel der App
+  if ((e.key === ' ' || e.key === 'Tab') && tabFocus && ae && ae !== document.body) return;
   if (handleKey(e)) e.preventDefault();
 });
+window.addEventListener('keydown', (e) => { if (e.key === 'Tab' && !e.defaultPrevented) tabFocus = true; });
 
 function deleteActivePoint() {
   const p = active();
@@ -2559,7 +2613,7 @@ async function loadModelFromPath(path) {
 
 async function chooseModel() {
   const files = await api.openDialog({ title: '3D-Modell laden', filters: [{ name: 'OBJ', extensions: ['obj'] }], properties: ['openFile'] });
-  if (files?.[0]) { await loadModelFromPath(files[0]); markDirty(); }
+  if (files?.[0] && (await loadModelFromPath(files[0]))) { markDirty(); for (const p of S.project.projectors) if (p.points.length && !p.solution) scheduleSolve(p); }
 }
 
 function serialize() {
@@ -2576,7 +2630,12 @@ async function save(as = false) {
     path = await api.saveDialog({ title: 'Projekt speichern', defaultPath, filters: [PROJECT_FILTER] });
     if (!path) return false;
   }
-  await api.writeFile(path, serialize());
+  try {
+    await api.writeFile(path, serialize());
+  } catch (err) {
+    toast(`Speichern fehlgeschlagen: ${err.message}`, { label: 'Anderer Ort …', onclick: () => save(true) });
+    return false;
+  }
   S.projectPath = path;
   S.dirty = false;
   S.project.name = projectNameOf(path);
@@ -2615,7 +2674,7 @@ async function openProject(path) {
   S.dirty = false;
   api.addRecent?.(path);
   refresh();
-  toast('Projekt geöffnet');
+  if (S.model) toast('Projekt geöffnet'); // sonst steht dort schon, dass das Modell fehlt
 }
 api.onOpenProject?.((path) => openProject(path));
 
@@ -2626,7 +2685,14 @@ async function applyProject(data) {
   S.results = {};
   S.dark.clear();
   undoStack.length = redoStack.length = 0;
-  if (S.project.model.path && (await api.exists(S.project.model.path))) await loadModelFromPath(S.project.model.path);
+  const mp = S.project.model.path;
+  if (mp && (await api.exists(mp))) await loadModelFromPath(mp);
+  else if (mp) {
+    // nicht still das Modell des vorigen Projekts weiterzeigen
+    S.model = null;
+    view.clearModel(); preview.clearModel();
+    toast(`3D-Modell nicht gefunden: ${mp.split(/[\\/]/).pop()}`, { label: 'Wählen …', onclick: chooseModel });
+  }
   for (const p of S.project.projectors) if (p.points.length) scheduleSolve(p);
   S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
   loadVideoMeta();
@@ -2705,12 +2771,20 @@ async function exportTD() {
 
 // ------------------------------------------------------------------ Kleinkram
 let toastTimer;
-function toast(text) {
+/** Kurze Meldung. Längere Texte stehen länger; mit action ({ label, onclick }) gibt es einen Knopf dazu. */
+function toast(text, action = null) {
   const t = $('#toast');
-  t.textContent = tr(text);
+  t.replaceChildren(el('span', {}, tr(text)), ...(action ? [el('button', { type: 'button', onclick: () => { hide(); action.onclick(); } }, action.label)] : []));
+  const hide = () => { t.classList.remove('show'); };
+  t.classList.toggle('act', !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+  toastTimer = setTimeout(hide, Math.max(action ? 7000 : 3200, Math.min(9000, t.textContent.length * 65)));
+}
+/** Meldung nach dem Löschen oder Zurücksetzen, mit Knopf „Rückgängig“ (nur solange nichts anderes dazwischen kam). */
+function undoToast(text) {
+  const top = undoStack[undoStack.length - 1];
+  toast(text, { label: 'Rückgängig', onclick: () => { if (undoStack[undoStack.length - 1] === top) undo(); } });
 }
 
 function clearPoints() {
@@ -2723,7 +2797,7 @@ function clearPoints() {
   S.results[p.id] = {};
   markDirty();
   refresh();
-  toast('Alle Punkte gelöscht. Mit Strg/Cmd+Z rückgängig.');
+  undoToast('Alle Punkte gelöscht.');
 }
 
 // ------------------------------------------------------------------ Einführung
@@ -2844,7 +2918,12 @@ function renderOnboarding() {
 function toggleHelp() {
   const m = $('#helpMenu');
   if (!m.classList.contains('hidden')) return m.classList.add('hidden');
-  const keys = [[['Klick'], 'Punkt im Modell setzen'], [['←', '→', '↑', '↓'], 'Fadenkreuz verschieben'], [['⇧'], 'mit Pfeil: 10 Pixel'], [['Tab'], 'Nächster Punkt'], [['Entf'], 'Punkt löschen'], [['1', '–', '9'], 'Projektor wählen'], [['B'], 'Bild des Projektors aus/an'], [['⇧', 'B'], 'Nur diesen Projektor zeigen'], [['Esc'], 'Auswahl aufheben'], [[api.platform === 'darwin' ? '⌘' : 'Strg', 'Z'], 'Rückgängig']];
+  const mod = api.platform === 'darwin' ? '⌘' : 'Strg';
+  const sections = [
+    ['Überall', [[[mod, '1', '–', '4'], 'Arbeitsschritt wechseln'], [['1', '–', '9'], 'Projektor wählen'], [[mod, '⇧', 'O'], 'Projektoren an/aus'], [['B'], 'Bild des Projektors aus/an'], [['⇧', 'B'], 'Nur diesen Projektor zeigen'], [['Leertaste'], 'Video abspielen oder anhalten'], [[mod, 'Z'], 'Rückgängig']]],
+    ['Kalibrieren', [[['Klick'], 'Punkt im Modell setzen'], [['←', '→', '↑', '↓'], 'Um 1 Pixel verschieben'], [['⇧'], 'mit Pfeil: 10 Pixel'], [[api.platform === 'darwin' ? '⌥' : 'Alt'], 'mit Pfeil: 0,25 Pixel'], [['Tab'], 'Nächster Punkt'], [['Entf'], 'Punkt löschen'], [['Esc'], 'Auswahl aufheben']]],
+    ['Regler', [[['Doppelklick'], 'Standardwert']]],
+  ];
   m.replaceChildren(
     el('button', { role: 'menuitem', onclick: () => { m.classList.add('hidden'); showOnboarding(0); } }, ic('book'), 'Einführung anzeigen'),
     el('button', { role: 'menuitem', onclick: () => { m.classList.add('hidden'); chooseModel(); } }, ic('model'), '3D-Modell laden …'),
@@ -2852,8 +2931,8 @@ function toggleHelp() {
     el('div', { class: 'ttl' }, 'Sprache'),
     el('div', { class: 'seg lang' }, ...LANGS.map(([id, name]) => el('button', { class: getLang() === id ? 'on' : '', onclick: () => api.setLang(id) }, name))),
     el('hr'),
-    el('div', { class: 'ttl' }, 'Tastenkürzel'),
-    el('div', { class: 'keys' }, ...keys.flatMap(([k, t]) => [el('span', { class: 'k' }, ...k.map((x) => (x === '–' ? el('span', {}, '–') : el('kbd', {}, x)))), el('span', {}, t)])));
+    ...sections.flatMap(([title, keys]) => [el('div', { class: 'ttl' }, title),
+    el('div', { class: 'keys' }, ...keys.flatMap(([k, t]) => [el('span', { class: 'k' }, ...k.map((x) => (x === '–' ? el('span', {}, '–') : el('kbd', {}, x)))), el('span', {}, t)]))]));
   m.classList.remove('hidden');
   const b = $('#btnHelp').getBoundingClientRect();
   m.style.top = `${b.bottom + 6}px`;
@@ -2872,8 +2951,10 @@ $('#btnHelp').onclick = toggleHelp;
 $('#btnOutputs').onclick = () => toggleOutputs();
 $('#btnAddGroup').onclick = () => addGroup();
 $('#btnAddProj').onclick = () => {
+  if (S.project.projectors.length >= MAX_PROJECTORS) return toast(`Höchstens ${MAX_PROJECTORS} Projektoren.`);
+  pushUndo();
   const p = addProjector(S.project);
-  if (!p) return toast(`Höchstens ${MAX_PROJECTORS} Projektoren.`);
+  delete S.results[p.id]; // gleiche Kennung wie ein vorher entfernter
   S.activeId = p.id;
   markDirty();
   setMode('setup');
@@ -2882,12 +2963,32 @@ $('#btnAddProj').onclick = () => {
 };
 $('#btnPlayTb').onclick = () => togglePlay();
 $('#btnFocus').onclick = () => view.focus();
-document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => {
+document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => goMode(b.dataset.mode); });
+function goMode(m) {
+  if ([...document.querySelectorAll('.sheet-backdrop')].some((x) => !x.classList.contains('hidden'))) return; // Assistent offen
   // Beim Überblenden will man die Masken auf den Projektoren sehen, nicht nur in der Vorschau.
   // Bisher musste dafür erst unter „Ausgabe“ „Masken anwenden“ eingeschaltet werden (Praxistest).
-  if (b.dataset.mode === 'blend' && S.mode !== 'blend' && !S.project.view.showMask) { S.project.view.showMask = true; markDirty(); }
-  setMode(b.dataset.mode);
-}; });
+  if (m === 'blend' && S.mode !== 'blend' && !S.project.view.showMask) { S.project.view.showMask = true; markDirty(); }
+  setMode(m);
+}
+
+// Dateien ins Fenster ziehen: Projekt öffnen, Modell laden, Videos hinzufügen. Ohne das würde der Browser die Datei anzeigen.
+window.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+window.addEventListener('drop', async (e) => {
+  if (e.defaultPrevented || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault();
+  if ([...document.querySelectorAll('.sheet-backdrop')].some((x) => !x.classList.contains('hidden'))) return;
+  dropFiles([...e.dataTransfer.files].map((f) => api.pathForFile?.(f) || f.path).filter(Boolean));
+});
+async function dropFiles(files) {
+  const ext = (f) => f.split('.').pop().toLowerCase();
+  const proj = files.find((f) => OPEN_EXTS.includes(ext(f))), obj = files.find((f) => ext(f) === 'obj');
+  const vids = files.filter((f) => VIDEO_EXT.includes(ext(f)));
+  if (proj) return openProject(proj);
+  if (obj && (await loadModelFromPath(obj))) markDirty();
+  if (vids.length) { addVideos(vids); goMode('output'); }
+  if (!obj && !vids.length) toast('Dieses Dateiformat kennt die App nicht.');
+}
 document.querySelectorAll('#viewMode button').forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll('#viewMode button').forEach((x) => x.classList.toggle('on', x === b));
@@ -2964,6 +3065,12 @@ function syncToolToggles() {
   }
 }
 
+/** Tastenkürzel in der Schreibweise des Systems: mod+Z -> ⌘Z bzw. Strg+Z. */
+function keyText(k) {
+  const mac = api.platform === 'darwin';
+  return k.split('+').map((x) => (x === 'mod' ? (mac ? '⌘' : tr('Strg')) : x === 'shift' ? '⇧' : tr(x))).join(mac ? '' : '+');
+}
+
 // Tooltips (ersetzen lange Hilfetexte): erscheinen nach kurzer Verzögerung
 (function tooltips() {
   const tip = $('#tooltip');
@@ -2976,7 +3083,7 @@ function syncToolToggles() {
     tip.classList.remove('show');
     if (!t || !t.dataset.tip) return;
     timer = setTimeout(() => {
-      tip.textContent = t.dataset.tip;
+      tip.replaceChildren(t.dataset.tip, ...(t.dataset.key ? [el('kbd', {}, keyText(t.dataset.key))] : []));
       const rc = t.getBoundingClientRect();
       tip.style.left = '0px'; tip.style.top = '0px';
       const w = tip.offsetWidth, h = tip.offsetHeight;
@@ -3001,8 +3108,9 @@ api.onMenu((cmd) => ({
   loadModel: chooseModel,
   export: exportTD,
   undo, redo,
-  openOutputs: () => toggleOutputs(true),
-  closeOutputs: () => toggleOutputs(false),
+  toggleOutputs: () => toggleOutputs(),
+  togglePlay: () => togglePlay(),
+  ...Object.fromEntries(['setup', 'calibrate', 'blend', 'output'].map((m) => [`mode:${m}`, () => goMode(m)])),
   onboarding: () => showOnboarding(0),
 })[cmd]?.());
 
@@ -3011,6 +3119,7 @@ function applyLang(l) {
   setLang(l);
   document.documentElement.lang = getLang();
   translateDom(document.body);
+  labelPreviewBig();
   if (!$('#helpMenu').classList.contains('hidden')) { $('#helpMenu').classList.add('hidden'); toggleHelp(); }
   if (!$('#onboarding').classList.contains('hidden')) renderOnboarding();
   renderDocState();
@@ -3074,8 +3183,8 @@ function showUpdateProgress(m) {
   if (!restored && (await api.exists(auto))) {
     try {
       await applyProject(JSON.parse(await api.readFile(auto, 'utf8')));
-      restored = !!S.model;
-      if (restored) toast('Letzte Sitzung wiederhergestellt');
+      restored = !!S.model || !!S.project.model.path; // fehlt nur die Modelldatei, bleibt das Projekt erhalten
+      if (S.model) toast('Letzte Sitzung wiederhergestellt');
     } catch { /* ignorieren */ }
   }
   // Beim allerersten Start entscheidet die Einführung, ob mit der Demo begonnen wird.
@@ -3091,5 +3200,5 @@ function showUpdateProgress(m) {
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();

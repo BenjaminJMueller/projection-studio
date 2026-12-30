@@ -19,23 +19,23 @@
     </div>
 
     <div class="modes" id="modes" role="tablist" aria-label="Arbeitsschritt">
-      <button data-mode="setup" role="tab"><span class="n">1</span>Einrichten</button>
-      <button data-mode="calibrate" role="tab" class="on"><span class="n">2</span>Kalibrieren</button>
-      <button data-mode="blend" role="tab"><span class="n">3</span>Überblenden</button>
-      <button data-mode="output" role="tab"><span class="n">4</span>Ausgabe</button>
+      <button data-mode="setup" role="tab" data-tip="Modell, Bildschirme und Projektoren" data-key="mod+1"><span class="n">1</span>Einrichten</button>
+      <button data-mode="calibrate" role="tab" data-tip="Bild jedes Projektors auf das Modell legen" data-key="mod+2" class="on"><span class="n">2</span>Kalibrieren</button>
+      <button data-mode="blend" role="tab" data-tip="Übergänge und Helligkeit" data-key="mod+3"><span class="n">3</span>Überblenden</button>
+      <button data-mode="output" role="tab" data-tip="Testbilder, Video, Ton und Licht" data-key="mod+4"><span class="n">4</span>Ausgabe</button>
     </div>
 
     <div class="tb-right">
-      <button class="tb" id="btnUndo" data-tip="Rückgängig" aria-label="Rückgängig"><i data-icon="undo"></i></button>
-      <button class="tb" id="btnRedo" data-tip="Wiederholen" aria-label="Wiederholen"><i data-icon="redo"></i></button>
+      <button class="tb" id="btnUndo" data-tip="Rückgängig" data-key="mod+Z" aria-label="Rückgängig"><i data-icon="undo"></i></button>
+      <button class="tb" id="btnRedo" data-tip="Wiederholen" data-key="mod+shift+Z" aria-label="Wiederholen"><i data-icon="redo"></i></button>
       <span class="tb-sep"></span>
-      <button class="tb" id="btnOpen" data-tip="Projekt öffnen" aria-label="Projekt öffnen"><i data-icon="open"></i></button>
-      <button class="tb" id="btnSave" data-tip="Projekt speichern" aria-label="Projekt speichern"><i data-icon="save"></i></button>
+      <button class="tb" id="btnOpen" data-tip="Projekt öffnen" data-key="mod+O" aria-label="Projekt öffnen"><i data-icon="open"></i></button>
+      <button class="tb" id="btnSave" data-tip="Projekt speichern" data-key="mod+S" aria-label="Projekt speichern"><i data-icon="save"></i></button>
       <button class="tb" id="btnHelp" data-tip="Hilfe" aria-label="Hilfe" aria-haspopup="menu"><i data-icon="help"></i></button>
       <span class="tb-sep"></span>
       <span class="fps-badge" id="fpsBadge" hidden></span>
-      <button class="tb" id="btnPlayTb" data-tip="Abspielen (Leertaste)" aria-label="Abspielen (Leertaste)" disabled><i data-icon="play"></i></button>
-      <button class="tb label" id="btnOutputs" data-tip="Bild auf den Projektoren ein- und ausschalten" aria-pressed="false"><span class="led"></span><span>Projektoren</span></button>
+      <button class="tb" id="btnPlayTb" data-tip="Abspielen" data-key="Leertaste" aria-label="Abspielen" disabled><i data-icon="play"></i></button>
+      <button class="tb label" id="btnOutputs" data-tip="Bild auf den Projektoren ein- und ausschalten" data-key="mod+shift+O" aria-pressed="false"><span class="led"></span><span>Projektoren aus</span></button>
     </div>
   </header>
 

@@ -1,5 +1,5 @@
 // Electron-Hauptprozess: Fenster, Bildschirme, Dateien.
-import { app, BrowserWindow, ipcMain, screen, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, screen, dialog, Menu, nativeTheme, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -93,19 +93,23 @@ async function changeLang(l) {
 /** displayId -> BrowserWindow */
 const outputWins = new Map();
 
+/** Windows: Fensterschaltflächen in der Farbe der Werkzeugleiste (--bg-bar in styles.css), hell und dunkel. */
+const overlayColors = () => (nativeTheme.shouldUseDarkColors ? { color: '#2a2a2c', symbolColor: '#f2f2f4', height: 51 } : { color: '#ececef', symbolColor: '#1d1d1f', height: 51 });
+if (process.platform === 'win32') nativeTheme.on('updated', () => { if (mainWin && !mainWin.isDestroyed()) mainWin.setTitleBarOverlay(overlayColors()); });
+
 function createMainWindow() {
   mainWin = new BrowserWindow({
     width: 1600,
     height: 1000,
     minWidth: 1100,
     minHeight: 700,
-    backgroundColor: '#1e1e1f',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
     title: 'Projection Studio',
     // Native Fensterleiste in die Werkzeugleiste integrieren (macOS: Ampel links, Windows: Schaltflächen rechts)
     ...(isMac
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 15 } }
       : process.platform === 'win32'
-        ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#2b2b2d', symbolColor: '#ececee', height: 44 } }
+        ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColors() }
         : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -556,8 +560,9 @@ function buildMenu() {
     {
       label: tr('Ausgabe'),
       submenu: [
-        { label: tr('Ausgänge öffnen'), accelerator: 'CmdOrCtrl+Shift+O', click: send('openOutputs') },
-        { label: tr('Ausgänge schließen'), accelerator: 'Escape', click: send('closeOutputs') },
+        // bewusst ohne Esc: das bricht überall nur ab, es darf nie die Projektoren ausschalten
+        { label: tr('Projektoren ein- oder ausschalten'), accelerator: 'CmdOrCtrl+Shift+O', click: send('toggleOutputs') },
+        { label: tr('Video abspielen oder anhalten'), click: send('togglePlay') },
       ],
     },
     {
@@ -565,7 +570,13 @@ function buildMenu() {
       submenu: [
         { label: tr('Sprache'), submenu: LANGS.map(([id, name]) => ({ label: name, type: 'radio', checked: getLang() === id, click: () => changeLang(id) })) },
         { type: 'separator' },
-        { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }],
+        ...[['setup', 'Einrichten'], ['calibrate', 'Kalibrieren'], ['blend', 'Überblenden'], ['output', 'Ausgabe']]
+          .map(([m, l], i) => ({ label: tr(l), accelerator: `CmdOrCtrl+${i + 1}`, click: send(`mode:${m}`) })),
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: tr('Vollbild') },
+        // Neu laden nur beim Entwickeln: während einer Vorführung würde es die Wiedergabe abbrechen
+        ...(app.isPackaged ? [] : [{ type: 'separator' }, { role: 'reload' }]),
+      ],
     },
     {
       label: tr('Hilfe'),
@@ -575,6 +586,7 @@ function buildMenu() {
         { type: 'separator' },
         // macOS: im App-Menü (wie gewohnt), Windows: hier im Hilfe-Menü
         ...(!isMac && updatesEnabled() ? [{ label: tr('Nach Updates suchen …'), click: () => checkForUpdates(mainWin, true) }] : []),
+        { role: 'toggleDevTools', label: tr('Entwicklerwerkzeuge') },
         { label: `Version ${app.getVersion()}`, enabled: false },
       ],
     },
