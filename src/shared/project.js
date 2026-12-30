@@ -29,6 +29,7 @@ export function makeProjector(i, extra = {}) {
     solution: null,
     masks: [],
     enabled: true,
+    address: '', // Netzwerkadresse zum Schalten per PJLink, leer = nicht schalten
     ...extra,
   };
 }

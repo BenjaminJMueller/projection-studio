@@ -1,10 +1,11 @@
 // Electron-Hauptprozess: Fenster, Bildschirme, Dateien.
-import { app, BrowserWindow, ipcMain, screen, dialog, Menu, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, screen, dialog, Menu, nativeTheme, shell, safeStorage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import dgram from 'node:dgram';
 import { oscMessage } from '../core/osc.js';
+import { pjlinkRun } from './pjlink.js';
 import { sendDmx } from './dmxOut.js';
 import { checkForUpdates, updatesEnabled, cancelUpdate } from './updater.js';
 import { execFile, spawn } from 'node:child_process';
@@ -513,6 +514,34 @@ ipcMain.handle('osc:send', (_e, { host, port, address, args }) => new Promise((r
 ipcMain.handle('dmx:send', (_e, frame) => sendDmx(frame));
 // Solange Licht gesendet wird, darf das Hauptfenster im Hintergrund nicht gebremst werden (Video und Takt laufen dort).
 ipcMain.handle('dmx:active', (e, on) => { e.sender.setBackgroundThrottling(!on); });
+
+// ---------------- Projektoren schalten (PJLink, siehe renderer/power.js)
+// Das Passwort liegt verschlüsselt in den Rechner-Einstellungen, nie im Projekt. Entschlüsselt wird erst, wenn
+// ein Projektor danach fragt (unter macOS kann dabei der Schlüsselbund nachfragen).
+let pjPassword = null; // null = noch nicht gelesen
+async function pjlinkPassword() {
+  if (pjPassword === null) {
+    const { pjlink } = await loadSettings();
+    try { pjPassword = pjlink ? safeStorage.decryptString(Buffer.from(pjlink, 'base64')) : ''; } catch { pjPassword = ''; }
+  }
+  return pjPassword;
+}
+ipcMain.handle('pjlink:run', async (_e, address, cmd) => {
+  const res = await pjlinkRun(address, cmd, pjPassword || '');
+  if (res.error !== 'password' || pjPassword !== null) return res;
+  return (await pjlinkPassword()) ? pjlinkRun(address, cmd, pjPassword) : res;
+});
+ipcMain.handle('pjlink:hasPassword', async () => !!pjPassword || !!(await loadSettings()).pjlink);
+ipcMain.handle('pjlink:setPassword', async (_e, pw) => {
+  pjPassword = String(pw || '');
+  const s = await loadSettings();
+  delete s.pjlink;
+  // Ohne Schlüsselspeicher des Systems gilt es nur bis zum Beenden, statt lesbar auf der Platte zu liegen
+  const saved = !pjPassword || safeStorage.isEncryptionAvailable();
+  if (pjPassword && saved) s.pjlink = safeStorage.encryptString(pjPassword).toString('base64');
+  await fs.writeFile(settingsFile(), JSON.stringify(s)).catch(() => {});
+  return { saved };
+});
 
 function buildMenu() {
   const send = (cmd) => () => mainWin?.webContents.send('menu', cmd);

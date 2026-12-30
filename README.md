@@ -10,7 +10,7 @@ Projection Studio ist ein Werkzeug für 3D-Projection-Mapping auf macOS und Wind
 
 Herunterladen: [macOS (.dmg, auf der Seite der neuesten Version)](https://github.com/BenjaminJMueller/projection-studio/releases/latest) · [Windows, Installer (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Setup.exe) · [Windows, ohne Installation (.exe)](https://github.com/BenjaminJMueller/projection-studio/releases/latest/download/Projection-Studio-Portable.exe)
 
-Inhalt: [Installation](#installation) · [Arbeitsablauf](#arbeitsablauf) · [Kalibrierung mit Kamera](#kalibrierung-mit-kamera) · [Ausgänge und Video-Wall-Controller](#ausgänge-und-video-wall-controller) · [Mehrere Rechner](#mehrere-rechner) · [Licht per DMX](#licht-per-dmx) · [TouchDesigner](#touchdesigner) · [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen) · [Hintergrund](#hintergrund) · [Entwickeln](#entwickeln) · [Technik](docs/technik.md)
+Inhalt: [Installation](#installation) · [Arbeitsablauf](#arbeitsablauf) · [Kalibrierung mit Kamera](#kalibrierung-mit-kamera) · [Ausgänge und Video-Wall-Controller](#ausgänge-und-video-wall-controller) · [Mehrere Rechner](#mehrere-rechner) · [Projektoren schalten](#projektoren-über-netzwerk-schalten) · [Licht per DMX](#licht-per-dmx) · [TouchDesigner](#touchdesigner) · [Funktionsumfang und Grenzen](#funktionsumfang-und-grenzen) · [Hintergrund](#hintergrund) · [Entwickeln](#entwickeln) · [Technik](docs/technik.md)
 
 ## Installation
 
@@ -159,6 +159,18 @@ Unter *Ausgabe → Wiedergabe → Bildrate und Synchronisierung*, standardmäßi
 ### Netzwerk und Grenzen
 
 Ohne Hardware-Genlock liegen die Rechner bis zu etwa ein Bild auseinander, an Überblendkanten mit schneller Bewegung kann man das sehen. Ton kommt nur vom Hauptrechner. Kabel-LAN wird empfohlen. Die App nutzt TCP 47810, UDP 47811 und TCP 47812 und nimmt nur Verbindungen aus dem lokalen Netz an, ohne Passwort. Beim ersten Start fragt macOS auf jedem Rechner, ob die App Geräte im lokalen Netzwerk finden darf: *Erlauben* wählen (später unter Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk). Ist die macOS-Firewall an, zeigt der Hauptrechner einen Knopf *Freigeben …*. Unter Windows fragt die Firewall beim ersten Start. Nach einem Update der App kann macOS erneut fragen, weil die App nicht von Apple beglaubigt ist. Getestet unter Linux und auf einem macOS-26-Rechner bei GitHub (zwei App-Instanzen über die LAN-Adresse, Firewall an), noch nicht mit zwei getrennten Rechnern.
+
+## Projektoren über Netzwerk schalten
+
+Unter *Ausgabe → Projektoren über Netzwerk* lassen sich Projektoren einschalten, ausschalten und dunkel schalten, alle zusammen oder einzeln (dunkel nur zusammen). Das geht mit jedem Projektor, der PJLink kann. Je Projektor stehen dort Zustand, Lampenstunden und Hinweise wie *Luftfilter prüfen*.
+
+1. Jeden Projektor per Netzwerkkabel mit dem Netz des Rechners verbinden und im Projektormenü eine feste IP-Adresse vergeben.
+2. Im Projektormenü den *Standby-Modus* auf *Kommunikation ein* stellen (Epson: Menü *ECO*). Sonst ist der ausgeschaltete Projektor im Netz nicht erreichbar und lässt sich nicht einschalten.
+3. In der App unter *Adressen* die IP-Adressen eintragen. Ist im Projektor ein PJLink-Passwort gesetzt, kommt es darunter hinein.
+
+Ausschalten beginnt erst nach 7 Sekunden und lässt sich so lange abbrechen, denn nach dem Abkühlen dauert es, bis wieder Bild da ist. Nimmt ein Projektor eine Anweisung gerade nicht an, etwa beim Abkühlen, wiederholt die App sie bis zu 3 Minuten lang. *Bild dunkel* schaltet Bild und Ton im Projektor stumm, die Lampe bleibt an. Bei Epson kann der *A/V-Stumm-Timer* den Projektor dabei nach 30 Minuten ausschalten, für längere Pausen im Projektormenü abstellen.
+
+Die Adressen stehen in der Projektdatei, das Passwort nicht: Es liegt verschlüsselt auf dem Rechner. Die App verbindet sich über TCP 4352 und fragt den Zustand nur ab, solange der Bereich zu sehen ist oder ein Schaltvorgang läuft. Bleibt ein Projektor unter macOS *Nicht erreichbar*, unter Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk die App erlauben. Bisher nur mit nachgebauten Projektoren getestet, noch nicht mit echten.
 
 ## Licht per DMX
 
