@@ -993,6 +993,7 @@ export function createCamcal(h) {
       W.message ? el('p', { class: 'lead tune-msg bad' }, W.message) : null,
     ];
   }
+  const spots = () => `${W.sessions.length} ${W.sessions.length === 1 ? 'Kamera-Standort' : 'Kamera-Standorte'}`;
   function globalResultStep() {
     const res = W.result;
     let anyHand = false;
@@ -1001,9 +1002,10 @@ export function createCamcal(h) {
       const o = res?.overlap?.ok ? res.overlap.results[p.id] : null;
       const hc = r?.ok ? handCheck(p, r.solution) : null;
       if (hc) anyHand = true;
-      const sub = !r ? 'von keinem Standort gesehen' : !r.ok ? r.message : tr(`um ${nf(r.shift?.rms ?? 0, 1)} px verschoben · ${Math.round(r.report.filled * 100)} % abgedeckt`) + (hc ? ` · ${tr(`Punkte von Hand ${nf(hc.rms, 1)} px`)}` : '');
+      const sub = !r ? 'von keinem Standort gesehen' : !r.ok ? r.message : tr(`um ${nf(r.shift?.rms ?? 0, 1)} px verschoben · ${Math.round(r.report.filled * 100)} % gemessen`);
       // mitgemessene Überlappung als zweite Zeile rechts (vorher → mit Korrektur)
-      return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, displayName(p), el('span', { class: 'sub' }, sub))),
+      return el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, displayName(p), el('span', { class: 'sub', style: r?.ok ? 'white-space:nowrap' : null }, sub)),
+          hc ? h.infoBtn(tr(`Punkte von Hand liegen ${nf(hc.rms, 1)} px neben der neuen Lösung.`)) : null),
         el('div', { class: 'ctl' }, el('span', { class: 'muted', style: 'text-align:right;white-space:nowrap' }, r?.ok ? tr(`Fehler ${nf(r.solution.rms, 2)} px`) : '–',
           r?.ok && o?.ok ? el('br') : null, r?.ok && o?.ok ? tr(`Überlappung ${nf(o.before.rms, 1)} → ${nf(o.after.rms, 1)} px`) : null)));
     });
@@ -1021,7 +1023,7 @@ export function createCamcal(h) {
       el('div', { class: `status ${res?.ok && !tips.length ? 'ok' : 'warn'}` },
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(res?.ok ? 'check' : 'alert', 16)),
           el('div', {}, el('b', {}, res?.ok ? tr(`${Object.values(res.results).filter((r) => r.ok).length} Projektoren ausgeglichen`) : 'Keine Lösung'),
-            el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e) · Kamera ${nf(res.camRms, 2)} px`) : res?.message || '')))),
+            el('span', {}, res?.ok ? tr(`${spots()} · Kamera ${nf(res.camRms, 2)} px`) : res?.message || '')))),
       el('div', { class: 'group' }, ...rows, anyHand ? keepRow() : null),
       last ? resultMaps(last, null, res?.ok ? globalRoom(res) : null) : null,
       tips.length ? el('div', { class: 'notes cam-notes' }, ...tips.map((t) => el('div', {}, ic('alert', 14), el('span', {}, t)))) : null,
@@ -1094,7 +1096,7 @@ export function createCamcal(h) {
       el('div', { class: `status ${res?.ok && !tips.length ? 'ok' : 'warn'}` },
         el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(res?.ok ? 'check' : 'alert', 16)),
           el('div', {}, el('b', {}, res?.ok ? tr(`${okN} Projektoren in den Überlappungen angepasst`) : 'Keine Lösung'),
-            el('span', {}, res?.ok ? tr(`${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
+            el('span', {}, res?.ok ? tr(`${spots()}`) : res?.message || '')),
           res?.ok ? h.infoBtn('Mittlere Abweichung vorher und mit Korrektur, in Projektorpixeln. Unter 1 px ist sehr gut.') : null)),
       el('div', { class: 'group' }, ...rows),
       last ? resultMaps(last, null, null) : null,
@@ -1270,9 +1272,9 @@ export function createCamcal(h) {
     return [
       el('h1', {}, 'Ergebnis'),
       el('div', { class: `status ${good ? 'ok' : 'warn'}` },
-        el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(ok ? 'check' : 'alert', 16)),
+        el('div', { class: 'head' }, el('div', { class: 'ic-wrap' }, ic(good ? 'check' : 'alert', 16)),
           el('div', {}, el('b', {}, ok ? tr(`Passung ${nf(res.solution.rms, 1)} px`) : 'Keine Lösung'),
-            el('span', {}, ok ? tr(`${Math.round(rep.filled * 100)} % des Bilds gemessen · ${W.sessions.length} Kamera-Standort(e)`) : res?.message || '')),
+            el('span', {}, ok ? tr(`${Math.round(rep.filled * 100)} % des Bilds gemessen · ${spots()}`) : res?.message || '')),
           ok ? h.infoBtn(tr(`Passung: wie gut die Messung in sich passt. Ob das Bild im Raum sitzt, zeigen nur Punkte von Hand. ${res.used} Punkte verwendet, ${res.dropped} Ausreißer verworfen.`)) : null)),
       hc ? el('div', { class: 'group' },
         el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Punkte von Hand'), h.infoBtn(HAND_TIP)),

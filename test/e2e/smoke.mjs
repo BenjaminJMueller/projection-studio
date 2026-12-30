@@ -812,7 +812,7 @@ console.log('Bildrate bei 12 fps Grenze:', capped.toFixed(1));
 if (!(capped <= 13.5)) errors.push(`error: Bildratengrenze greift nicht (${capped})`);
 await win.evaluate(() => { window.__app.S.project.playback.fps = 0; window.__app.refresh(); });
 // Ton: einschalten, Pegel muss ankommen (Testvideo 2 hat Stereo-Ton)
-await win.evaluate(() => { const { S } = window.__app; S.project.audio.enabled = true; S.project.audio.speakers = 2; S.ui = { ...(S.ui || {}), audioMix: true, audioSetup: true }; window.__app.refresh(); });
+await win.evaluate(() => { const { S } = window.__app; S.outTab = 'sound'; S.project.audio.enabled = true; S.project.audio.speakers = 2; S.ui = { ...(S.ui || {}), audioMix: true, audioSetup: true }; window.__app.refresh(); });
 await win.waitForTimeout(1500);
 const audioInfo = await win.evaluate(() => ({ info: window.__app.audio.info(), levels: window.__app.audio.levels() }));
 console.log('Ton:', JSON.stringify(audioInfo));
@@ -870,7 +870,7 @@ const tune = await win.evaluate(() => window.__app.S.project.audio.tuning);
 console.log('Einmessung:', JSON.stringify(tune.speakers.map((x) => ({ d: x.delay, g: x.gain, f: x.filters.length }))));
 if (tune.speakers.some((x) => x.filters.length)) errors.push('error: Einmessung setzt EQ-Filter bei flachem Weg');
 if (!(Math.abs(tune.speakers[0].delay - 3) < 0.05 && Math.abs(tune.speakers[1].delay) < 0.2 && Math.abs(tune.speakers[0].gain + 6) < 1)) errors.push('error: Einmessung ' + JSON.stringify(tune.speakers));
-await win.evaluate(() => { window.__app.S.project.audio.enabled = false; window.__app.refresh(); });
+await win.evaluate(() => { window.__app.S.project.audio.enabled = false; window.__app.S.outTab = 'image'; window.__app.refresh(); });
 // Leertaste: Pause
 await win.click('#modes button[data-mode=output]');
 const playBefore = await win.evaluate(() => window.__app.S.play.playing);

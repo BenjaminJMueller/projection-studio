@@ -130,6 +130,7 @@ export function createTuning(h) {
   }
   function apply() {
     const a = A();
+    h.pushUndo?.();
     a.tuning = {
       enabled: true,
       date: new Date().toISOString(),

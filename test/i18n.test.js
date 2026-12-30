@@ -61,7 +61,7 @@ test('Neue Texte: Gesamtausgleich', () => {
   setLang('en');
   assert.equal(tr('um 12,3 px verschoben · 63 % abgedeckt'), 'moved by 12,3 px · 63 % covered');
   assert.equal(tr('Gesamtausgleich: 4 Projektoren übernommen'), 'Global adjustment: 4 projectors applied');
-  assert.equal(tr('2 Kamera-Standort(e) · Kamera 0,32 px'), '2 camera position(s) · camera 0,32 px');
+  assert.equal(tr('2 Kamera-Standorte · Kamera 0,32 px'), '2 camera positions · camera 0,32 px');
   setLang('de');
 });
 
@@ -94,7 +94,7 @@ test('Neue Texte: Kamera startet immer mit den Punkten von Hand', () => {
 
 test('Neue Texte: Ergebnisseite Kamera', () => {
   setLang('en');
-  assert.equal(tr('82 % des Bilds gemessen · 3 Kamera-Standort(e)'), '82 % of the image measured · 3 camera position(s)');
+  assert.equal(tr('82 % des Bilds gemessen · 3 Kamera-Standorte'), '82 % of the image measured · 3 camera positions');
   assert.match(tr('Die Bildgröße passt eher zum Bildmodus „Nativ“. Im Projektormenü prüfen und den Bildmodus gleich einstellen.'), /^The image size fits the image mode “Native”/);
   assert.equal(tr('noch nicht gemessen'), 'not measured yet');
   setLang('de');
