@@ -21,6 +21,7 @@ import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
 import { createPatterns, SHADER_EXT } from './patternui.js';
+import { createPower } from './power.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
 import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, LISTED_SOURCES, SAMPLE_RATES, BUFFER_SIZES, speakerAt, resolveRoute } from './audio.js';
@@ -87,9 +88,9 @@ const active = () => S.project.projectors.find((p) => p.id === S.activeId);
 const activePoint = () => active()?.points.find((x) => x.id === S.activePointId);
 
 // Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
-const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution'];
 // Muster und Bilder haben eigene Einstellungen, bei Videos ändert sich nur die Endlosschleife
 const itemState = (it) => [it, !!it.loop, isVideo(it) ? '' : JSON.stringify(it)];
+const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution', 'address'];
 /** Zustand für Rückgängig: Einstellungen als Kopie, große unveränderliche Teile (Projektoren, Kamera-Punkte) als Verweis. */
 function capture() {
   const pr = S.project;
@@ -1858,6 +1859,7 @@ function renderOutput() {
     gtitle('Ton', infoBtn('Ton der Videos, bis zu 32 Kanäle.')),
     audioGroup(),
     ...lights.pane(),
+    ...power.pane(),
     gtitle('TouchDesigner', infoBtn('„Live senden“ schickt Änderungen per OSC. In TouchDesigner einen OSC In DAT mit osc_callbacks.py aus dem Export anlegen.')),
     group(
       r('Live senden', switchCtl(td.live, (on) => { td.live = on; markDirty(); if (on) sendAllLive(); refresh(); }), { sub: td.live ? S.liveStatus || 'Bereit' : null }),
@@ -2352,6 +2354,7 @@ const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, 
 // Generative Muster (patternui.js)
 const patterns = createPatterns({ el, ic, icon, tr, nf, api, r, select, input, rangeCtl, switchCtl, infoBtn, toast, pushUndo, markDirty, refresh, broadcast, addItems, editPlaylist,
   localTime: (it) => { const c = clock(); return items()[c.index] === it ? c.local : null; } });
+const power = createPower({ el, ic, icon, api, S, displayName, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, input, more, pushUndo });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, solveNow, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),

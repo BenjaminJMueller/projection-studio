@@ -2,6 +2,7 @@
 // Aufruf: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/ui.mjs [ausgabeordner]
 import path from 'node:path';
 import fs from 'node:fs';
+import { fakeProjector } from '../lib/fake-pjlink.mjs';
 import { root, launchApp, skipOnboarding, calibrateDemo, openOutputA, finish } from './lib/app.mjs';
 const outDir = process.argv[2] || path.join(root, 'test-output');
 fs.mkdirSync(outDir, { recursive: true });
@@ -109,6 +110,61 @@ const n = (k) => ev((x) => ({ projectors: window.__app.S.project.projectors.leng
   check(await app.evaluate(({ Menu }) => { const all = (m) => m.items.flatMap((i) => [i, ...(i.submenu ? all(i.submenu) : [])]); return !all(Menu.getApplicationMenu()).some((i) => i.accelerator === 'Escape'); }), 'Esc ist noch ein Menükürzel');
   await shot('ausgabe-an');
   await ev(() => window.__app.toggleOutputs(false));
+}
+
+// 5b. Projektoren über Netzwerk schalten (nachgebaute PJLink-Projektoren)
+{
+  const a = await fakeProjector({ lamp: 812, warmMs: 1500, coolMs: 1500 });
+  const b = await fakeProjector({ password: 'geheim', errors: '000010', warmMs: 1500, coolMs: 1500 });
+  await ev(() => window.__app.goMode('output'));
+  await win.locator('#paneOutput [data-out=link]').click({ timeout: 1000 }).catch(() => {}); // Reiter „Verbindung“, falls vorhanden
+  const row = (id) => win.locator(`[data-power=${id}]`);
+  const status = async (id, re, ms = 12000) => {
+    const ok = await win.waitForFunction(([i, s]) => new RegExp(s).test(document.querySelector(`[data-power=${i}] .sub`)?.textContent || ''), [id, re], { timeout: ms }).then(() => true, () => false);
+    check(ok, `Projektor ${id}: Zustand „${re}“ erwartet, ist „${await row(id).locator('.sub').innerText().catch(() => 'nicht da')}“`);
+  };
+  check(await win.isDisabled('#btnPowerOn'), 'Einschalten ohne Adressen möglich');
+  await win.click('#paneOutput summary:has-text("Adressen")');
+  await win.fill('#inpPower-P1', a.address);
+  await win.press('#inpPower-P1', 'Enter');
+  await win.fill('#inpPower-P3', b.address);
+  await win.press('#inpPower-P3', 'Enter');
+  await status('P1', '^Aus · Lampe 812 h$');
+  await status('P3', 'Passwort fehlt');
+  await win.fill('#inpPowerPw', 'geheim');
+  await win.press('#inpPowerPw', 'Enter');
+  await status('P3', '^Aus · Luftfilter prüfen');
+  check(!(await ev(() => JSON.stringify(window.__app.S.project))).includes('geheim'), 'Passwort steht im Projekt');
+  await win.click('#btnPowerOn');
+  await status('P1', '^An · Lampe');
+  await status('P3', '^An · ');
+  await win.locator('#powerGroup').scrollIntoViewIfNeeded();
+  await shot('netzwerk');
+  await win.click('#swPowerMute');
+  await status('P1', '^An · Dunkel');
+  check(a.state.mute === 31 && b.state.mute === 31, 'Bild dunkel kommt nicht an');
+  await win.click('#swPowerMute');
+  await status('P1', '^An · Lampe');
+  // Ausschalten lässt sich abbrechen, sonst gehen sie nach der Frist aus
+  await win.click('#btnPowerOff');
+  await status('P1', 'gleich ausgeschaltet');
+  await win.click('#toast button');
+  await status('P1', '^An · ');
+  await win.waitForTimeout(500);
+  check(a.state.power === 1, 'Abbrechen hält das Ausschalten nicht auf');
+  await win.click('#btnPower-P1');
+  await status('P1', '^Aus · ', 20000);
+  check(b.state.power === 1, 'Einzeln ausschalten trifft auch andere');
+  // außerhalb der Ansicht keine Abfragen
+  await ev(() => window.__app.goMode('blend'));
+  await win.waitForTimeout(300);
+  const q = b.log.length;
+  await win.waitForTimeout(3500);
+  check(b.log.length === q, 'Fragt Projektoren ab, obwohl der Bereich nicht zu sehen ist');
+  await ev(() => { window.__app.undo(); window.__app.undo(); });
+  check(await ev(() => window.__app.S.project.projectors.every((p) => !p.address)), 'Adressen nicht rückgängig');
+  await ev(() => window.api.pjlinkSetPassword(''));
+  a.close(); b.close();
 }
 
 // 6. Nichts abgeschnitten: Umschalter und Werkzeugleiste, beide Sprachen, auch im kleinsten Fenster
