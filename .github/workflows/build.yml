@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [app, kamera-einzeln, kamera-gesamt]
+        part: [app, kamera-einzeln, kamera-gesamt, kamera-tag]
     runs-on: ubuntu-latest
     concurrency:
       group: e2e-${{ matrix.part }}-${{ github.event.pull_request.number || github.ref }}
@@ -59,7 +59,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/phone-camera.mjs test-output
       - name: Kamera-Kalibrierung mit simulierter Kamera
         if: startsWith(matrix.part, 'kamera-')
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/camera.mjs test-output ${{ matrix.part == 'kamera-einzeln' && 'einzeln' || 'gesamt' }}
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/camera.mjs test-output ${{ matrix.part == 'kamera-einzeln' && 'einzeln' || matrix.part == 'kamera-tag' && 'tag' || 'gesamt' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

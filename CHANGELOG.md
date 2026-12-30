@@ -19,6 +19,7 @@ Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter
 - Gesamtausgleich: mehrere Projektoren gleichzeitig messen, Überlappungen mitmessen.
 - Verzeichnung von Kamera und Projektor-Objektiv wird mitgerechnet. *Kontrollfehler* zeigt, wie gut die Lösung im Raum passt.
 - Überlappungen mit der Kamera nachmessen, Projektoren vorab planen.
+- *Tagesabgleich*: gleicht mit der Kamera aus, was seit der Kalibrierung verrutscht ist. Einmal Referenz aufnehmen, danach täglich abgleichen.
 
 **Überblenden**
 
