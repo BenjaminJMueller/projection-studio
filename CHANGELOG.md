@@ -27,6 +27,7 @@ Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter
 
 **Ausgabe**
 
+- Generative Muster in der Playlist: 12 mitgelieferte mit Farben und Reglern, dazu eigene Shader (ISF und Shadertoy).
 - Zeitleiste, Endlosschleife je Video, Anzeige von Codec und Hardware-Dekodierung, Ton bis 32 Kanäle.
 - Projektoren über Netzwerk ein-, aus- und dunkel schalten (PJLink), mit Zustand und Lampenstunden.
 - Licht per DMX passend zum Bild (Art-Net, sACN).

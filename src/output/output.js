@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial, makeOverlapCheckMaterial } from '../shared/scene.js';
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas, maskActive } from '../shared/masks.js';
+import { clockAt, playlistOf } from '../shared/playback.js';
+import { isPattern } from '../shared/patterns.js';
+import { PatternGPU } from '../shared/patterngpu.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { isIdentity, makeWarp } from '../shared/warp.js';
 import { drawWarpOverlay } from '../shared/warpdraw.js';
@@ -183,14 +186,46 @@ const player = new PlaylistPlayer(() => {
     v.requestVideoFrameCallback(cb);
   });
   return v;
-}, (v) => { video = v; mats.video.map = textures.get(v); mats.video.needsUpdate = true; draw(false); });
+}, (v) => { video = v; draw(false); });
 let video = player.el;
 mats.video.map = textures.get(video);
+
+// ---------------- Generative Muster (shared/patterns.js): die Grafikkarte rechnet das Bild aus der gemeinsamen Uhr
+const patterns = new PatternGPU(renderer);
+/** Aktueller Eintrag der Playlist mit Position, null ohne Wiedergabe. */
+function currentEntry() {
+  if (st.project?.view.outputMode !== 'video' || !st.play) return null;
+  const items = playlistOf(st.project.playback);
+  if (!items.length) return null;
+  const c = clockAt(items, st.play, Date.now() - outputDelay());
+  return { ...c, item: items[c.index] };
+}
+/** Bild eines Eintrags als Textur: gerechnetes Muster oder das laufende Video. */
+function textureOf({ item, local, looping }) {
+  return isPattern(item) ? patterns.texture(item, local, looping) : textures.get(video);
+}
+/** Textur des aktuellen Eintrags auf das Modell legen. Vor dem Zeichnen der Projektoren, einmal je Bild. */
+function updateContent() {
+  const e = currentEntry();
+  const tex = e ? textureOf(e) : textures.get(video);
+  if (mats.video.map !== tex) { mats.video.map = tex; mats.video.needsUpdate = true; }
+}
+// Muster haben keine Videobilder als Takt: solange eines läuft, zeichnet diese Schleife (höchstens 60 Bilder/s)
+let patternRaf = 0, lastPatternDraw = 0;
+const patternRunning = () => !!st.play?.playing && !st.pattern && isPattern(currentEntry()?.item);
+function patternLoop(now) {
+  patternRaf = 0;
+  if (!patternRunning()) return syncVideo(); // gleich weiter mit dem nächsten Eintrag
+  const cap = st.project.playback.fps || 60;
+  if (now - lastPatternDraw >= 1000 / cap - 4) { lastPatternDraw = now; draw(false); }
+  patternRaf = requestAnimationFrame(patternLoop);
+}
 
 /** Auf die gemeinsame Uhr abgleichen. Läuft alle 250 ms und bei jeder Zustandsänderung. */
 function syncVideo() {
   if (st.project?.view.outputMode !== 'video') return player.stop();
   player.sync(st.project.playback, st.play, 0, outputDelay());
+  if (!patternRaf && patternRunning()) { patternRaf = requestAnimationFrame(patternLoop); draw(false); }
 }
 /** Verzögerung dieses Ausgangs in ms (Präzise Synchronisierung). */
 function outputDelay() {
@@ -477,6 +512,7 @@ function drawFrame(full = true) {
   const mode = st.project.view.outputMode;
   const showMask = st.project.view.showMask;
   const dpr = renderer.getPixelRatio();
+  if (mode === 'video') updateContent();
   for (const { p, rect } of myProjectors()) {
     const x = rect.x * Wc, y = rect.y * Hc, w = rect.w * Wc, h = rect.h * Hc;
     const active = p.id === st.activeId;
@@ -723,6 +759,7 @@ api.onStateUpdate(async (msg) => {
       // Die Anteile der Überblendung (Filter, Wände) verteilen die Anhebung: ihr Schlüssel gehört dazu
       st.blackKey = bk && `${blendGPU.gKey}|${bk}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.bref}|${blendGPU.mKey}|${blendGPU.wRev || 0}`;
     } else st.blackKey = '';
+    patterns.prepare(playlistOf(st.project.playback).filter(isPattern));
     syncVideo();
     draw();
   } else if (msg.type === 'pattern') {
@@ -731,6 +768,6 @@ api.onStateUpdate(async (msg) => {
   }
 });
 
-window.__out = { get video() { return video; }, player, st, thumb, thumbGap };
+window.__out = { get video() { return video; }, player, patterns, currentEntry, st, thumb, thumbGap };
 resize();
 api.sendOutputEvent({ type: 'ready', outputId });

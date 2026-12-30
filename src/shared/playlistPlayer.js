@@ -1,7 +1,7 @@
 // Spielt eine Playlist synchron zur gemeinsamen Uhr ab (Bild in den Ausgabefenstern, Ton im Hauptfenster).
 // Zwei Medienelemente: eines spielt, das andere hält den nächsten Eintrag bereit (geladen, auf 0).
 // Beim Wechsel wird nur getauscht, dadurch fast ohne Lücke.
-import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt } from './playback.js';
+import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt, isVideo } from './playback.js';
 
 export class PlaylistPlayer {
   /** make(): neues HTMLMediaElement. onSwap(element, index): aktives Element hat gewechselt. */
@@ -86,19 +86,30 @@ export class PlaylistPlayer {
     if (rate !== el.playbackRate) el.playbackRate = rate;
   }
 
+  /** Der laufende Eintrag ist kein Video: beide Elemente anhalten, ein folgendes Video schon laden. */
+  idle(next) {
+    for (const pl of this.players) if (!pl.el.paused) pl.el.pause();
+    const nu = isVideo(next) ? fileUrl(next.src) : '';
+    if (!nu) return;
+    let pl = this.players.find((x) => x.url === nu);
+    if (!pl) this.setSrc(pl = this.players[1 - this.cur], nu);
+    else if (pl.el.currentTime > 0 && pl.el.readyState >= 1 && !pl.el.seeking) pl.el.currentTime = 0;
+  }
+
   /** Abgleich: pb = project.playback, play = gemeinsame Uhr. lead = Sekunden Vorlauf (Ausgabelatenz des Tons). */
   sync(pb, play, lead = 0, delayMs = 0) {
     const now = Date.now() + lead * 1000 - delayMs;
     const items = playlistOf(pb);
     if (!items.length || !play) return this.stop();
     const { index, local, looping } = clockAt(items, play, now);
+    if (!isVideo(items[index])) return this.idle(items[(index + 1) % items.length]);
     const url = fileUrl(items[index].src);
     const found = this.players.findIndex((pl) => pl.url === url);
     if (found >= 0) this.activate(found); else this.setSrc(this.players[this.cur], url);
     const spare = this.players[1 - this.cur];
     const nextIdx = items.length > 1 ? (index + 1) % items.length : -1;
     if (nextIdx >= 0 && nextIdx !== index) {
-      const nu = fileUrl(items[nextIdx].src);
+      const nu = isVideo(items[nextIdx]) ? fileUrl(items[nextIdx].src) : '';
       if (nu === url) { /* gleiche Datei: nichts vorzuladen */ } else if (spare.url !== nu) this.setSrc(spare, nu);
       else if (spare.el.paused && spare.el.currentTime > 0 && spare.el.readyState >= 1) spare.el.currentTime = 0;
     } else if (spare.url && spare.url !== url) this.setSrc(spare, '');
