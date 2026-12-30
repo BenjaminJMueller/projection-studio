@@ -5,6 +5,8 @@ import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial, mak
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas, maskActive } from '../shared/masks.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
+import { StillCache } from '../shared/stillcache.js';
+import { STILL_PREFIX, stillById, isBeamerStill } from '../shared/stills.js';
 import { isIdentity, makeWarp } from '../shared/warp.js';
 import { drawWarpOverlay } from '../shared/warpdraw.js';
 import { tr, setLang } from '../shared/i18n.js';
@@ -159,7 +161,26 @@ const mats = {
   grid: null,
   overlap: makeOverlapCheckMaterial(), // Prüfbild Überlappung: Raster in Projektorfarbe, ohne Überblendung
   video: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
+  still: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }), // Standbild als Testbild
 };
+
+// ---------------- Standbilder: im Hintergrund gezeichnet bzw. dekodiert, dann einmal auf die GPU geladen (schon
+// beim Vorladen, nicht erst beim Wechsel). Danach kosten sie nichts mehr.
+const stills = new StillCache({
+  max: Math.min(4096, renderer.capabilities.maxTextureSize), flip: true,
+  onReady(e) {
+    const t = new THREE.Texture(e.image);
+    t.flipY = false; // kommt schon gespiegelt an, bei ImageBitmap wirkt flipY nicht
+    t.colorSpace = THREE.NoColorSpace;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    renderer.initTexture(t);
+    e.tex = t;
+    syncVideo();
+    draw();
+  },
+  onDrop(e) { e.tex?.dispose(); },
+});
 
 // ---------------- Video (Playlist, siehe shared/playlistPlayer.js)
 const textures = new Map();
@@ -175,7 +196,7 @@ const player = new PlaylistPlayer(() => {
   v.addEventListener('loadedmetadata', () => { syncVideo(); draw(); });
   v.addEventListener('seeked', () => { if (v === video) draw(false); });
   v.requestVideoFrameCallback(function cb(now, meta) {
-    if (v === video) {
+    if (v === video && !player.still) {
       const pb = st.project?.playback;
       if (pb?.precise) player.frameSync(v, meta, pb, st.play, outputDelay());
       onFrame(now);
@@ -183,15 +204,21 @@ const player = new PlaylistPlayer(() => {
     v.requestVideoFrameCallback(cb);
   });
   return v;
-}, (v) => { video = v; mats.video.map = textures.get(v); mats.video.needsUpdate = true; draw(false); });
+}, (v, i, still) => { video = v; mats.video.map = contentTexture(still); mats.video.needsUpdate = true; draw(false); }, stills);
 let video = player.el;
 mats.video.map = textures.get(video);
+/** Textur des aktuellen Playlist-Eintrags: Standbild oder Videoelement. */
+function contentTexture(still) { return still ? still.tex : textures.get(video); }
 
 /** Auf die gemeinsame Uhr abgleichen. Läuft alle 250 ms und bei jeder Zustandsänderung. */
 function syncVideo() {
   if (st.project?.view.outputMode !== 'video') return player.stop();
   player.sync(st.project.playback, st.play, 0, outputDelay());
+  // Standbild: pünktlich weiter, nicht erst beim nächsten Abgleich (Videos melden ihr Ende über die Bilder)
+  clearTimeout(stillTimer);
+  if (player.left != null && player.left < 0.3) stillTimer = setTimeout(syncVideo, player.left * 1000 + 1);
 }
+let stillTimer = 0;
 /** Verzögerung dieses Ausgangs in ms (Präzise Synchronisierung). */
 function outputDelay() {
   const pb = st.project?.playback;
@@ -224,8 +251,7 @@ function planarGeometry() {
   return (planarGeom = g);
 }
 /** Video drehen (Wiedergabe → Drehen, im Uhrzeigersinn): nur die Texturmatrix, kostet nichts. */
-function rotateVideo() {
-  const t = mats.video.map;
+function rotateVideo(t = mats.video.map) {
   const r = -(((Number(st.project.playback?.rotate) || 0) % 360) * Math.PI) / 180;
   if (t && t.rotation !== r) { t.center.set(0.5, 0.5); t.rotation = r; }
 }
@@ -343,7 +369,7 @@ function reportPerf() {
   if (dt < 2) return;
   const q = video?.getVideoPlaybackQuality?.();
   const dropped = q ? q.droppedVideoFrames - perf.dropped0 : 0;
-  const playing = st.project?.view.outputMode === 'video' && !!st.play?.playing;
+  const playing = st.project?.view.outputMode === 'video' && !!st.play?.playing && !player.still;
   api.sendOutputEvent({ type: 'stats', outputId, playing, fps: perf.frames / dt, ms: perf.frames ? perf.ms / perf.frames : 0, dropped: playing ? Math.max(0, dropped) : 0 });
   if (playing && dropped > 0) thumb.calmUntil = now + 4000; // Video verliert Bilder: Vorschau eine Weile drosseln
   perf.frames = 0; perf.ms = 0; perf.since = now; perf.dropped0 = q ? q.droppedVideoFrames : 0;
@@ -476,6 +502,13 @@ function drawFrame(full = true) {
   if (st.pattern) { if (full) drawPattern(Wc, Hc); return; }
   const mode = st.project.view.outputMode;
   const showMask = st.project.view.showMask;
+  // Standbild als Testbild: auf dem Modell oder („Projektorbild“) direkt im Signal
+  const beamer = mode === 'still' && isBeamerStill(st.project.view.still);
+  let still = null;
+  if (mode === 'still' && !beamer && stillById(st.project.view.still)) {
+    still = stills.get(STILL_PREFIX + st.project.view.still);
+    if (still && mats.still.map !== still.tex) { mats.still.map = still.tex; mats.still.needsUpdate = true; }
+  }
   const dpr = renderer.getPixelRatio();
   for (const { p, rect } of myProjectors()) {
     const x = rect.x * Wc, y = rect.y * Hc, w = rect.w * Wc, h = rect.h * Hc;
@@ -483,12 +516,13 @@ function drawFrame(full = true) {
     // 3D-Inhalt durch die kalibrierte Kamera
     // Schwarzwert-Ausgleich: nur wo Schwarz zum Bild gehört (Wiedergabe und Schwarzbild), nicht in Testbildern
     const black = showMask && (mode === 'video' || mode === 'black') && p.solution && st.model ? blackFor(p) : null;
-    if (p.solution && st.model && (mode !== 'black' || black) && mode !== 'ident') {
+    if (p.solution && st.model && (mode !== 'black' || black) && mode !== 'ident' && !beamer) {
       applySolutionToCamera(cam, p.solution, st.model.radius / 200, st.model.radius * 20);
       const rt = rtFor(p.id, w, h);
-      mesh.geometry = mode === 'video' && st.project.playback?.mapping !== 'uv' ? planarGeometry() : st.model.geometry;
+      mesh.geometry = (mode === 'video' || mode === 'still') && st.project.playback?.mapping !== 'uv' ? planarGeometry() : st.model.geometry;
       if (mode === 'video') rotateVideo();
-      const content = mode === 'video' ? mats.video : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mode === 'overlap' ? mats.overlap : mats.black;
+      if (still) rotateVideo(still.tex);
+      const content = mode === 'video' ? mats.video : still ? mats.still : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mode === 'overlap' ? mats.overlap : mats.black;
       if (mode === 'overlap') { mats.overlap.uniforms.uColor.value.set(p.color || '#ffffff'); mats.overlap.uniforms.uSpacing.value = st.model.radius / 40; }
       // Wände ausblenden: senkrechte Flächen schwarz zeichnen (sie verdecken weiter, was dahinter liegt)
       mesh.material = wallMaterial(content, mats.black, st.model, st.project.view.hideWalls);
@@ -527,13 +561,15 @@ function drawFrame(full = true) {
     if (!full) continue;
     // Overlay: Rahmen, Kennung, Punkte. Bei der Videowiedergabe nur beim Kalibrieren und in der Feinkorrektur.
     // Schwarzbild: nichts außer Schwarz (und dem Schwarzwert-Ausgleich), sonst ließe es sich nicht beurteilen
-    if (mode === 'black' || !overlayVisible(mode, st.markers, st.warpEdit)) continue;
+    const named = mode === 'still' && !beamer && !p.solution; // nicht kalibriert: Name statt Bild, wie bei den Testbildern
+    if (mode === 'black' || !(beamer || named || overlayVisible(mode, st.markers, st.warpEdit))) continue;
     ov.save();
     ovInk = true;
     ov.translate(x, y);
     ov.beginPath(); ov.rect(0, 0, w, h); ov.clip();
     const lw = Math.max(2, 3 * dpr);
-    if ((mode !== 'black' && mode !== 'video') || active) {
+    if (beamer) ov.drawImage(beamerImage(st.project.view.still, Math.round(w), Math.round(h)), Math.round(x) - x, Math.round(y) - y);
+    if ((mode !== 'black' && mode !== 'video' && !beamer) || (active && !beamer)) {
       ov.strokeStyle = p.color;
       ov.lineWidth = active ? lw * 2 : lw;
       // Bildmodus Zoom/Nativ: der Projektor zeigt nur die Mitte des Signals, der Rahmen gehört an deren Rand
@@ -544,7 +580,7 @@ function drawFrame(full = true) {
     if (mode === 'ident') {
       // Zuordnung: ganze Fläche in der Projektorfarbe, Name groß, darunter Ausgang und Viertel
       drawIdent(p, w, h, dpr);
-    } else if (!p.solution && mode !== 'video') {
+    } else if (!p.solution && mode !== 'video' && !beamer) {
       ov.fillStyle = p.color;
       ov.font = `bold ${h * 0.28}px -apple-system, Segoe UI, sans-serif`;
       ov.textAlign = 'center'; ov.textBaseline = 'middle';
@@ -627,6 +663,16 @@ function drawPattern(Wc, Hc) {
   }
   // Rückmeldung, sobald das Bild auf dem Schirm ist (nächster Bildwechsel)
   requestAnimationFrame(() => api.sendOutputEvent({ type: 'patternShown', seq: pt.seq, outputId, mine: mine.map(({ p }) => p.id) }));
+}
+
+/** Standbild im Signal des Projektors (Pixel für Pixel), nur bei neuem Bild oder neuer Größe gezeichnet. */
+const beamerCache = { id: '', map: new Map() };
+function beamerImage(id, w, h) {
+  if (beamerCache.id !== id) { beamerCache.id = id; beamerCache.map.clear(); }
+  const k = `${w}x${h}`;
+  let c = beamerCache.map.get(k);
+  if (!c) { c = new OffscreenCanvas(w, h); stillById(id).draw(c.getContext('2d', { alpha: false }), w, h); beamerCache.map.set(k, c); }
+  return c;
 }
 
 /** Testbild „Nummer“: vollflächige Farbe und Nummer, damit man sieht, welcher Beamer welcher ist. */
@@ -731,6 +777,6 @@ api.onStateUpdate(async (msg) => {
   }
 });
 
-window.__out = { get video() { return video; }, player, st, thumb, thumbGap };
+window.__out = { get video() { return video; }, player, stills, st, thumb, thumbGap };
 resize();
 api.sendOutputEvent({ type: 'ready', outputId });

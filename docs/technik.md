@@ -28,6 +28,8 @@ Für die Ausgabe wird die Abbildung umgekehrt: zu jedem Ausgabepixel die Quellpo
 
 Pro Ausgang ein Vollbildfenster. Jeder Projektor wird in ein eigenes Renderziel mit Multisampling gerendert und anschließend in einem Durchgang mit Feinkorrektur und Maske in sein Bildviertel gesetzt. Videos werden auf das Modell gelegt (Draufsicht oder Modell-UV) und lassen sich in 90°-Schritten drehen. Alle Fenster folgen einer gemeinsamen Uhr und gleichen kleine Abweichungen über die Abspielgeschwindigkeit aus, größere durch Springen.
 
+Standbilder in der Playlist sind Einträge mit fester Standzeit auf derselben Uhr. Die mitgelieferten Bilder liegen nicht als Dateien bei, sondern werden aus Formeln mit fester Zufallsfolge gezeichnet: jeder Rechner im Verbund erzeugt dasselbe Bild, ohne etwas zu kopieren. Zeichnen und Dekodieren laufen in einem Hintergrund-Thread, das nächste Bild wird vorab auf die Grafikkarte geladen (mit Mipmaps, höchstens drei Bilder gleichzeitig). Solange ein Bild steht, zeichnet die Ausgabe nicht neu. Bilder der Gruppe *Projektorbild* werden ohne Umweg über das Modell Pixel für Pixel in das Feld des Projektors gesetzt.
+
 ## Präzise Synchronisierung
 
 Jeder Ausgang misst bei jedem Videobild, wann es tatsächlich auf dem Bildschirm erscheint, und regelt danach nach, statt nur zu schätzen. Gemessen in der Test-VM (`test/e2e/sync-measure.mjs`): der Versatz zur Uhr schwankt ohne zwischen etwa 7 und 24 ms, mit bleibt er auf etwa 2 ms gleich; auf echter Hardware noch nicht gemessen.

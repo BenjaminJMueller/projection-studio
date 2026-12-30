@@ -21,11 +21,11 @@ export function pointState(pt, error, isActive) {
 
 /**
  * Sollen Rahmen und Punkte gezeichnet werden? Beim Kalibrieren und in der Feinkorrektur immer,
- * auch wenn als Testbild „Video“ gewählt ist (sonst bleiben die Punkte nach dem Laden eines Videos
+ * auch wenn als Testbild „Video“ oder ein Standbild gewählt ist (sonst bleiben die Punkte nach dem Laden eines Videos
  * unsichtbar). Sonst nicht während der Videowiedergabe.
  */
 export function overlayVisible(mode, markers, warpEdit) {
-  return mode !== 'video' || !!markers || !!warpEdit;
+  return (mode !== 'video' && mode !== 'still') || !!markers || !!warpEdit;
 }
 
 /**

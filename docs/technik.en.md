@@ -28,6 +28,8 @@ For output the mapping is inverted: for every output pixel its source position, 
 
 One full-screen window per output. Each projector is rendered into its own multisampled render target and then placed into its cell in a single pass together with fine correction and mask. Video is mapped onto the model (top view or model UVs) and can be rotated in 90° steps. All windows follow a shared clock and correct small drift via playback rate, larger drift by seeking.
 
+Still images in the playlist are items with a fixed hold time on the same clock. The built-in images are not shipped as files but drawn from formulas with a fixed random sequence: every computer in a cluster produces the same image without copying anything. Drawing and decoding run in a background thread, and the next image is uploaded to the graphics card in advance (with mipmaps, at most three images at a time). While an image is held, the output does not redraw. Images of the group *Projector image* bypass the model and are placed pixel by pixel into the projector's cell.
+
 ## Precise sync
 
 Each output measures for every video frame when it actually reaches the screen and corrects from that instead of estimating. Measured in the test VM (`test/e2e/sync-measure.mjs`): the offset to the clock varies between about 7 and 24 ms without, and stays within about 2 ms with; not yet measured on real hardware.

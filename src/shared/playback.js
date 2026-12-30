@@ -51,7 +51,8 @@ export function playState(prev, action, duration, now = Date.now(), pos = target
 }
 
 // ---------------------------------------------------------------- Playlist
-// playback.items = [{ src, name, duration?, width?, height?, error? }]. Die gemeinsame Uhr läuft über
+// playback.items = [{ src, name, kind?, duration?, width?, height?, error? }]. kind fehlt = Video,
+// 'image' = Standbild (src = Dateipfad oder 'still:<id>', duration = eingestellte Standzeit). Die gemeinsame Uhr läuft über
 // die ganze Liste; „Schleife“ wiederholt die Liste. Ein einzelnes Video verhält sich wie bisher.
 // Einträge mit loop: true laufen in Endlosschleife, sobald die Wiedergabe ihr Ende erreicht, bis der
 // Bediener ein anderes Video wählt (siehe clockAt).
@@ -61,6 +62,9 @@ export function playlistOf(pb) {
   if (Array.isArray(pb?.items)) return pb.items;
   return pb?.src ? [{ src: pb.src, name: pb.name || pb.src.split(/[\\/]/).pop() }] : [];
 }
+
+/** Läuft der Eintrag über ein Medienelement? (Standbilder und Muster nicht) */
+export const isVideo = (it) => !it?.kind;
 
 /** Gesamtlänge in Sekunden (nur Einträge mit bekannter Länge). */
 export function totalDuration(items) {

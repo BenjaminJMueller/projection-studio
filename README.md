@@ -72,12 +72,23 @@ In dunklen Bildern sieht man Überlappungen als hellere Rechtecke, weil Projekto
 
 ![Ausgabe](docs/screenshots/08b-wiedergabe.webp)
 
-Mit *Projektoren an/aus* (oben rechts, ⇧⌘O bzw. Strg+⇧+O) öffnen sich die Ausgänge als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Esc schaltet sie nicht aus, damit im laufenden Betrieb nichts versehentlich dunkel wird. Testbilder (Kanten, Raster, Weiß, Schwarz, Nummer) helfen beim Prüfen. *Wände ausblenden* lässt alle senkrechten Flächen des Modells (Wände, Seiten der Bögen) schwarz, in jedem Testbild und im Video, auch ohne Masken. So bekommt nur die Decke Bild. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
+Mit *Projektoren an/aus* (oben rechts, ⇧⌘O bzw. Strg+⇧+O) öffnen sich die Ausgänge als randlose Vollbildfenster auf den zugewiesenen Bildschirmen. Esc schaltet sie nicht aus, damit im laufenden Betrieb nichts versehentlich dunkel wird. Testbilder (Kanten, Raster, Weiß, Schwarz, Nummer) helfen beim Prüfen, unter *Standbild* gibt es viele weitere (siehe unten). *Wände ausblenden* lässt alle senkrechten Flächen des Modells (Wände, Seiten der Bögen) schwarz, in jedem Testbild und im Video, auch ohne Masken. So bekommt nur die Decke Bild. Videos laufen als Playlist über alle Projektoren, wahlweise von oben auf den Grundriss gelegt (Draufsicht) oder über die Texturkoordinaten des Modells. Steht das Video falsch herum, lässt es sich unter *Drehen* in 90°-Schritten drehen. Der Ton geht auf bis zu 32 Lautsprecher, eine Raumeinmessung gleicht Laufzeit, Pegel und Klang an. Für TouchDesigner gibt es einen Export und eine Live-Verbindung (siehe [TouchDesigner](#touchdesigner)).
 
 <p>
   <img src="docs/screenshots/04-blending.webp" width="49%" alt="Überblenden">
   <img src="docs/screenshots/09-feinkorrektur.webp" width="49%" alt="Feinkorrektur">
 </p>
+
+#### Standbilder
+
+*Standbild → Auswählen …* bzw. *Standbilder …* unter der Playlist öffnet das Fenster mit den mitgelieferten Bildern. Ein Klick zeigt das Bild sofort auf den Projektoren, *In die Playlist* hängt es an.
+
+- **Ausrichten**: Testkarte, Raster, Schachbrett, Linien, Passkreuze, Kreise, Ringe und Strahlen. Liegen auf dem Modell und zeigen, ob Kalibrierung und Überlappungen stimmen.
+- **Helligkeit und Farbe**: Weiß, Graustufen, Farbflächen, Verläufe, Schwarz- und Weißstufen, ebenfalls auf dem Modell.
+- **Projektorbild**: Schärfe, Rahmen und Mitte, Pixelraster, Farbdeckung, Gamma. Gehen direkt in das Signal jedes Projektors, ohne Modell, Feinkorrektur und Masken, also auch vor dem Kalibrieren. Nicht für die Playlist.
+- **Motive**: Sternenhimmel, Polarlicht, Wolken, Mosaik, Buntglas, Rosette, Kassettendecke und andere für die Wiedergabe.
+
+Eigene Bilder (PNG, JPG, WebP, AVIF, BMP) kommen wie Videos über *Hinzufügen …* oder per Ziehen in die Playlist. Jedes Bild steht 10 Sekunden, die Zahl in der Liste ändert das, *Standzeit aller Bilder* für alle zusammen. Das Wiederholen-Symbol lässt ein Bild stehen, bis ein anderer Eintrag gewählt wird.
 
 Projekte werden automatisch gesichert. Eine Einführung erklärt beim ersten Start die Schritte und bietet an, mit der Demo zu beginnen. Sie lässt sich jederzeit über *Hilfe* (?) wieder öffnen und oben rechts schließen. Die Oberfläche ist auf Deutsch, Englisch lässt sich im Menü *Ansicht → Sprache* oder unter *Hilfe* umstellen.
 
@@ -211,6 +222,7 @@ Für die Live-Verbindung braucht es in TouchDesigner einen OSC In DAT auf Port 7
 | Feinkorrektur | Gitter 2 bis 33 Stützpunkte je Richtung, optional Bézier-Anfasser, bis zu 200 freie Punkte je Projektor, Korrektur der Überlappungen mit der Kamera |
 | Masken | automatische Überblendung mit Vorrang für den näheren Projektor, Masken malen oder als Vieleck, Nachbar übernimmt ausgeblendete Stellen |
 | Video | Playlist, Start/Pause mit Leertaste, *Schleife* bzw. *Liste wiederholen*, einzelne Videos der Playlist in Endlosschleife (Wiederholen-Symbol in der Liste, läuft bis ein anderes Video gewählt wird), Bildrate einstellbar (frei, 24, 25, 30, 50, 60), Anzeige der aktuellen Bildrate. Formate, die Chromium abspielt: H.264 und AAC in MP4/MOV, VP8, VP9 und AV1 in WebM/MKV. H.265/HEVC nur, wenn das System es in Hardware dekodiert. ProRes, HAP, DXV und Bildsequenzen werden nicht unterstützt. Zwischen zwei Videos der Playlist kann ein Bild hängen bleiben. Die mögliche Auflösung hängt von Decoder und Grafikkarte ab. In der Playlist steht je Video der Codec und eine Marke *HW* (Grafik dekodiert) oder *CPU* (Prozessor, kann ruckeln), Details im Tooltip. *Medien-Infos einblenden* zeigt über der 3D-Ansicht Codec, Auflösung, Bildrate, Datenrate und Dekodierung sowie je Ausgang Bildrate und verworfene Bilder. Empfohlen: H.264 oder HEVC, 8 Bit, 4:2:0, konstante 30 fps. |
+| Standbilder | über 60 mitgelieferte Bilder, eigene als PNG, JPG, WebP, AVIF oder BMP, auf dem Modell mit höchstens 4096 Pixeln je Kante (größere werden verkleinert). Durchsichtige Stellen werden schwarz, animierte Bilder stehen still. |
 | Ton | Tonspur des Videos auf bis zu 32 Lautsprecher, bis zu 32 Kanäle je Video, automatische Zuordnung (Kanal 1 auf Lautsprecher 1 usw., Stereo abwechselnd L/R) oder frei wählbar, Gesamt- und Einzelpegel mit Pegelanzeige, Audiogerät, Sample-Rate und Puffergröße wählbar. Kein ASIO: unter Windows über WASAPI, unter macOS über Core Audio. |
 | Raumeinmessung | Sweep über alle Lautsprecher an mehreren Messstellen, gleicht Laufzeit, Pegel und Klang (bis 8 Filter je Lautsprecher) für die ganze Liegefläche an, ein- und ausschaltbar. Mikrofon: Smartphone per QR-Code im selben WLAN oder Messmikrofon an einem Audio-Interface. |
 | TouchDesigner | Export (JSON, Masken als PNG, GLSL-Shader, Python-Skript) und Live-Verbindung per OSC |

@@ -7,6 +7,7 @@
 // sonst einmal pro Sekunde zum Halten. Das Videobild wird auf der GPU verkleinert (Canvas ohne
 // willReadFrequently), zurückgelesen werden nur die kleinen Messbilder, nie das ganze Videobild.
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
+import { StillCache } from '../shared/stillcache.js';
 import { playlistOf } from '../shared/playback.js';
 import {
   PROFILES, DEFAULT_LIGHTS, profileOf, isPixel, pixelCount, footprint, processColor, buildUniverses, overlaps, nextAddress,
@@ -22,7 +23,10 @@ export function createLights(h) {
   const L = () => (S.project.lights ||= DEFAULT_LIGHTS());
 
   // ------------------------------------------------------------ Messung und Senden
-  const player = new PlaylistPlayer(() => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; return v; });
+  const player = new PlaylistPlayer(() => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; return v; },
+    () => {}, new StillCache({ max: 512 }));
+  /** Gezeigtes Bild: Standbild oder Videoelement, mit Größe. */
+  const source = () => (player.still ? { img: player.still.image, w: player.still.image.width, h: player.still.image.height } : { img: player.el, w: player.el.videoWidth, h: player.el.videoHeight });
   const cv = document.createElement('canvas');
   const cx = cv.getContext('2d', { willReadFrequently: true });
   // Zwischenstufe auf der GPU: doppelt so groß wie das Messbild, damit der Browser sie beschleunigt
@@ -37,7 +41,7 @@ export function createLights(h) {
 
   /** Aktuelles Videobild so gedreht, wie es auf dem Modell liegt, in ein Canvas zeichnen. */
   function drawFrame(ctx, w, h) {
-    const v = player.el;
+    const v = source().img;
     const rot = ((S.project.playback.rotate || 0) % 360 + 360) % 360;
     ctx.save();
     ctx.translate(w / 2, h / 2);
@@ -48,13 +52,13 @@ export function createLights(h) {
   }
   /** Seitenverhältnis (Breite/Höhe) des Bilds, wie es auf dem Modell liegt. */
   function frameAspect() {
-    const v = player.el;
+    const v = source();
     const it = playlistOf(S.project.playback)[0];
-    const w = v.videoWidth || it?.width || 16, h = v.videoHeight || it?.height || 9;
+    const w = v.w || it?.width || 16, h = v.h || it?.height || 9;
     const rot = ((S.project.playback.rotate || 0) % 180 + 180) % 180;
     return rot ? h / w : w / h;
   }
-  const hasFrame = () => player.el.readyState >= 2 && player.el.videoWidth > 0;
+  const hasFrame = () => !!player.still || player.el.readyState >= 2 && player.el.videoWidth > 0;
 
   function measure() {
     const lt = L();

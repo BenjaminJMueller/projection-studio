@@ -148,7 +148,7 @@ export function newProject() {
       // Schwarzwert-Ausgleich (siehe shared/blendgpu.js), Standard aus
       black: false, blackValue: 0.003, blackSoft: 0.3, blackLevel: 0, blackPanel: null, // blackPanel: Restlicht-Fläche von Hand, null = erkennen
     },
-    view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false },
+    view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false, still: null },
     td: { live: false, host: '127.0.0.1', port: 7000 },
     playback: { items: [], mapping: 'uv', rotate: 0, loop: true, fps: 0 },
     audio: { enabled: false, deviceId: '', sampleRate: 0, buffer: 1024, speakers: 2, master: 0, channels: [] },

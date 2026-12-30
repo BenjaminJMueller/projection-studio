@@ -1,11 +1,18 @@
 // Spielt eine Playlist synchron zur gemeinsamen Uhr ab (Bild in den Ausgabefenstern, Ton im Hauptfenster).
 // Zwei Medienelemente: eines spielt, das andere hält den nächsten Eintrag bereit (geladen, auf 0).
 // Beim Wechsel wird nur getauscht, dadurch fast ohne Lücke.
-import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt } from './playback.js';
+// Standbilder kommen aus einem StillCache (this.still = gezeigtes Bild), die Medienelemente ruhen dann.
+import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt, isVideo } from './playback.js';
 
 export class PlaylistPlayer {
-  /** make(): neues HTMLMediaElement. onSwap(element, index): aktives Element hat gewechselt. */
-  constructor(make, onSwap = () => {}) {
+  /**
+   * make(): neues HTMLMediaElement. onSwap(element, index, still): gezeigter Inhalt hat gewechselt; still ist der
+   * Eintrag aus dem StillCache oder null, wenn das Medienelement zu sehen ist. stills: StillCache (Ton: keiner).
+   */
+  constructor(make, onSwap = () => {}, stills = null) {
+    this.stills = stills;
+    this.still = null; // gezeigtes Standbild
+    this.left = null; // Standbild: Sekunden bis zum nächsten Eintrag, null = bleibt stehen
     this.players = [0, 1].map(() => ({ el: make(), url: '' }));
     this.cur = 0;
     this.onSwap = onSwap;
@@ -25,7 +32,25 @@ export class PlaylistPlayer {
     this.cur = i;
     this.onSwap(this.players[i].el, i);
   }
-  stop() { for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
+  setStill(still) {
+    if (this.still === still) return;
+    this.still = still;
+    this.onSwap(this.el, this.cur, still);
+  }
+  /** Standbild an der Reihe: Medienelemente anhalten, Bild zeigen (sobald geladen), Nächstes vorladen. */
+  syncStill(items, index, local, looping, play) {
+    for (const pl of this.players) if (!pl.el.paused) pl.el.pause();
+    const it = items[index], still = this.stills?.get(it.src);
+    if (still) this.setStill(still);
+    this.left = !play.playing || looping || items.length < 2 ? null : Math.max(0, it.duration - local);
+    const next = items[(index + 1) % items.length];
+    if (next === it) return;
+    if (!isVideo(next)) { if (next.kind === 'image') this.stills?.get(next.src); return; }
+    const url = fileUrl(next.src), pl = this.players.find((p) => p.url === url);
+    if (!pl) this.setSrc(this.players[1 - this.cur], url);
+    else if (this.still && pl.el.currentTime > 0 && pl.el.readyState >= 1) pl.el.currentTime = 0;
+  }
+  stop() { this.left = null; this.setStill(null); for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
 
   /**
    * Bildgenauer Abgleich (Schalter „Präzise Synchronisierung“), aufgerufen je gezeigtem Videobild aus
@@ -35,7 +60,7 @@ export class PlaylistPlayer {
    * Kosten: ein paar Rechenschritte pro Videobild.
    */
   frameSync(el, meta, pb, play, delayMs = 0) {
-    if (el !== this.el || !play?.playing || !meta) return;
+    if (el !== this.el || this.still || !play?.playing || !meta) return;
     const dur = el.duration;
     if (!(dur > 0)) return;
     // Bilddauer aus aufeinanderfolgenden Bildern schätzen
@@ -92,12 +117,17 @@ export class PlaylistPlayer {
     const items = playlistOf(pb);
     if (!items.length || !play) return this.stop();
     const { index, local, looping } = clockAt(items, play, now);
+    if (!isVideo(items[index])) return this.syncStill(items, index, local, looping, play);
+    this.left = null;
     const url = fileUrl(items[index].src);
     const found = this.players.findIndex((pl) => pl.url === url);
     if (found >= 0) this.activate(found); else this.setSrc(this.players[this.cur], url);
+    this.setStill(null);
     const spare = this.players[1 - this.cur];
     const nextIdx = items.length > 1 ? (index + 1) % items.length : -1;
-    if (nextIdx >= 0 && nextIdx !== index) {
+    if (nextIdx >= 0 && !isVideo(items[nextIdx])) {
+      if (items[nextIdx].kind === 'image') this.stills?.get(items[nextIdx].src);
+    } else if (nextIdx >= 0 && nextIdx !== index) {
       const nu = fileUrl(items[nextIdx].src);
       if (nu === url) { /* gleiche Datei: nichts vorzuladen */ } else if (spare.url !== nu) this.setSrc(spare, nu);
       else if (spare.el.paused && spare.el.currentTime > 0 && spare.el.readyState >= 1) spare.el.currentTime = 0;
