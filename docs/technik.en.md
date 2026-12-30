@@ -34,6 +34,12 @@ A pattern is a shader that the graphics card computes once per frame into a squa
 
 Custom shaders: ISF with the controls `float`, `bool`, `long`, `color` and `point2D`, or Shadertoy code with `mainImage` (`iTime`, `iResolution`, `iFrame`; `iMouse` is always 0). Before a shader is added it is compiled as a test, and errors are reported with their line number.
 
+### Transitions, brightness, black
+
+During a transition two playlist entries overlap on the shared clock: the next one starts earlier by the fade time, and both videos keep running. The duration is limited to half the length of the shorter video. Each output derives the progress from the clock, so all outputs and computers stay in step. Mixing happens on the graphics card before the image is mapped onto the model, proportionally in signal values (*Crossfade*) or one after the other (*Through black*). If the new video is not loaded yet, the old one stays and the fade runs in the remaining time. With *Crossfade* the sound fades at constant power. A single video, an endless loop and two entries with the same file continue without a transition.
+
+*Brightness* and *Black* are a factor on the signal values after blending and masks, so the overlaps stay even. Black level compensation comes afterwards and stays active on black. *Brightness* applies to playback only, *Black* to test images as well, but not to the camera's measuring patterns. The lights follow both.
+
 ## Precise sync
 
 Each output measures for every video frame when it actually reaches the screen and corrects from that instead of estimating. Measured in the test VM (`test/e2e/sync-measure.mjs`): the offset to the clock varies between about 7 and 24 ms without, and stays within about 2 ms with; not yet measured on real hardware.

@@ -34,6 +34,12 @@ Ein Muster ist ein Shader, den die Grafikkarte je Bild einmal in eine quadratisc
 
 Eigene Shader: ISF mit den Reglern `float`, `bool`, `long`, `color` und `point2D`, oder Shadertoy-Code mit `mainImage` (`iTime`, `iResolution`, `iFrame`; `iMouse` ist immer 0). Vor dem Hinzufügen wird der Shader zur Probe übersetzt, Fehler werden mit Zeilennummer gemeldet.
 
+### Übergänge, Helligkeit, Schwarz
+
+Bei einem Übergang überlappen sich zwei Einträge der Playlist auf der gemeinsamen Uhr: Der nächste beginnt um die Blendzeit früher, beide Videos laufen weiter. Die Dauer ist auf die halbe Länge des kürzeren Videos begrenzt. Jeder Ausgang rechnet den Fortschritt aus der Uhr, deshalb laufen alle Ausgänge und Rechner gleich. Gemischt wird auf der Grafikkarte vor dem Aufbringen auf das Modell, anteilig in Signalwerten (*Ineinander*) oder nacheinander (*Über Schwarz*). Ist das neue Video noch nicht geladen, bleibt das alte stehen und die Blende läuft in der restlichen Zeit. Der Ton blendet *Ineinander* mit gleichbleibender Leistung. Ein einzelnes Video, eine Endlosschleife und zwei Einträge mit derselben Datei gehen ohne Übergang weiter.
+
+*Helligkeit* und *Schwarz* sind ein Faktor auf die Signalwerte nach Überblendung und Masken, die Überlappungen bleiben dadurch gleichmäßig. Der Schwarzwert-Ausgleich kommt danach und bleibt auch bei Schwarz stehen. *Helligkeit* gilt nur für die Wiedergabe, *Schwarz* auch für Testbilder, nicht aber für die Messmuster der Kamera. Das Licht folgt beidem.
+
 ## Präzise Synchronisierung
 
 Jeder Ausgang misst bei jedem Videobild, wann es tatsächlich auf dem Bildschirm erscheint, und regelt danach nach, statt nur zu schätzen. Gemessen in der Test-VM (`test/e2e/sync-measure.mjs`): der Versatz zur Uhr schwankt ohne zwischen etwa 7 und 24 ms, mit bleibt er auf etwa 2 ms gleich; auf echter Hardware noch nicht gemessen.

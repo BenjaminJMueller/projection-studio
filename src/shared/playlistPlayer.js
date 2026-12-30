@@ -1,7 +1,7 @@
 // Spielt eine Playlist synchron zur gemeinsamen Uhr ab (Bild in den Ausgabefenstern, Ton im Hauptfenster).
 // Zwei Medienelemente: eines spielt, das andere hält den nächsten Eintrag bereit (geladen, auf 0).
-// Beim Wechsel wird nur getauscht, dadurch fast ohne Lücke.
-import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt, isVideo } from './playback.js';
+// Beim Wechsel wird nur getauscht, dadurch fast ohne Lücke. Bei einem Übergang laufen kurz beide.
+import { fileUrl, targetTime, syncCorrection, playlistOf, clockAt, fadeOf, fadeWeights, isVideo } from './playback.js';
 
 export class PlaylistPlayer {
   /** make(): neues HTMLMediaElement. onSwap(element, index): aktives Element hat gewechselt. */
@@ -19,13 +19,39 @@ export class PlaylistPlayer {
     pl.el.src = url;
     pl.el.load();
   }
-  activate(i) {
+  activate(i, keep = false) {
     if (this.cur === i) return;
-    this.players[this.cur].el.pause();
+    if (!keep) this.players[this.cur].el.pause(); // im Übergang läuft das alte Video weiter
     this.cur = i;
     this.onSwap(this.players[i].el, i);
   }
-  stop() { for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
+  stop() { clearTimeout(this.due); this.tr = null; for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
+
+  /**
+   * Was gerade zu sehen ist: [{ item, local, looping, el, w }], im Übergang der alte und der neue Eintrag mit
+   * ihren Anteilen, sonst einer mit w = 1. el ist das Videoelement, null bei Einträgen ohne Video.
+   * Ist das neue Video noch nicht geladen, bleibt das alte stehen, bis es so weit ist, und blendet dann
+   * in der restlichen Zeit über. Wird je gezeichnetem Bild aufgerufen, rechnet nur auf der Uhr.
+   */
+  layers(pb, play, delayMs = 0) {
+    const items = playlistOf(pb);
+    if (!items.length || !play) { this.tr = null; return [{ item: null, local: 0, looping: false, el: this.el, w: 1 }]; }
+    const loc = clockAt(items, play, Date.now() - delayMs, fadeOf(pb));
+    const elOf = (it) => { const u = fileUrl(it.src); return this.players.find((pl) => pl.url === u)?.el; };
+    const layer = (x, el, w) => ({ item: items[x.index], local: x.local, looping: x.looping ?? !!items[x.index].loop, el, w });
+    const to = items[loc.index], video = isVideo(to);
+    const from = loc.from && items[loc.from.index], a = from && (isVideo(from) ? elOf(from) : null);
+    if (!from || a === undefined) { this.tr = null; return [layer(loc, video ? this.el : null, 1)]; }
+    const b = video ? elOf(to) : null, ready = !video || (!!b && b.readyState >= 2);
+    const key = `${loc.from.index}>${loc.index}`;
+    if (this.tr?.key !== key) this.tr = { key, m0: 0 };
+    let m = loc.mix;
+    if (!ready) { this.tr.m0 = m; m = 0; } else if (play.playing) m = Math.max(0, (m - this.tr.m0) / (1 - this.tr.m0));
+    const [wa, wb] = fadeWeights(pb.transition, m);
+    return ready ? [layer(loc.from, a, wa), layer(loc, b, wb)] : [layer(loc.from, a, wa)];
+  }
+  /** Läuft im zuletzt mit layers() abgefragten Bild ein Übergang? */
+  get mixing() { return !!this.tr; }
 
   /**
    * Bildgenauer Abgleich (Schalter „Präzise Synchronisierung“), aufgerufen je gezeigtem Videobild aus
@@ -51,7 +77,7 @@ export class PlaylistPlayer {
     let target, lp = single && !!play.loop;
     if (single) target = targetTime(play, dur, wall);
     else {
-      const loc = clockAt(items, play, wall);
+      const loc = clockAt(items, play, wall, fadeOf(pb));
       if (fileUrl(items[loc.index].src) !== this.players[this.cur].url) return; // Wechsel macht sync()
       target = loc.local;
       lp = loc.looping;
@@ -101,25 +127,68 @@ export class PlaylistPlayer {
     const now = Date.now() + lead * 1000 - delayMs;
     const items = playlistOf(pb);
     if (!items.length || !play) return this.stop();
-    const { index, local, looping } = clockAt(items, play, now);
-    if (!isVideo(items[index])) return this.idle(items[(index + 1) % items.length]);
-    const url = fileUrl(items[index].src);
-    const found = this.players.findIndex((pl) => pl.url === url);
-    if (found >= 0) this.activate(found); else this.setSrc(this.players[this.cur], url);
-    const spare = this.players[1 - this.cur];
-    const nextIdx = items.length > 1 ? (index + 1) % items.length : -1;
-    if (nextIdx >= 0 && nextIdx !== index) {
-      const nu = isVideo(items[nextIdx]) ? fileUrl(items[nextIdx].src) : '';
-      if (nu === url) { /* gleiche Datei: nichts vorzuladen */ } else if (spare.url !== nu) this.setSrc(spare, nu);
-      else if (spare.el.paused && spare.el.currentTime > 0 && spare.el.readyState >= 1) spare.el.currentTime = 0;
-    } else if (spare.url && spare.url !== url) this.setSrc(spare, '');
-    if (!spare.el.paused) spare.el.pause();
-    const m = this.el, dur = m.duration;
-    if (!(dur > 0)) return;
+    const fade = fadeOf(pb);
+    const loc = clockAt(items, play, now, fade), { index, local, looping } = loc;
+    // Übergang pünktlich beginnen, nicht erst beim nächsten Abgleich
+    clearTimeout(this.due);
+    if (fade > 0 && play.playing && loc.left < 0.3) this.due = setTimeout(() => this.sync(pb, play, lead, delayMs), loc.left * 1000 + 2);
+    const to = items[index], from = loc.from && items[loc.from.index];
+    const fromVideo = !!from && isVideo(from);
+    if (!isVideo(to)) {
+      if (fromVideo) this.keepOnly(from, loc.from.local, play);
+      else this.idle(items[(index + 1) % items.length]);
+      this.onMix?.(loc, pb, play);
+      return;
+    }
+    const url = fileUrl(to.src);
+    if (fromVideo) this.syncFrom(from, loc.from.local, url, play);
+    else {
+      const found = this.players.findIndex((pl) => pl.url === url);
+      if (found >= 0) this.activate(found); else this.setSrc(this.players[this.cur], url);
+      const spare = this.players[1 - this.cur];
+      const nextIdx = items.length > 1 ? (index + 1) % items.length : -1;
+      if (nextIdx >= 0 && nextIdx !== index) {
+        const nu = isVideo(items[nextIdx]) ? fileUrl(items[nextIdx].src) : '';
+        if (nu === url) { /* gleiche Datei: nichts vorzuladen */ } else if (spare.url !== nu) this.setSrc(spare, nu);
+        else if (spare.el.paused && spare.el.currentTime > 0 && spare.el.readyState >= 1) spare.el.currentTime = 0;
+      } else if (spare.url && spare.url !== url) this.setSrc(spare, '');
+      if (!spare.el.paused) spare.el.pause();
+    }
+    this.onMix?.(loc, pb, play);
     const single = items.length === 1;
     const lp = single ? !!play.loop : looping;
+    const m = this.el, dur = m.duration;
+    if (!(dur > 0)) return;
+    // bei präziser Synchronisierung regelt frameSync() die Geschwindigkeit
+    this.drive(m, single ? targetTime(play, dur, now) : local, lp, play, !!pb.precise && performance.now() - (this.precise || 0) < 500);
+  }
+
+  /** Übergang zu einem Eintrag ohne Video: nur das alte Video läuft weiter. */
+  keepOnly(from, local, play) {
+    const fu = fileUrl(from.src);
+    let a = this.players.findIndex((pl) => pl.url === fu);
+    if (a < 0) this.setSrc(this.players[a = this.cur], fu);
+    const other = this.players[1 - a].el;
+    if (!other.paused) other.pause();
+    this.drive(this.players[a].el, local, !!from.loop, play);
+  }
+
+  /** Übergang: das alte Video (from) läuft im zweiten Element weiter, das neue (url) wird das aktive. */
+  syncFrom(from, local, url, play) {
+    const fu = fileUrl(from.src);
+    let a = this.players.findIndex((pl) => pl.url === fu), b = this.players.findIndex((pl) => pl.url === url);
+    if (b < 0) { b = a >= 0 ? 1 - a : 1 - this.cur; this.setSrc(this.players[b], url); }
+    if (a < 0) { a = 1 - b; this.setSrc(this.players[a], fu); }
+    this.activate(b, true);
+    this.drive(this.players[a].el, local, !!from.loop, play);
+  }
+
+  /** Ein Element auf seine Sollposition bringen. keepRate: Geschwindigkeit nicht anfassen. */
+  drive(m, pos, lp, play, keepRate = false) {
+    const dur = m.duration;
+    if (!(dur > 0)) return;
     m.loop = lp;
-    const target = Math.min(single ? targetTime(play, dur, now) : local, dur);
+    const target = Math.min(pos, dur);
     if (!play.playing) {
       if (!m.paused) m.pause();
       if (Math.abs(m.currentTime - target) > 0.04) m.currentTime = target;
@@ -127,8 +196,7 @@ export class PlaylistPlayer {
     }
     const c = syncCorrection(m.currentTime, target, dur, lp);
     if (c.seek != null) m.currentTime = c.seek;
-    // bei präziser Synchronisierung regelt frameSync() die Geschwindigkeit
-    if (!(pb.precise && performance.now() - (this.precise || 0) < 500)) m.playbackRate = c.rate;
+    if (!keepRate) m.playbackRate = c.rate;
     if (m.paused && (lp || target < dur - 0.02)) m.play().catch(() => {});
   }
 }

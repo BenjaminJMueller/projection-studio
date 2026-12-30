@@ -12,13 +12,13 @@ import { geometryKey, paramKey, masksKey } from '../shared/blendgpu.js';
 import { paintMask, maskActive } from '../shared/masks.js';
 import { makeBrowserStub } from './stub.js';
 import { icon, hydrateIcons } from './icons.js';
-import { fileUrl, playState, totalDuration, startOf, seekState, clockAt, isVideo } from '../shared/playback.js';
+import { fileUrl, playState, totalDuration, startOf, seekState, clockAt, fadeOf, fadeTo, keepFade, toggleBlack, isVideo } from '../shared/playback.js';
 import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediainfo.js';
 import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
-import { createPatterns, SHADER_EXT } from './patternui.js';
 import { createPower } from './power.js';
+import { createPatterns, SHADER_EXT } from './patternui.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
 import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, LISTED_SOURCES, SAMPLE_RATES, BUFFER_SIZES, speakerAt, resolveRoute } from './audio.js';
@@ -73,6 +73,7 @@ const S = {
   remoteOn: false, // Hauptrechner: Ausgänge auf Ausgaberechnern eingeschaltet
   unstableDisplays: new Map(), // displayId -> Meldung: Bildschirm meldet sich ständig neu an, Ausgabe dort angehalten
   dark: new Set(), // Projektor-IDs, deren Bild gerade schwarz ist (nur für diese Sitzung, wird nicht gespeichert)
+  black: null, // „Schwarz“ für alle Projektoren, siehe blackLevel (nur für diese Sitzung)
 };
 const isMaster = () => S.cluster.role === 'master';
 /** Ausgang liegt auf einem Ausgaberechner (nur wenn dieser Rechner Hauptrechner ist). */
@@ -85,14 +86,15 @@ const active = () => S.project.projectors.find((p) => p.id === S.activeId);
 const activePoint = () => active()?.points.find((x) => x.id === S.activePointId);
 
 // Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
+const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution', 'address'];
+const PLAY_UNDO = ['transition', 'fadeS', 'master'];
 // Muster haben eigene Regler, bei Videos ändert sich nur die Endlosschleife
 const itemState = (it) => [it, !!it.loop, isVideo(it) ? '' : JSON.stringify(it)];
-const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution', 'address'];
 /** Zustand für Rückgängig: Einstellungen als Kopie, große unveränderliche Teile (Projektoren, Kamera-Punkte) als Verweis. */
 function capture() {
   const pr = S.project;
   return {
-    snap: JSON.stringify([pr.projectors.map((p) => [p.id, UNDO_FIELDS.map((k) => p[k] ?? null)]), pr.blend, pr.groups || [], pr.outputs.map((o) => [o.id, o.layout])]),
+    snap: JSON.stringify([pr.projectors.map((p) => [p.id, UNDO_FIELDS.map((k) => p[k] ?? null)]), pr.blend, pr.groups || [], pr.outputs.map((o) => [o.id, o.layout]), PLAY_UNDO.map((k) => pr.playback[k])]),
     projectors: [...pr.projectors],
     auto: pr.projectors.map((p) => [p.autoPoints, p.autoCal]),
     outputs: [...pr.outputs],
@@ -116,7 +118,7 @@ function pushUndo() {
 }
 function restore(entry) {
   lastStepField = null;
-  const [list, blend, groups, layouts] = JSON.parse(entry.snap);
+  const [list, blend, groups, layouts, play] = JSON.parse(entry.snap);
   const pr = S.project;
   pr.projectors = [...entry.projectors];
   const key = (p) => JSON.stringify([p.points, p.positionPrior || null, p.imageMode || 'fit', p.centerHint || null, p.lens, p.mountMode, p.resolution]);
@@ -133,6 +135,7 @@ function restore(entry) {
   pr.groups = groups;
   // Bildschirm und Rechner je Ausgang bleiben, wie sie jetzt sind (Fenster sind evtl. offen)
   pr.outputs = entry.outputs.map((o, i) => Object.assign(pr.outputs.find((x) => x.id === o.id) || o, { layout: layouts[i][1] }));
+  if (PLAY_UNDO.some((k, i) => pr.playback[k] !== play[i])) editPlaylist(() => PLAY_UNDO.forEach((k, i) => { pr.playback[k] = play[i]; }));
   if (!sameList(entry.items, pr.playback.items.map(itemState))) {
     editPlaylist(() => {
       for (const [it, loop, snap] of entry.items) {
@@ -1873,9 +1876,12 @@ function renderOutput() {
 const fmtTime = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
 const items = () => S.project.playback.items;
-const total = () => totalDuration(items());
+const fade = () => fadeOf(S.project.playback);
+const total = () => totalDuration(items(), fade(), S.project.playback.loop);
+/** Beginn von Eintrag i auf der gemeinsamen Uhr. */
+const startAt = (i) => startOf(items(), i, fade());
 /** Aktuelle Position auf der gemeinsamen Uhr (beachtet Videos in Endlosschleife). */
-const clock = () => clockAt(items(), S.play);
+const clock = () => clockAt(items(), S.play, Date.now(), fade());
 const audio = new AudioEngine();
 // Kanalzahl des Videos geändert: „Auto“-Anzeige im Mischpult nachziehen
 audio.onSources = () => { if (document.getElementById('mixer')?.offsetParent) refresh(); };
@@ -2032,7 +2038,7 @@ function editPlaylist(fn) {
   const local = cur ? loc.local : 0;
   fn();
   const i = cur ? items().indexOf(cur) : -1;
-  S.play = seekState(S.play, i >= 0 ? startOf(items(), i) + local : 0);
+  S.play = seekState(S.play, i >= 0 ? startAt(i) + local : 0);
   updateVideoInfo();
   markDirty();
   refresh();
@@ -2043,7 +2049,9 @@ function moveVideo(from, to) { if (from === to) return; pushUndo(); editPlaylist
 function currentIndex() { return items().length ? clock().index : -1; }
 function jumpTo(i) {
   if (!items()[i]) return;
-  S.play = seekState(S.play, startOf(items(), i));
+  const loc = clock(), from = loc.from && loc.mix < 0.5 ? loc.from.index : loc.index;
+  const blend = S.play.playing && fade() > 0 && S.project.view.outputMode === 'video' && from !== i && (!items()[i].src || items()[from]?.src !== items()[i].src);
+  S.play = blend ? fadeTo(S.play, loc, startAt(i)) : seekState(S.play, startAt(i));
   if (!S.play.playing) setPlay('play'); else refresh();
 }
 function step(d) {
@@ -2058,9 +2066,16 @@ function step(d) {
 function setPlay(action) {
   const pb = S.project.playback;
   if (!items().length) return toast('Erst ein Video wählen.');
-  S.play = playState({ ...S.play, loop: pb.loop }, action, total(), Date.now(), clock().t);
+  const loc = clock();
+  S.play = playState({ ...S.play, loop: pb.loop }, action, total(), Date.now(), loc.t);
+  if (action !== 'restart') S.play = keepFade(S.play, loc);
   if (action === 'play') S.project.view.outputMode = 'video';
   if (action === 'play' && !outputsOn()) toggleOutputs(true);
+  refresh();
+}
+/** „Schwarz“: alle Projektoren weich ab- und wieder aufblenden. Video und Ton laufen weiter. */
+function toggleBlackout() {
+  S.black = toggleBlack(S.black, S.project.playback.fadeS);
   refresh();
 }
 const togglePlay = () => setPlay(S.play.playing ? 'pause' : 'play');
@@ -2074,6 +2089,10 @@ function renderTransport() {
   b.innerHTML = icon(S.play.playing ? 'pause' : 'play', 15);
   const tip = tr(S.play.playing ? 'Pause' : 'Abspielen');
   b.dataset.tip = tip; b.setAttribute('aria-label', tip);
+  const k = $('#btnBlack'), off = !!S.black?.on;
+  k.classList.toggle('on', off);
+  k.setAttribute('aria-pressed', String(off));
+  k.dataset.tip = tr(off ? 'Bild wieder aufblenden' : 'Alle Projektoren auf Schwarz blenden');
   showOutStats();
 }
 
@@ -2127,7 +2146,7 @@ function timeline() {
   });
   const list = items();
   const marks = [];
-  if (tt > 0) for (let i = 1; i < list.length; i++) if (list[i].duration > 0 && !list[i].error) marks.push(el('i', { style: `left:${(startOf(list, i) / tt) * 100}%` }));
+  if (tt > 0) for (let i = 1; i < list.length; i++) if (list[i].duration > 0 && !list[i].error) marks.push(el('i', { style: `left:${(startAt(i) / tt) * 100}%` }));
   return el('div', { class: 'r timeline' },
     el('span', { class: 'tl-time', id: 'tlPos' }, fmtTime(t)),
     el('div', { class: 'slider' }, rg, marks.length ? el('div', { class: 'tl-marks', 'aria-hidden': 'true' }, ...marks) : null),
@@ -2139,7 +2158,7 @@ function loopBtn(it, single) {
   if (single) return el('span');
   const tip = it.loop ? 'Endlosschleife aus' : 'Dieses Video in Endlosschleife';
   return el('button', { class: `icon-btn pl-loop ${it.loop ? 'on' : ''}`, 'data-tip': tip, 'aria-label': tip, 'aria-pressed': String(!!it.loop),
-    onclick: () => { pushUndo(); S.play = seekState(S.play, clock().t); if (it.loop) delete it.loop; else it.loop = true; markDirty(); refresh(); }, html: icon('repeat', 14) });
+    onclick: () => { pushUndo(); editPlaylist(() => { if (it.loop) delete it.loop; else it.loop = true; }); }, html: icon('repeat', 14) });
 }
 function playlistRow(it, i, ci, single) {
   const pat = !isVideo(it), m = pat ? null : mediaOf(it), codec = m?.info?.video?.name;
@@ -2200,6 +2219,12 @@ function playbackGroup() {
           list.length > 1 ? iconBtn('next', 'Nächstes Video', () => step(1)) : null,
           iconBtn('restart', 'Von vorn', () => setPlay('restart')))),
       timeline(),
+      list.length > 1 ? r('Übergang', select([['cut', 'Schnitt'], ['fade', 'Ineinander'], ['black', 'Über Schwarz']], pb.transition, (v) => { pushUndo(); editPlaylist(() => { pb.transition = v; }); }, { id: 'selTransition' }),
+        { tip: 'Zwischen zwei Einträgen der Liste, auch beim Anklicken und beim Ton. Sie überlappen sich dabei, die Liste wird etwas kürzer.' }) : null,
+      r('Blendzeit', rangeCtl(pb.fadeS, 0, 10, 0.5, (v) => `${nf(v)} s`, null, (v) => { editPlaylist(() => { pb.fadeS = v; }); }, 0, { def: 1, before: pushUndo }),
+        { tip: 'Für Übergänge zwischen Videos und für „Schwarz“ (Taste 0).' }),
+      r('Helligkeit', rangeCtl(pb.master, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { pb.master = v; broadcast(); }, (v) => { pb.master = v; markDirty(); refresh(); }, 0, { def: 1, before: pushUndo }),
+        { tip: 'Dimmt die Wiedergabe auf allen Projektoren und das Licht. Testbilder bleiben hell.' }),
       r('Abbildung', select([['uv', 'Modell-UV'], ['top', 'Draufsicht']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
         { tip: 'Draufsicht: Video von oben über den Grundriss gelegt, Norden oben. Modell-UV: Texturkoordinaten aus dem 3D-Modell.' }),
       r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
@@ -2312,10 +2337,10 @@ function audioGroup() {
 
 // Licht per DMX passend zum Bild (lights.js)
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
+const power = createPower({ el, ic, icon, api, S, displayName, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, input, more, pushUndo });
 // Generative Muster (patternui.js)
 const patterns = createPatterns({ el, ic, icon, tr, nf, api, r, select, input, rangeCtl, switchCtl, infoBtn, toast, pushUndo, markDirty, refresh, broadcast, addItems, editPlaylist,
   localTime: (it) => { const c = clock(); return items()[c.index] === it ? c.local : null; } });
-const power = createPower({ el, ic, icon, api, S, displayName, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, input, more, pushUndo });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, solveNow, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
@@ -2392,6 +2417,7 @@ function broadcast() {
       activePointId: S.activePointId,
       dark: [...S.dark].filter((id) => S.project.projectors.some((p) => p.id === id)),
       play: S.play,
+      black: S.black,
       warpEdit: warpEditing(),
       markers: S.mode === 'calibrate',
       activeHandle: S.activeHandle,
@@ -2527,6 +2553,7 @@ function handleKey(e) {
   if (e.key === 'Escape' && S.paintTool) { setPaintTool(null); return true; }
   if (e.key === 'Escape') { S.activePointId = null; S.pendingRepick = false; S.pendingAdd = false; S.pickCenter = false; S.activeMaskId = null; $('#helpMenu').classList.add('hidden'); refresh(); return true; }
   if (e.key.toLowerCase() === 'b' && !e.ctrlKey && !e.metaKey && !e.altKey && p) { toggleDark(p, e.shiftKey); return true; }
+  if (e.key === '0' && !e.ctrlKey && !e.metaKey && !e.altKey) { if (!e.repeat) toggleBlackout(); return true; }
   if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
     const target = S.project.projectors[Number(e.key) - 1];
     if (target) selectProjector(target.id);
@@ -2701,6 +2728,7 @@ async function applyProject(data) {
   S.activePointId = null;
   S.results = {};
   S.dark.clear();
+  S.black = null;
   undoStack.length = redoStack.length = 0;
   const mp = S.project.model.path;
   if (mp && (await api.exists(mp))) await loadModelFromPath(mp);
@@ -2937,7 +2965,7 @@ function toggleHelp() {
   if (!m.classList.contains('hidden')) return m.classList.add('hidden');
   const mod = api.platform === 'darwin' ? '⌘' : 'Strg';
   const sections = [
-    ['Überall', [[[mod, '1', '–', '4'], 'Arbeitsschritt wechseln'], [['1', '–', '9'], 'Projektor wählen'], [[mod, '⇧', 'O'], 'Projektoren an/aus'], [['B'], 'Bild des Projektors aus/an'], [['⇧', 'B'], 'Nur diesen Projektor zeigen'], [['Leertaste'], 'Video abspielen oder anhalten'], [[mod, 'Z'], 'Rückgängig']]],
+    ['Überall', [[[mod, '1', '–', '4'], 'Arbeitsschritt wechseln'], [['1', '–', '9'], 'Projektor wählen'], [[mod, '⇧', 'O'], 'Projektoren an/aus'], [['B'], 'Bild des Projektors aus/an'], [['⇧', 'B'], 'Nur diesen Projektor zeigen'], [['0'], 'Alle Projektoren schwarz/wieder an'], [['Leertaste'], 'Video abspielen oder anhalten'], [[mod, 'Z'], 'Rückgängig']]],
     ['Kalibrieren', [[['Klick'], 'Punkt im Modell setzen'], [['←', '→', '↑', '↓'], 'Um 1 Pixel verschieben'], [['⇧'], 'mit Pfeil: 10 Pixel'], [[api.platform === 'darwin' ? '⌥' : 'Alt'], 'mit Pfeil: 0,25 Pixel'], [['Tab'], 'Nächster Punkt'], [['Entf'], 'Punkt löschen'], [['Esc'], 'Auswahl aufheben']]],
     ['Regler', [[['Doppelklick'], 'Standardwert']]],
   ];
@@ -2978,6 +3006,7 @@ $('#btnAddProj').onclick = () => {
   refresh();
   toast(p.output ? `${displayName(p)} hinzugefügt, ${outputLabel(p)}` : `${displayName(p)} hinzugefügt. Alle Felder sind belegt, bitte einen Ausgang wählen.`);
 };
+$('#btnBlack').onclick = () => toggleBlackout();
 $('#btnPlayTb').onclick = () => togglePlay();
 $('#btnFocus').onclick = () => view.focus();
 document.querySelectorAll('#modes button').forEach((b) => { b.onclick = () => goMode(b.dataset.mode); });
@@ -3129,6 +3158,7 @@ api.onMenu((cmd) => ({
   undo, redo,
   toggleOutputs: () => toggleOutputs(),
   togglePlay: () => togglePlay(),
+  toggleBlack: () => toggleBlackout(),
   ...Object.fromEntries(['setup', 'calibrate', 'blend', 'output'].map((m) => [`mode:${m}`, () => goMode(m)])),
   onboarding: () => showOnboarding(0),
 })[cmd]?.());
@@ -3219,5 +3249,5 @@ function showUpdateProgress(m) {
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, patterns, jumpTo, audio, setPlay, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, camcal, view, refresh, assignDisplay, setVideo, addVideos, patterns, jumpTo, audio, setPlay, clock, toggleBlackout, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();
