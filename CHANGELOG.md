@@ -6,6 +6,7 @@ Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter
 
 **Bedienung**
 
+- *Ausgabe* in vier Reitern: *Bild*, *Ton*, *Licht*, *Verbindung*. Auch Leuchten und Tonkanäle sind rückgängig zu machen, Leuchten lassen sich mit den Pfeiltasten verschieben.
 - Fast alles ist rückgängig zu machen, auch Kamera-Kalibrierung, Regler, Playlist und entfernte Projektoren.
 - Kalibrierpunkte lassen sich nur noch im Schritt *Kalibrieren* verschieben und löschen. Esc schaltet die Projektoren nicht mehr aus.
 - Neue Tastenkürzel für Arbeitsschritte (⌘1 bis ⌘4 bzw. Strg) und *Projektoren an/aus* (⇧⌘O bzw. Strg+⇧+O), Doppelklick auf einen Regler stellt den Standardwert ein.

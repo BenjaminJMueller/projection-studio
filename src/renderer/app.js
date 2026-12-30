@@ -63,6 +63,7 @@ const S = {
   play: { playing: false, startedAt: 0, pausedAt: 0, loop: true },
   videoInfo: null,
   calTab: 'points', // 'points' | 'warp'
+  outTab: 'image', // Reiter im Schritt Ausgabe: 'image' | 'sound' | 'light' | 'link'
   outStats: {},
   thumbs: {}, // outputId -> { url, w, h, at }  kleine Vorschau der Ausgänge
   activeHandle: null,
@@ -84,11 +85,21 @@ const activePoint = () => active()?.points.find((x) => x.id === S.activePointId)
 
 // Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
 const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution'];
+// Einstellungen des Projekts, die ein Rückgängig-Schritt zurückholt. An/aus (Ton, Licht, Live senden) und Gerätewahl
+// gehören nicht dazu: Rückgängig soll nichts am laufenden Betrieb schalten.
+const UNDO_PARTS = {
+  audio: ['master', 'speakers', 'channels'],
+  lights: ['fixtures', 'nextId', 'groupDim', 'master', 'saturation', 'smoothing', 'brightnessFromImage', 'protocol', 'host', 'universe'],
+  playback: ['mapping', 'rotate', 'loop', 'fps'],
+  view: ['hideWalls', 'showMask'],
+};
 /** Zustand für Rückgängig: Einstellungen als Kopie, große unveränderliche Teile (Projektoren, Kamera-Punkte) als Verweis. */
 function capture() {
   const pr = S.project;
   return {
-    snap: JSON.stringify([pr.projectors.map((p) => [p.id, UNDO_FIELDS.map((k) => p[k] ?? null)]), pr.blend, pr.groups || [], pr.outputs.map((o) => [o.id, o.layout])]),
+    snap: JSON.stringify([pr.projectors.map((p) => [p.id, UNDO_FIELDS.map((k) => p[k] ?? null)]), pr.blend, pr.groups || [], pr.outputs.map((o) => [o.id, o.layout]),
+      Object.entries(UNDO_PARTS).map(([part, keys]) => keys.map((k) => pr[part]?.[k] ?? null))]),
+    tune: [pr.audio.tuning || null, !!pr.audio.tuning?.enabled],
     projectors: [...pr.projectors],
     auto: pr.projectors.map((p) => [p.autoPoints, p.autoCal]),
     outputs: [...pr.outputs],
@@ -97,7 +108,7 @@ function capture() {
   };
 }
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => (Array.isArray(x) ? sameList(x, b[i]) : x === b[i]));
-const sameState = (a, b) => a.snap === b.snap && ['projectors', 'auto', 'outputs', 'items'].every((k) => sameList(a[k], b[k]));
+const sameState = (a, b) => a.snap === b.snap && ['projectors', 'auto', 'outputs', 'items', 'tune'].every((k) => sameList(a[k], b[k]));
 let lastStepField = null;
 function pushUndo() {
   // Pfeile am Zahlenfeld: aufeinanderfolgende Schritte im selben Feld sind ein Rückgängig-Schritt
@@ -112,7 +123,7 @@ function pushUndo() {
 }
 function restore(entry) {
   lastStepField = null;
-  const [list, blend, groups, layouts] = JSON.parse(entry.snap);
+  const [list, blend, groups, layouts, parts] = JSON.parse(entry.snap);
   const pr = S.project;
   pr.projectors = [...entry.projectors];
   const key = (p) => JSON.stringify([p.points, p.positionPrior || null, p.imageMode || 'fit', p.centerHint || null, p.lens, p.mountMode, p.resolution]);
@@ -135,10 +146,19 @@ function restore(entry) {
       pr.playback.items = entry.items.map(([it]) => it);
     });
   }
+  Object.entries(UNDO_PARTS).forEach(([part, keys], i) => keys.forEach((k, j) => {
+    const v = parts[i][j], o = pr[part];
+    if (v != null) o[k] = v; else if (o[k] != null) delete o[k];
+  }));
+  const [tuning, tuned] = entry.tune;
+  if (tuning) { tuning.enabled = tuned; pr.audio.tuning = tuning; } else delete pr.audio.tuning;
+  if (S.play.loop !== pr.playback.loop) S.play = { ...seekState(S.play, clock().t), loop: pr.playback.loop };
+  if (pr.audio.enabled) syncAudio();
   S.activeId = pr.projectors.some((p) => p.id === entry.activeId) ? entry.activeId : pr.projectors[0].id;
   S.activePointId = entry.activePointId;
   markDirty();
   refresh();
+  if (lights.isOpen()) lights.render();
 }
 function undo() {
   if (!undoStack.length) return toast('Nichts rückgängig zu machen');
@@ -1270,11 +1290,11 @@ function planRows(p) {
       const s = src && shownPose(src, S.project);
       if (s) setPlan(planFromSolution(s));
     }, { id: 'selPlanFrom', 'aria-label': 'Übernehmen von' }), { tip: 'Position und Winkel eines anderen Projektors als Startwert übernehmen.' }) : null,
-    r('Um Modellmitte drehen', el('div', { style: 'display:flex;gap:6px' },
+    r('Um Mitte drehen', el('div', { style: 'display:flex;gap:6px' },
       el('button', { class: 'btn', id: 'btnPlanRotL', onclick: () => setPlan(rotatePlan(pl, -90, pivot)) }, '−90°'),
       el('button', { class: 'btn', id: 'btnPlanRotR', onclick: () => setPlan(rotatePlan(pl, 90, pivot)) }, '+90°')),
       { tip: 'Dreht den Projektor um die Mitte des Modells. Praktisch bei Aufbauten rund um eine Säule.' }),
-    !p.solution ? r('Für die Kalibrierung', el('button', { class: 'btn', id: 'btnPlanPrior', onclick: () => { pushUndo(); p.positionPrior = { center: [...pl.center], sigma: 0.5 }; scheduleSolve(p); markDirty(); refresh(); toast('Geplante Position als Standort vorgegeben (± 50 cm)'); } }, 'Als Standort vorgeben'),
+    !p.solution ? r('Kalibrierung', el('button', { class: 'btn', id: 'btnPlanPrior', onclick: () => { pushUndo(); p.positionPrior = { center: [...pl.center], sigma: 0.5 }; scheduleSolve(p); markDirty(); refresh(); toast('Geplante Position als Standort vorgegeben (± 50 cm)'); } }, 'Als Standort vorgeben'),
       { tip: 'Übernimmt die geplante Position als Standort unter „Kalibrieren“.' }) : null,
   );
   return rows;
@@ -1516,7 +1536,7 @@ function overlapGroup(p, w) {
     gtitle('Überlappungen', infoBtn('„Nachmessen“ misst mit der Kamera nur die Überlappungen und gleicht Reste dort aus. Gitter und freie Punkte bleiben unverändert.')),
     group(
       fx ? r('Korrektur', switchCtl(!fx.off, (on) => { pushUndo(); fx.off = !on; markDirty(); refresh(); }, { id: 'swOverlapFix' }),
-        { sub: tr(`${when} · ${fx.positions || 1} Standort(e) · ${nf(fx.before ?? 0, 1)} → ${nf(fx.after ?? 0, 1)} px`), tip: 'Gemessene Korrektur dieses Projektors. Zum Vergleichen ausschalten.' })
+        { sub: tr(`${when} · ${fx.positions || 1} ${fx.positions > 1 ? 'Standorte' : 'Standort'} · ${nf(fx.before ?? 0, 1)} → ${nf(fx.after ?? 0, 1)} px`), tip: 'Gemessene Korrektur dieses Projektors. Zum Vergleichen ausschalten.' })
         : r('Korrektur', el('span', { class: 'muted' }, 'Noch nicht gemessen'), { tip: 'Gleicht mit der Kamera Reste der Kalibrierung in den Überlappungen aus.' }),
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, fx ? 'Neu messen' : 'Messen')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnOverlapMeasure', disabled: !S.model || others < 2, 'data-tip': 'Misst alle Überlappungen, die die Kamera sieht.', onclick: () => camcal.openOverlap() }, ic('camera', 14), 'Nachmessen …'))),
@@ -1751,7 +1771,7 @@ function renderBlend() {
   put('#paneBlend', 
     gtitle('Überblendung'),
     group(
-      r('Auf den Projektoren', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkBlendShowMask' }), { tip: 'Überblendung und eigene Masken anwenden' }),
+      r('Auf den Projektoren', switchCtl(v.showMask, (on) => { pushUndo(); v.showMask = on; markDirty(); refresh(); }, { id: 'chkBlendShowMask' }), { tip: 'Überblendung und eigene Masken anwenden' }),
       r('Weich überblenden', switchCtl(b.auto, (v) => set('auto', v)), { tip: 'Blendet die Projektoren in den Überlappungen weich ineinander.' }),
       r('Überlappung', el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Überlappung', id: 'segPriority' },
         ...[['near', 'Näherer Projektor', 'In Überlappungen zeigt nur der nähere Projektor das Bild: schärfer und ohne Doppelkanten. Weich übergeblendet wird am Bildrand und bei ähnlichem Abstand.'],
@@ -1828,25 +1848,39 @@ function deleteMask() {
 
 // ---------- 4 Ausgabe
 const TEST_MODES = [['video', 'Video', 'Gewähltes Video auf dem Modell'], ['edges', 'Kanten', 'Kanten des Modells'], ['grid', 'Raster', 'Gleichmäßiges Raster über das Modell'], ['white', 'Weiß', 'Weiße Fläche, zeigt Überblendung und Helligkeit'], ['black', 'Schwarz', 'Schwarzes Bild, zeigt den Schwarzwert-Ausgleich'], ['ident', 'Nummer', 'Projektornummer groß']];
+// Schritt Ausgabe in Reitern; ein Punkt am Reiter zeigt, dass Ton, Licht oder Live-Verbindung gerade an ist
+const OUT_TABS = [['image', 'Bild'], ['sound', 'Ton'], ['light', 'Licht'], ['link', 'Verbindung']];
+function setOutTab(k) {
+  S.outTab = k;
+  try { localStorage.setItem('kalib.outTab', k); } catch { /* egal */ }
+  $('.panes').scrollTop = 0;
+  refresh();
+}
+try { S.outTab = localStorage.getItem('kalib.outTab') || S.outTab; } catch { /* egal */ }
 function renderOutput() {
   const v = S.project.view;
   const td = S.project.td;
   const isOpen = outputsOn();
-  put('#paneOutput', 
+  const tab = OUT_TABS.some(([k]) => k === S.outTab) ? S.outTab : 'image';
+  const on = { sound: S.project.audio.enabled, light: S.project.lights.enabled, link: td.live };
+  const tabs = el('div', { class: 'seg fill', role: 'tablist', 'aria-label': 'Ausgabe', style: 'margin:4px 0 8px' },
+    ...OUT_TABS.map(([k, l]) => el('button', { class: k === tab ? 'on' : '', role: 'tab', 'aria-selected': String(k === tab), 'data-out': k, onclick: () => setOutTab(k) }, l, on[k] ? el('i', { class: 'live', role: 'img', 'aria-label': 'An' }) : null)));
+  if (tab === 'image') put('#paneOutput', tabs,
     gtitle('Projektoren'),
     group(
       r('Bild ausgeben', switchCtl(isOpen, (on) => toggleOutputs(on), { id: 'swOutputs' }), { tip: 'Vollbild auf den zugeordneten Bildschirmen' }),
       el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Testbild' },
         ...TEST_MODES.map(([k, l, tip]) => el('button', { class: v.outputMode === k ? 'on' : '', 'data-tip': tip, 'data-mode': k, onclick: () => { v.outputMode = k; markDirty(); refresh(); } }, l)))),
-      r('Masken anwenden', switchCtl(v.showMask, (on) => { v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { tip: 'Überblendung und eigene Masken' }),
+      r('Masken anwenden', switchCtl(v.showMask, (on) => { pushUndo(); v.showMask = on; markDirty(); refresh(); }, { id: 'chkShowMask' }), { tip: 'Überblendung und eigene Masken' }),
       r('Signal überwachen', switchCtl(S.displayGuard !== false, (on) => setDisplayGuard(on), { id: 'swDisplayGuard' }), { tip: 'Hält die Ausgabe an, wenn sich ein Bildschirm ständig neu anmeldet. Verhindert Flackern.' }),
-      r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model && !S.model.wallTriangles ? 'Keine Wände im Modell erkannt' : null, tip: 'Senkrechte Flächen (Wände, Seiten der Bögen) bleiben schwarz, auch im Export für TouchDesigner.' }),
+      r('Wände ausblenden', switchCtl(!!v.hideWalls, (on) => { pushUndo(); v.hideWalls = on; markDirty(); refresh(); }, { id: 'swHideWalls' }), { sub: S.model && !S.model.wallTriangles ? 'Keine Wände im Modell erkannt' : null, tip: 'Senkrechte Flächen (Wände, Seiten der Bögen) bleiben schwarz, auch im Export für TouchDesigner.' }),
     ),
     gtitle('Wiedergabe', infoBtn('Spielt Videos nacheinander über alle Projektoren ab. Reihenfolge durch Ziehen ändern.')),
     playbackGroup(),
-    gtitle('Ton', infoBtn('Ton der Videos, bis zu 32 Kanäle.')),
-    audioGroup(),
-    ...lights.pane(),
+  );
+  else if (tab === 'sound') put('#paneOutput', tabs, gtitle('Ton', infoBtn('Ton der Videos, bis zu 32 Kanäle.')), audioGroup());
+  else if (tab === 'light') put('#paneOutput', tabs, ...lights.pane());
+  else put('#paneOutput', tabs,
     gtitle('TouchDesigner', infoBtn('„Live senden“ schickt Änderungen per OSC. In TouchDesigner einen OSC In DAT mit osc_callbacks.py aus dem Export anlegen.')),
     group(
       r('Live senden', switchCtl(td.live, (on) => { td.live = on; markDirty(); if (on) sendAllLive(); refresh(); }), { sub: td.live ? S.liveStatus || 'Bereit' : null }),
@@ -1998,6 +2032,7 @@ function addVideos(files) {
   const wasEmpty = !items().length;
   pushUndo();
   files.forEach((f) => announce.add(f));
+  S.outTab = 'image';
   items().push(...files.map(itemOf));
   if (wasEmpty) S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
   S.project.view.outputMode = 'video';
@@ -2188,15 +2223,15 @@ function playbackGroup() {
           list.length > 1 ? iconBtn('next', 'Nächstes Video', () => step(1)) : null,
           iconBtn('restart', 'Von vorn', () => setPlay('restart')))),
       timeline(),
-      r('Abbildung', select([['uv', 'Modell-UV'], ['top', 'Draufsicht']], pb.mapping, (v) => { pb.mapping = v; markDirty(); refresh(); }),
+      r('Abbildung', select([['uv', 'Modell-UV'], ['top', 'Draufsicht']], pb.mapping, (v) => { pushUndo(); pb.mapping = v; markDirty(); refresh(); }),
         { tip: 'Draufsicht: Video von oben über den Grundriss gelegt, Norden oben. Modell-UV: Texturkoordinaten aus dem 3D-Modell.' }),
-      r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
+      r('Drehen', select([[0, '0°'], [90, '90° rechts'], [180, '180°'], [270, '90° links']], pb.rotate || 0, (v) => { pushUndo(); pb.rotate = Number(v); markDirty(); refresh(); }, { id: 'selRotate' }),
         { tip: 'Dreht das Video auf allen Ausgängen. Die Kalibrierung bleibt unverändert.' }),
-      r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { S.play = { ...seekState(S.play, clock().t), loop: v }; pb.loop = v; markDirty(); refresh(); }, { id: 'swLoop' }),
+      r(list.length > 1 ? 'Liste wiederholen' : 'Schleife', switchCtl(pb.loop, (v) => { pushUndo(); S.play = { ...seekState(S.play, clock().t), loop: v }; pb.loop = v; markDirty(); refresh(); }, { id: 'swLoop' }),
         list.length > 1 ? { tip: 'Beginnt nach dem letzten Video von vorn. Einzelne Videos wiederholen: Symbol in der Liste.' } : undefined),
     ) : null,
     list.length ? more('playMore', 'Bildrate und Synchronisierung', group(
-      r('Bildrate', select(FPS_CHOICES.map((f) => [f, f ? `${f} fps` : 'Wie Video']), pb.fps || 0, (v) => { pb.fps = Number(v); markDirty(); refresh(); }),
+      r('Bildrate', select(FPS_CHOICES.map((f) => [f, f ? `${f} fps` : 'Wie Video']), pb.fps || 0, (v) => { pushUndo(); pb.fps = Number(v); markDirty(); refresh(); }),
         { tip: 'Höchstens so viele Bilder pro Sekunde. Weniger entlastet die Grafikkarte.' }),
       r('Medien-Infos einblenden', switchCtl(mediaHudOn, (v) => setMediaHud(v), { id: 'swMediaHud' }),
         { tip: 'Codec, Bildrate und verworfene Bilder über der 3D-Ansicht einblenden.' }),
@@ -2268,7 +2303,7 @@ function audioGroup() {
   return [
     group(
       r('Ton ausgeben', switchCtl(a.enabled, async (on) => { a.enabled = on; markDirty(); refresh(); if (on) await refreshAudioDevices(); await syncAudio(); refresh(); }, { id: 'swAudio' }), { sub }),
-      r('Gesamtpegel', rangeCtl(a.master, -60, 6, 0.5, dbText, (v) => { a.master = v; syncAudio(); }, () => markDirty())),
+      r('Gesamtpegel', rangeCtl(a.master, -60, 6, 0.5, dbText, (v) => { a.master = v; syncAudio(); }, () => markDirty(), 0, { def: 0, before: pushUndo })),
     ),
     a.enabled ? tuningGroup() : null,
     more('audioSetup', 'Audiogerät',
@@ -2279,7 +2314,7 @@ function audioGroup() {
           { tip: '„Wie Gerät“ vermeidet Umrechnen.' }),
         r('Puffergröße', select(BUFFER_SIZES.map((b) => [b, `${b} Samples`]), a.buffer, async (v) => { a.buffer = Number(v); markDirty(); syncAudio().then(() => refresh()); }),
           { tip: 'Größer ist stabiler, kleiner reagiert schneller. Die Latenz wird ausgeglichen.' }),
-        r('Lautsprecher', select(Array.from({ length: maxCh }, (_, i) => [i + 1, String(i + 1)]), Math.min(a.speakers, maxCh), (v) => { a.speakers = Number(v); markDirty(); syncAudio(); refresh(); }),
+        r('Lautsprecher', select(Array.from({ length: maxCh }, (_, i) => [i + 1, String(i + 1)]), Math.min(a.speakers, maxCh), (v) => { pushUndo(); a.speakers = Number(v); markDirty(); syncAudio(); refresh(); }),
           { tip: `Anzahl der Ausgangskanäle. Das Gerät bietet ${info?.maxChannels ?? '?'} Kanäle, die App nutzt bis zu ${MAX_SPEAKERS}.` }),
         info ? r('Tatsächlich', el('span', { class: 'muted' }, `${nf(info.sampleRate / 1000, 1)} kHz · ${nf(info.latency * 1000, 0)} ms Latenz`)) : null,
       )),
@@ -2288,20 +2323,20 @@ function audioGroup() {
         el('div', { class: 'mx-head' }, el('span', { 'data-tip': 'Ausgangskanal am Audiogerät' }, 'Nr.'), el('span', { 'data-tip': 'Kanal des Videos. Auto: Lautsprecher 1 bekommt Kanal 1 usw. Mono mischt alle Kanäle.' }, 'Quelle'), el('span', { 'data-tip': 'Pegelanzeige nach Gesamt- und Einzelpegel' }, 'Pegel'), el('span', {})),
         ...speakers.map((c, k) => el('div', { class: `mx-row ${c.mute ? 'muted-ch' : ''}` },
           el('span', { class: 'mx-n' }, String(k + 1)),
-          select(routeOptions(k, srcListed), String(c.route ?? 'auto'), (v) => setSpeaker(k, { route: parseRoute(v) }), { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
+          select(routeOptions(k, srcListed), String(c.route ?? 'auto'), (v) => { pushUndo(); setSpeaker(k, { route: parseRoute(v) }); }, { 'aria-label': `Quelle für Ausgang ${k + 1}` }),
           el('div', { class: 'mx-level' },
             el('div', { class: 'meter', 'data-k': k }, el('i')),
-            rangeCtl(c.gain, -60, 6, 0.5, dbText, (v) => setSpeaker(k, { gain: v }, false), () => {})),
-          el('button', { class: `icon-btn ${c.mute ? 'on' : ''}`, 'data-tip': c.mute ? 'Ton an' : 'Stumm', 'aria-label': c.mute ? 'Ton an' : 'Stumm', html: icon(c.mute ? 'volumeOff' : 'volume', 14), onclick: () => setSpeaker(k, { mute: !c.mute }) }))),
+            rangeCtl(c.gain, -60, 6, 0.5, dbText, (v) => setSpeaker(k, { gain: v }, false), () => {}, 0, { def: 0, before: pushUndo })),
+          el('button', { class: `icon-btn ${c.mute ? 'on' : ''}`, 'data-tip': c.mute ? 'Ton an' : 'Stumm', 'aria-label': c.mute ? 'Ton an' : 'Stumm', html: icon(c.mute ? 'volumeOff' : 'volume', 14), onclick: () => { pushUndo(); setSpeaker(k, { mute: !c.mute }); } }))),
         el('div', { class: 'r' }, el('div', { class: 'lbl' }),
-          el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: () => { A().channels = []; markDirty(); syncAudio(); refresh(); } }, 'Zurücksetzen'))))),
+          el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: () => { pushUndo(); A().channels = []; markDirty(); syncAudio(); refresh(); undoToast('Kanäle zurückgesetzt.'); } }, 'Zurücksetzen'))))),
   ];
 }
 
 // Licht per DMX passend zum Bild (lights.js)
-const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
+const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more, pushUndo, undoToast });
 // Raumeinmessung (Assistent in tuning.js)
-const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
+const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn, pushUndo });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, solveNow, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
   viewPose: () => ({ position: view.camera.position.clone(), target: view.controls.target.clone() }) });
 function cameraGroup(p) {
@@ -2312,7 +2347,7 @@ function cameraGroup(p) {
       n ? r('Kamera-Punkte', el('div', { style: 'display:flex;gap:10px;align-items:center' },
         el('span', { class: 'muted' }, String(n)),
         el('button', { class: 'link quiet', id: 'btnCamClear', onclick: () => { pushUndo(); p.autoPoints = []; p.autoCal = null; scheduleSolve(p); markDirty(); refresh(); undoToast('Kamera-Punkte entfernt.'); } }, 'Entfernen')),
-      { sub: tr(`${p.autoCal?.positions || 1} Standort(e) · ${new Date(p.autoCal?.date || Date.now()).toLocaleDateString(locale())}`), tip: 'Zählen zusammen mit den Punkten von Hand.' }) : null,
+      { sub: tr(`${p.autoCal?.positions || 1} ${p.autoCal?.positions > 1 ? 'Standorte' : 'Standort'} · ${new Date(p.autoCal?.date || Date.now()).toLocaleDateString(locale())}`), tip: 'Zählen zusammen mit den Punkten von Hand.' }) : null,
       el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, n ? 'Neu messen' : 'Automatisch'), infoBtn('Kalibriert diesen Projektor mit Webcam und Testmustern.')),
         el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnCamcal', disabled: !S.model, onclick: () => camcal.open(p.id) }, ic('camera', 14), 'Mit Kamera kalibrieren …'))),
       r('Gesamtausgleich', el('button', { class: 'btn', id: 'btnCamGlobal', disabled: !S.model || !S.project.projectors.some((x) => x.solution), onclick: () => camcal.openGlobal() }, 'Alle ausgleichen …'),
@@ -2323,7 +2358,7 @@ function tuningGroup() {
   const t = A().tuning;
   const when = t?.date ? new Date(t.date).toLocaleDateString(locale()) : '';
   return group(
-    t ? r('Einmessung', switchCtl(!!t.enabled, (on) => { t.enabled = on; markDirty(); syncAudio(); refresh(); }, { id: 'swTuning' }),
+    t ? r('Einmessung', switchCtl(!!t.enabled, (on) => { pushUndo(); t.enabled = on; markDirty(); syncAudio(); refresh(); }, { id: 'swTuning' }),
       { sub: `${t.enabled ? 'An' : 'Aus'} · ${t.positions} Messstellen · ${when}`, tip: 'Gleicht Laufzeit, Pegel und Klang der Lautsprecher an. Zum Vergleichen ausschalten.' })
       : r('Einmessung', el('span', { class: 'muted' }, 'Noch nicht gemessen'), { tip: 'Misst die Lautsprecher mit Handy oder Messmikrofon und gleicht Laufzeit, Pegel und Klang an.' }),
     el('div', { class: 'r' }, el('div', { class: 'lbl' }), el('div', { class: 'ctl' }, el('button', { class: 'btn', id: 'btnTune', onclick: () => tuning.open() }, ic('mic', 14), t ? 'Neu einmessen …' : 'Einmessen …'))),
@@ -2554,7 +2589,14 @@ let tabFocus = false; // Fokus zuletzt mit Tab bewegt
 window.addEventListener('pointerdown', () => { tabFocus = false; }, true);
 window.addEventListener('keydown', (e) => {
   if (!$('#tuneSheet').classList.contains('hidden')) { if (e.key === 'Escape') tuning.close(); return; }
-  if (!$('#lightsSheet').classList.contains('hidden')) { if (e.key === 'Escape' && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) lights.close(); return; }
+  if (!$('#lightsSheet').classList.contains('hidden')) { 
+    const f = document.activeElement, typing = f?.tagName === 'SELECT' || (f?.tagName === 'INPUT' && !['checkbox', 'range'].includes(f.type));
+    if (typing) return;
+    if (e.key === 'Escape') return lights.close();
+    if ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase())) { e.preventDefault(); return e.shiftKey || e.key.toLowerCase() === 'y' ? redo() : undo(); }
+    if (f?.type !== 'range' && lights.key(e)) e.preventDefault();
+    return;
+  }
   if (!$('#camSheet').classList.contains('hidden')) { if (e.key === 'Escape') camcal.close(); return; }
   if (!$('#onboarding').classList.contains('hidden')) {
     if (e.key === 'Escape') closeOnboarding(false);

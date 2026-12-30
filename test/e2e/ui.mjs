@@ -91,6 +91,41 @@ const n = (k) => ev((x) => ({ projectors: window.__app.S.project.projectors.leng
   check((await n('items')) === 0, 'Hinzufügen der Videos nicht rückgängig');
 }
 
+// 4b. Leuchten und Ton: rückgängig, Pfeile und Entf im Leuchten-Fenster
+{
+  const L = () => ev(() => { const l = window.__app.S.project.lights; return { n: l.fixtures.length, x: l.fixtures[0]?.line?.x1, master: window.__app.S.project.audio.master }; });
+  await ev(() => window.__app.goMode('output'));
+  await win.click('[data-out=light]');
+  await win.click('#btnLights');
+  await win.click('#btnLxAdd');
+  await win.click('#lxList .lx-row >> nth=0');
+  const a = await L();
+  check(a.n === 6, `Leuchten nicht hinzugefügt (${a.n})`);
+  await win.keyboard.press('ArrowRight');
+  await win.keyboard.press('Shift+ArrowRight');
+  check((await L()).x > a.x, 'Pfeile verschieben die Leuchte nicht');
+  await win.keyboard.press(`${mod}+z`);
+  check(Math.abs((await L()).x - a.x) < 1e-9, 'Verschieben der Leuchte nicht mit einem Schritt rückgängig');
+  await win.keyboard.press('Delete');
+  check((await L()).n === 5, 'Entf löscht die Leuchte nicht');
+  await win.click('#toast button');
+  check((await L()).n === 6 && (await win.locator('#lxList .lx-row').count()) === 6, 'Leuchte kommt nicht zurück');
+  await shot('leuchten');
+  await win.setViewportSize({ width: 1100, height: 700 });
+  await win.waitForTimeout(300);
+  await shot('leuchten-1100');
+  await win.setViewportSize({ width: 1600, height: 960 });
+  await win.keyboard.press('Escape');
+  await ev(() => window.__app.undo());
+  check((await L()).n === 0, 'Hinzufügen der Leuchten nicht rückgängig');
+  await win.click('[data-out=sound]');
+  await win.locator('#paneOutput input[type=range][min="-60"]').first().evaluate((e) => { e.value = '-20'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); });
+  check((await L()).master === -20, 'Gesamtpegel wirkt nicht');
+  await ev(() => window.__app.undo());
+  check((await L()).master === 0, 'Gesamtpegel nicht rückgängig');
+  await win.click('[data-out=image]');
+}
+
 // 5. Esc schaltet nie die Projektoren aus, Klick am Projektor verschiebt nur beim Kalibrieren
 {
   const out = await openOutputA(app, win, errors);
@@ -117,8 +152,9 @@ for (const lang of ['de', 'en']) {
   check((await win.locator('#btnPreviewBig').innerText()) === (lang === 'en' ? 'Enlarge' : 'Vergrößern'), `Knopf „Vergrößern“ nicht übersetzt (${lang})`);
   for (const [w, h] of [[1600, 960], [1100, 700]]) {
     await win.setViewportSize({ width: w, height: h });
-    for (const m of ['setup', 'calibrate', 'blend', 'output']) {
-      await ev((x) => window.__app.goMode(x), m);
+    for (const m of ['setup', 'calibrate', 'blend', 'output', 'output-sound', 'output-light', 'output-link']) {
+      await ev((x) => window.__app.goMode(x), m.split('-')[0]);
+      if (m.startsWith('output')) await win.click(`#paneOutput [data-out=${m.split('-')[1] || 'image'}]`);
       await win.waitForTimeout(350);
       const cut = await ev(() => {
         const bad = [];
