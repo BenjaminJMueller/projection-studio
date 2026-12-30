@@ -13,7 +13,7 @@
 // passen sie in der Überlappung zueinander, auch wenn die Kameralage selbst etwas ungenau ist.
 import { projectPoint, cameraCenter, pixelRay, visibleImageRect } from './solver.js';
 import { solveCamera, surfacePoint } from './autocal.js';
-import { makeWarp, withoutFix, fixOffset } from '../shared/warp.js';
+import { makeWarp, withoutFix, fixField, sampleField } from '../shared/warp.js';
 
 export const FIX_SPACING = 40; // Projektorpixel zwischen zwei Stützstellen der Korrektur
 const MAX_FIX = 40; // px: größere Abweichungen sind keine Feinarbeit mehr (erst Gesamtausgleich)
@@ -72,7 +72,7 @@ export function overlapZones(P, intersect, { margin = null } = {}) {
 }
 
 /** Bilineare Gewichte der Stelle (u, v) in Pixeln auf dem Gitter: [k00, w00, k10, w10, k01, w01, k11, w11]. */
-function bilinear(g, W, H, u, v) {
+export function bilinear(g, W, H, u, v) {
   const gx = Math.min(1, Math.max(0, u / W)) * (g.cols - 1), gy = Math.min(1, Math.max(0, v / H)) * (g.rows - 1);
   const ix = Math.min(g.cols - 2, Math.floor(gx)), iy = Math.min(g.rows - 2, Math.floor(gy));
   const tx = gx - ix, ty = gy - iy, k = iy * g.cols + ix;
@@ -83,7 +83,7 @@ function bilinear(g, W, H, u, v) {
  * Glattes Feld F (zwei Komponenten) auf dem Gitter: Σ (B F − r)² + λ Σ Nachbarn (F_a − F_b)² + μ Σ F².
  * Konjugierte Gradienten; nur Stützstellen mit zone > 0 sind frei, die anderen bleiben 0.
  */
-function fitField(g, samples, zone, lambda, mu) {
+export function fitField(g, samples, zone, lambda, mu) {
   const n = g.cols * g.rows;
   const free = new Int32Array(n).fill(-1), ids = [];
   for (let k = 0; k < n; k++) if (zone[k] > 0) { free[k] = ids.length; ids.push(k); }
@@ -130,12 +130,12 @@ function fitField(g, samples, zone, lambda, mu) {
   return F;
 }
 
-const evalField = (F, b) => {
+export const evalField = (F, b) => {
   const o = [0, 0];
   for (let q = 0; q < 8; q += 2) { o[0] += b[q + 1] * F[0][b[q]]; o[1] += b[q + 1] * F[1][b[q]]; }
   return o;
 };
-const stats = (errs) => {
+export const stats = (errs) => {
   if (!errs.length) return { rms: 0, max: 0, p95: 0 };
   const s = [...errs].sort((a, b) => a - b);
   return { rms: Math.sqrt(errs.reduce((a, e) => a + e * e, 0) / errs.length), max: s.at(-1), p95: s[Math.floor(0.95 * (s.length - 1))] };
@@ -152,7 +152,8 @@ export function overlapCorrection(o, intersect) {
   const P = o.projectors.filter((p) => p.solution).map((p) => {
     const [x0, y0, x1, y1] = visibleImageRect(p.width, p.height, p.visible || [1, 1]);
     const full = makeWarp(p.warp || null), hand = makeWarp(withoutFix(p.warp || null));
-    return { ...p, C: cameraCenter(p.solution.R, p.solution.t), rect: { x0, y0, x1, y1 }, grid: fixGridSize(p.width, p.height), full, hand };
+    const fixOnly = fixField({ fix: p.warp?.fix }); // bisherige Überlappungs-Korrektur ohne Tageskorrektur (die steckt in hand)
+    return { ...p, C: cameraCenter(p.solution.R, p.solution.t), rect: { x0, y0, x1, y1 }, grid: fixGridSize(p.width, p.height), full, hand, fixOnly };
   });
   const byId = new Map(P.map((p) => [p.id, p]));
   const zones = overlapZones(P, intersect);
@@ -194,7 +195,7 @@ export function overlapCorrection(o, intersect) {
         if (zw <= 0.02 || !sees(p, S, intersect)) continue;
         const e = p.hand.offset(q.u / p.width, q.v / p.height);
         const r = [c.u - q.u - e[0] * p.width, c.v - q.v - e[1] * p.height];
-        const f = fixOffset(p.warp, q.u / p.width, q.v / p.height);
+        const f = p.fixOnly ? sampleField(p.fixOnly, q.u / p.width, q.v / p.height) : [0, 0];
         list.push({ b, r, before: [r[0] - f[0] * p.width, r[1] - f[1] * p.height], inside: zw > 0.98 });
       }
     }
