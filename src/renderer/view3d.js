@@ -116,6 +116,13 @@ export class View3D {
     this.requestRender();
   }
 
+  /** Kein Modell (Datei fehlt): leere Ansicht statt des vorigen Modells. */
+  clearModel() {
+    if (this.mesh) this.scene.remove(this.mesh, this.edges);
+    if (this.vertices) { this.scene.remove(this.vertices); this.vertices.geometry.dispose(); }
+    this.model = this.mesh = this.edges = this.vertices = this.featurePts = null;
+    this.requestRender();
+  }
   /** Projektoren + aktive Auswahl übernehmen. */
   update(project, activeId, activePointId, pendingRepick, candidates = []) {
     this.candidates = candidates || [];
@@ -234,7 +241,8 @@ export class View3D {
     const g = this.groups.points;
     g.clear();
     const p = this.project.projectors.find((x) => x.id === this.activeId);
-    if (!p || !this.model) return;
+    // Punkte gehören zum Kalibrieren, in den anderen Schritten verdecken sie nur das Bild
+    if (!p || !this.model || this.calibrating === false) return;
     const r = this.markerSize;
     // vorgegebene Bildmitte
     if (p.centerHint?.world) {
@@ -322,7 +330,7 @@ export class View3D {
   _activeCamera() {
     if (this.viewMode === 'projector') {
       const s = this.poses?.get(this.activeId);
-      if (s) {
+      if (s && this.model) {
         applySolutionToCamera(this.projCam, s, this.model.radius / 200, this.model.radius * 20);
         return this.projCam;
       }

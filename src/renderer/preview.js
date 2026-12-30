@@ -33,6 +33,8 @@ export class Preview {
     this.model = model;
   }
 
+  clearModel() { this.scene.clear(); this.model = null; this.draw(); }
+
   _resize() {
     const r = this.c2.parentElement.getBoundingClientRect();
     this.cssW = r.width; this.cssH = r.height;
@@ -150,7 +152,7 @@ export class Preview {
     }
     // Punkte
     const errs = new Map((p.solution?.errors || []).map((e) => [e.id, e]));
-    for (const pt of p.points) {
+    for (const pt of this.extras.hidePoints ? [] : p.points) {
       if (!pt.image) continue;
       const active = pt.id === this.activePointId;
       const e = errs.get(pt.id);

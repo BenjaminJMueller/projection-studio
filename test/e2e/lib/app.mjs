@@ -97,12 +97,13 @@ export async function calibrateDemo(win) {
 
 /** Ausgabefenster (HDMI A) auf dem einzigen Bildschirm öffnen. */
 export async function openOutputA(app, win, errors) {
+  const opened = app.waitForEvent('window', { timeout: 20000 }); // vor dem Öffnen warten, sonst geht das Ereignis verloren
   await win.evaluate(async () => {
     const { S, toggleOutputs } = window.__app;
     S.project.outputs[0].displayId = S.displays[0].id;
     await toggleOutputs(true);
   });
-  const outWin = await app.waitForEvent('window', { timeout: 20000 });
+  const outWin = await opened;
   outWin.on('pageerror', (e) => errors.push(`pageerror(output): ${e.message}`));
   outWin.on('console', (m) => { if (m.type() === 'error') errors.push(`error(output): ${m.text()}`); });
   await outWin.waitForTimeout(2500);

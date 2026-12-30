@@ -807,7 +807,7 @@ export function createCamcal(h) {
     const res = W.result;
     if (!res?.ok || W.busy) return;
     const ov = res.overlap?.ok;
-    if (ov) h.pushUndo?.();
+    h.pushUndo?.();
     let n = 0, off = 0, fixed = 0;
     const done = [];
     for (const [id, r] of Object.entries(res.results)) {
@@ -858,7 +858,7 @@ export function createCamcal(h) {
     markDirty();
     close();
     refresh();
-    toast(tr(`Überlappungen: ${n} Projektoren korrigiert. Mit Strg/Cmd+Z rückgängig.`));
+    toast(tr(`Überlappungen: ${n} Projektoren korrigiert.`));
   }
 
   function apply() {
@@ -866,6 +866,7 @@ export function createCamcal(h) {
     if (W.global) return applyGlobal();
     const p = target(), res = W.result;
     if (!res?.ok) return;
+    h.pushUndo?.();
     const pts = thinCells(res.points.map((x) => ({ u: x.image[0], v: x.image[1], x: 0, y: 0, pt: x })), p.resolution[0], p.resolution[1], 400).map((c) => c.pt);
     p.autoPoints = pts.map((x) => ({ world: x.world.map((v) => +v.toFixed(5)), image: [+x.image[0].toFixed(2), +x.image[1].toFixed(2)] }));
     p.autoCal = { date: new Date().toISOString(), positions: W.sessions.length, sharp: +Math.min(...W.sessions.map((s) => s.sharp)).toFixed(2), self: true, lens: res.distortion || 0 };

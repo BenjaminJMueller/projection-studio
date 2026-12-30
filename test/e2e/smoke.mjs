@@ -586,7 +586,12 @@ await outWin.screenshot({ path: path.join(outDir, '07-ausgang-A-raster.png') });
     const undo1 = await win.evaluate(() => window.__app.undoDepth());
     if (Math.abs(x1 - (x0 + 0.1)) > 1e-6) errors.push(`error: Pfeile am Positionsfeld ${x0} → ${x1}`);
     if (!/^X/.test(focused)) errors.push(`error: Fokus nach ↓ verloren (${focused})`);
-    if (undo1 - undo0 !== 1) errors.push(`error: Pfeilschritte erzeugen ${undo1 - undo0} Rückgängig-Schritte`);
+    // „Übernehmen“ davor hat nichts geändert, sein Schritt zählt deshalb für die Pfeile mit
+    if (undo1 - undo0 > 1) errors.push(`error: Pfeilschritte erzeugen ${undo1 - undo0} Rückgängig-Schritte`);
+    await win.evaluate(() => window.__app.undo());
+    if (Math.abs((await getX()) - x0) > 1e-6) errors.push(`error: Rückgängig nach Pfeilschritten ${await getX()} statt ${x0}`);
+    await win.evaluate(() => window.__app.redo());
+    if (Math.abs((await getX()) - x1) > 1e-6) errors.push('error: Wiederholen nach Pfeilschritten');
   }
   await win.waitForTimeout(800);
   await win.screenshot({ path: path.join(outDir, '02f-standort.png') });
@@ -717,6 +722,7 @@ console.log('Video läuft:', { t1: +t1.toFixed(2), t2: +t2.toFixed(2) });
 {
   const ok = await win.waitForFunction(() => /H\.264 · 1280 × 720/.test(document.querySelector('#playlist .pl-row .sub')?.textContent || ''), null, { timeout: 10000 }).then(() => true, () => false);
   if (!ok) errors.push('error: Codec fehlt in der Playlist');
+  await win.click('#paneOutput summary:has-text("Bildrate und Synchronisierung")'); // seltenere Einstellungen sind eingeklappt
   await win.click('#swMediaHud');
   await win.waitForFunction(() => { const h = document.getElementById('mediaHud'); return !h.hidden && /H\.264 High/.test(h.textContent) && /Ausgang A: \d+ fps/.test(h.textContent); }, null, { timeout: 8000 })
     .catch(async () => errors.push(`error: Medien-Infos fehlen: ${await win.evaluate(() => document.getElementById('mediaHud').textContent)}`));
