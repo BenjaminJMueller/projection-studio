@@ -17,6 +17,7 @@ import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediain
 import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
+import { createPower } from './power.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
 import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, LISTED_SOURCES, SAMPLE_RATES, BUFFER_SIZES, speakerAt, resolveRoute } from './audio.js';
@@ -84,7 +85,7 @@ const active = () => S.project.projectors.find((p) => p.id === S.activeId);
 const activePoint = () => active()?.points.find((x) => x.id === S.activePointId);
 
 // Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
-const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution'];
+const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution', 'address'];
 // Einstellungen des Projekts, die ein Rückgängig-Schritt zurückholt. An/aus (Ton, Licht, Live senden) und Gerätewahl
 // gehören nicht dazu: Rückgängig soll nichts am laufenden Betrieb schalten.
 const UNDO_PARTS = {
@@ -1881,6 +1882,7 @@ function renderOutput() {
   else if (tab === 'sound') put('#paneOutput', tabs, gtitle('Ton', infoBtn('Ton der Videos, bis zu 32 Kanäle.')), audioGroup());
   else if (tab === 'light') put('#paneOutput', tabs, ...lights.pane());
   else put('#paneOutput', tabs,
+    ...power.pane(),
     gtitle('TouchDesigner', infoBtn('„Live senden“ schickt Änderungen per OSC. In TouchDesigner einen OSC In DAT mit osc_callbacks.py aus dem Export anlegen.')),
     group(
       r('Live senden', switchCtl(td.live, (on) => { td.live = on; markDirty(); if (on) sendAllLive(); refresh(); }), { sub: td.live ? S.liveStatus || 'Bereit' : null }),
@@ -2335,6 +2337,7 @@ function audioGroup() {
 
 // Licht per DMX passend zum Bild (lights.js)
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more, pushUndo, undoToast });
+const power = createPower({ el, ic, icon, api, S, displayName, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, input, more, pushUndo });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn, pushUndo });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, solveNow, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
