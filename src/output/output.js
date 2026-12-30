@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial, makeOverlapCheckMaterial } from '../shared/scene.js';
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas, maskActive } from '../shared/masks.js';
-import { clockAt, playlistOf } from '../shared/playback.js';
+import { blackLevel, clockAt, fadeOf, playlistOf } from '../shared/playback.js';
 import { isPattern } from '../shared/patterns.js';
 import { PatternGPU } from '../shared/patterngpu.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
@@ -35,7 +35,7 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 maskCanvas.style.display = 'none';
 const ov = ovCanvas.getContext('2d');
 
-const st = { thumbs: false, thumbsBig: false, pattern: null, project: null, dark: new Set(), activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
+const st = { thumbs: false, thumbsBig: false, pattern: null, project: null, dark: new Set(), black: null, activeId: null, activePointId: null, modelPath: null, model: null, mouse: null, play: null, warpEdit: false, markers: true, activeHandle: null, activePin: null };
 
 // ---------------- GPU-Zusammensetzung pro Projektor: 3D-Bild -> Feinkorrektur -> Maske
 const rts = new Map(); // projectorId -> WebGLRenderTarget
@@ -49,7 +49,7 @@ const compMat = new THREE.ShaderMaterial({
   uniforms: {
     tScene: { value: null }, tMask: { value: null }, uMaskOn: { value: 0 }, tBlend: { value: null }, uBlendOn: { value: 0 },
     tWarp: { value: null }, uWarpOn: { value: 0 },
-    tBlack: { value: null }, uBlackOn: { value: 0 }, uGamma: { value: 2.2 },
+    tBlack: { value: null }, uBlackOn: { value: 0 }, uGamma: { value: 2.2 }, uLevel: { value: 1 },
   },
   vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: `precision highp float;
@@ -65,6 +65,7 @@ uniform int uWarpOn;
 uniform sampler2D tBlack; // Schwarzwert-Ausgleich: Anhebung als Anteil von Weiß (linear)
 uniform int uBlackOn;
 uniform float uGamma;
+uniform float uLevel; // Gesamthelligkeit und Schwarz
 void main() {
   vec2 q = vec2(vUv.x, 1.0 - vUv.y);
   vec2 p = uWarpOn == 1 ? q + texture(tWarp, q).rg : q;
@@ -74,7 +75,7 @@ void main() {
   float m = 1.0;
   if (uMaskOn == 1) m *= texture(tMask, s).r;
   if (uBlendOn == 1) m *= texture(tBlend, s).r;
-  c.rgb *= m;
+  c.rgb *= m * uLevel;
   float lift = uBlackOn == 1 ? texture(tBlack, s).r : 0.0;
   // Schwarz anheben, Weiß bleibt Weiß. Gerechnet in Licht (linear), nicht in Signalwerten.
   if (lift > 0.0) c.rgb = pow(lift + (1.0 - lift) * pow(max(c.rgb, 0.0), vec3(uGamma)), vec3(1.0 / uGamma));
@@ -165,6 +166,17 @@ const mats = {
   overlap: makeOverlapCheckMaterial(), // Prüfbild Überlappung: Raster in Projektorfarbe, ohne Überblendung
   video: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
   still: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }), // Standbild als Testbild
+  // Übergang: zwei Bilder mit ihren Anteilen. Nur während des Übergangs in Gebrauch.
+  mix: new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, side: THREE.DoubleSide,
+    uniforms: { tA: { value: null }, tB: { value: null }, uA: { value: new THREE.Matrix3() }, uB: { value: new THREE.Matrix3() }, uW: { value: new THREE.Vector2(1, 0) } },
+    vertexShader: `uniform mat3 uA; uniform mat3 uB; out vec2 vA; out vec2 vB;
+void main() { vA = (uA * vec3(uv, 1.0)).xy; vB = (uB * vec3(uv, 1.0)).xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `precision highp float;
+in vec2 vA; in vec2 vB; out vec4 outColor;
+uniform sampler2D tA; uniform sampler2D tB; uniform vec2 uW;
+void main() { outColor = vec4(texture(tA, vA).rgb * uW.x + texture(tB, vB).rgb * uW.y, 1.0); }`,
+  }),
 };
 
 // ---------------- Standbilder: im Hintergrund gezeichnet bzw. dekodiert, dann einmal auf die GPU geladen (schon
@@ -197,7 +209,8 @@ const player = new PlaylistPlayer(() => {
   tex.colorSpace = THREE.NoColorSpace;
   textures.set(v, tex);
   v.addEventListener('loadedmetadata', () => { syncVideo(); draw(); });
-  v.addEventListener('seeked', () => { if (v === video) draw(false); });
+  v.addEventListener('seeked', () => { tex.needsUpdate = true; if (v === video || mixing) draw(false); });
+  v.addEventListener('loadeddata', () => { tex.needsUpdate = true; if (mixing) draw(false); });
   v.requestVideoFrameCallback(function cb(now, meta) {
     if (v === video && !player.still) {
       const pb = st.project?.playback;
@@ -218,22 +231,18 @@ function currentEntry() {
   if (st.project?.view.outputMode !== 'video' || !st.play) return null;
   const items = playlistOf(st.project.playback);
   if (!items.length) return null;
-  const c = clockAt(items, st.play, Date.now() - outputDelay());
+  const c = clockAt(items, st.play, Date.now() - outputDelay(), fadeOf(st.project.playback));
   return { ...c, item: items[c.index] };
 }
-/** Bild eines Eintrags als Textur: gerechnetes Muster, Standbild (sobald geladen) oder das laufende Video. */
-function textureOf({ item, local, looping }) {
-  return isPattern(item) ? patterns.texture(item, local, looping) : (item.kind === 'image' && player.still?.tex) || textures.get(video);
-}
-/** Textur des aktuellen Eintrags auf das Modell legen. Vor dem Zeichnen der Projektoren, einmal je Bild. */
-function updateContent() {
-  const e = currentEntry();
-  const tex = e ? textureOf(e) : textures.get(video);
-  if (mats.video.map !== tex) { mats.video.map = tex; mats.video.needsUpdate = true; }
+/** Bild eines Eintrags als Textur: gerechnetes Muster, Standbild oder Video. slot: 0 oder 1, im Übergang sind zwei zu sehen. */
+function textureOf({ item, local, looping, el, still }, slot = 0) {
+  return isPattern(item) ? patterns.texture(item, local, looping, slot) : still?.tex || textures.get(el || video);
 }
 // Muster haben keine Videobilder als Takt: solange eines läuft, zeichnet diese Schleife (höchstens 60 Bilder/s)
 let patternRaf = 0, lastPatternDraw = 0;
-const patternRunning = () => !!st.play?.playing && !st.pattern && isPattern(currentEntry()?.item);
+const patternRunning = () => !!st.play?.playing && !st.pattern && hasPattern(currentEntry());
+/** Ist gerade ein Muster zu sehen, auch als ausgehender Teil eines Übergangs? */
+const hasPattern = (e) => !!e && (isPattern(e.item) || (!!e.from && isPattern(playlistOf(st.project.playback)[e.from.index])));
 function patternLoop(now) {
   patternRaf = 0;
   if (!patternRunning()) return syncVideo(); // gleich weiter mit dem nächsten Eintrag
@@ -246,12 +255,11 @@ function patternLoop(now) {
 function syncVideo() {
   if (st.project?.view.outputMode !== 'video') return player.stop();
   player.sync(st.project.playback, st.play, 0, outputDelay());
-  // Standbild: pünktlich weiter, nicht erst beim nächsten Abgleich (Videos melden ihr Ende über die Bilder)
-  clearTimeout(stillTimer);
-  if (player.left != null && player.left < 0.3) stillTimer = setTimeout(syncVideo, player.left * 1000 + 1);
-  if (!patternRaf && patternRunning()) { patternRaf = requestAnimationFrame(patternLoop); draw(false); }
 }
-let stillTimer = 0;
+player.onMix = (loc) => {
+  if (loc.from && !mixing) draw(false);
+  if (!patternRaf && patternRunning()) { patternRaf = requestAnimationFrame(patternLoop); draw(false); }
+};
 /** Verzögerung dieses Ausgangs in ms (Präzise Synchronisierung). */
 function outputDelay() {
   const pb = st.project?.playback;
@@ -284,10 +292,40 @@ function planarGeometry() {
   return (planarGeom = g);
 }
 /** Video drehen (Wiedergabe → Drehen, im Uhrzeigersinn): nur die Texturmatrix, kostet nichts. */
-function rotateVideo(t = mats.video.map) {
+function rotateVideo(t) {
   const r = -(((Number(st.project.playback?.rotate) || 0) % 360) * Math.PI) / 180;
   if (t && t.rotation !== r) { t.center.set(0.5, 0.5); t.rotation = r; }
 }
+let mixing = false; // läuft gerade ein Übergang?
+/** Material für den Videoinhalt: ein Bild, im Übergang zwei Texturen mit ihren Anteilen. */
+function videoMaterial() {
+  const layers = player.layers(st.project.playback, st.play, outputDelay());
+  mixing = player.mixing;
+  const tex = layers.map(textureOf);
+  tex.forEach(rotateVideo);
+  if (!mixing) {
+    if (mats.video.map !== tex[0]) { mats.video.map = tex[0]; mats.video.needsUpdate = true; }
+    return mats.video;
+  }
+  const u = mats.mix.uniforms, b = layers.length > 1 ? 1 : 0;
+  for (const t of tex) t.updateMatrix();
+  u.tA.value = tex[0]; u.uA.value.copy(tex[0].matrix);
+  u.tB.value = tex[b]; u.uB.value.copy(tex[b].matrix);
+  u.uW.value.set(layers[0].w, b ? layers[1].w : 0);
+  return mats.mix;
+}
+// Während Übergang und Abblende auch zwischen den Videobildern zeichnen (höchstens 30 × je Sekunde), sonst nur bei Änderungen.
+let fadeRaf = 0;
+const blackMoving = () => !!st.black && Date.now() - st.black.at < st.black.dur * 1000 && Date.now() >= st.black.at - 1000;
+const fading = () => blackMoving() || (mixing && !!st.play?.playing && st.project?.view.outputMode === 'video');
+function fadeLoop() {
+  fadeRaf = 0;
+  if (!fading()) return draw(false); // Endzustand
+  const gap = Math.max(33, 1000 / (st.project?.playback?.fps || 60), 2 * (thumb.frameMs || 0)) - 4; // schwacher Rechner: seltener
+  if (performance.now() - thumb.prevDraw >= gap) draw(false);
+  fadeRaf = requestAnimationFrame(fadeLoop);
+}
+function keepFading() { if (!fadeRaf && fading()) fadeRaf = requestAnimationFrame(fadeLoop); }
 const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff });
 
 function resize() {
@@ -420,6 +458,7 @@ function drawNow(full = true) {
   thumb.prevDraw = t0;
   reportPerf();
   thumbAfterDraw();
+  keepFading();
 }
 
 // ---------------- Kleine Vorschau fürs Hauptfenster („Ausgänge live“)
@@ -472,6 +511,7 @@ function sendThumb() {
   renderer.clear();
   for (const c of comps) {
     u.tScene.value = c.tex;
+    u.uLevel.value = c.level;
     u.uMaskOn.value = c.mask ? 1 : 0; if (c.mask) u.tMask.value = c.mask;
     u.uBlendOn.value = c.blend ? 1 : 0; if (c.blend) u.tBlend.value = c.blend;
     u.uWarpOn.value = c.warp ? 1 : 0; if (c.warp) u.tWarp.value = c.warp;
@@ -490,7 +530,9 @@ function sendThumb() {
     if (o.width !== TW || o.height !== TH) { o.width = TW; o.height = TH; }
     const og = o.getContext('2d');
     og.clearRect(0, 0, TW, TH);
+    og.globalAlpha = Number(ovCanvas.style.opacity || 1);
     og.drawImage(ovCanvas, 0, 0, TW, TH);
+    og.globalAlpha = 1;
   }
   const buf = new Uint8Array(TW * TH * 4);
   thumb.reading = true;
@@ -532,6 +574,9 @@ function drawFrame(full = true) {
     ovInk = false;
   }
   if (!st.project) return;
+  // „Schwarz“ dunkelt alles ab, auch Testbilder und Markierungen; nur die Messmuster der Kamera nicht
+  const dim = st.pattern ? 1 : blackLevel(st.black);
+  if (ovCanvas.style.opacity !== String(dim)) ovCanvas.style.opacity = String(dim);
   if (st.pattern) { if (full) drawPattern(Wc, Hc); return; }
   const mode = st.project.view.outputMode;
   const showMask = st.project.view.showMask;
@@ -542,8 +587,10 @@ function drawFrame(full = true) {
     still = stills.get(STILL_PREFIX + st.project.view.still);
     if (still && mats.still.map !== still.tex) { mats.still.map = still.tex; mats.still.needsUpdate = true; }
   }
+  const level = dim * (mode === 'video' ? Math.min(1, Math.max(0, st.project.playback?.master ?? 1)) : 1);
+  const videoMat = mode === 'video' ? videoMaterial() : null;
+  if (mode !== 'video') mixing = false;
   const dpr = renderer.getPixelRatio();
-  if (mode === 'video') updateContent();
   for (const { p, rect } of myProjectors()) {
     const x = rect.x * Wc, y = rect.y * Hc, w = rect.w * Wc, h = rect.h * Hc;
     const active = p.id === st.activeId;
@@ -554,9 +601,8 @@ function drawFrame(full = true) {
       applySolutionToCamera(cam, p.solution, st.model.radius / 200, st.model.radius * 20);
       const rt = rtFor(p.id, w, h);
       mesh.geometry = (mode === 'video' || mode === 'still') && st.project.playback?.mapping !== 'uv' ? planarGeometry() : st.model.geometry;
-      if (mode === 'video') rotateVideo();
       if (still) rotateVideo(still.tex);
-      const content = mode === 'video' ? mats.video : still ? mats.still : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mode === 'overlap' ? mats.overlap : mats.black;
+      const content = mode === 'video' ? videoMat : still ? mats.still : mode === 'white' ? mats.white : mode === 'grid' ? (mats.grid ||= new THREE.MeshBasicMaterial({ map: (gridTex ||= makeUvGridTexture()), side: THREE.DoubleSide })) : mode === 'overlap' ? mats.overlap : mats.black;
       if (mode === 'overlap') { mats.overlap.uniforms.uColor.value.set(p.color || '#ffffff'); mats.overlap.uniforms.uSpacing.value = st.model.radius / 40; }
       // Wände ausblenden: senkrechte Flächen schwarz zeichnen (sie verdecken weiter, was dahinter liegt)
       mesh.material = wallMaterial(content, mats.black, st.model, st.project.view.hideWalls);
@@ -571,6 +617,7 @@ function drawFrame(full = true) {
       // 2) Feinkorrektur und Maske auf der GPU, in den Quadranten (GL: Ursprung unten links, CSS-Pixel)
       const u = compMat.uniforms;
       u.tScene.value = rt.texture;
+      u.uLevel.value = level;
       // Prüfbild Überlappung: beide Bilder voll, sonst wäre der Versatz in der Überblendung kaum zu sehen
       const masks = showMask && mode !== 'overlap';
       const bt = masks ? blendFor(p) : null;
@@ -590,7 +637,7 @@ function drawFrame(full = true) {
       renderer.setScissorTest(true);
       renderer.render(compScene, compCam);
       renderer.setScissorTest(false);
-      comps.push({ tex: rt.texture, mask: custom, blend: bt, warp: u.uWarpOn.value ? u.tWarp.value : null, black, rect });
+      comps.push({ tex: rt.texture, mask: custom, blend: bt, warp: u.uWarpOn.value ? u.tWarp.value : null, black, level, rect });
     }
     if (!full) continue;
     // Overlay: Rahmen, Kennung, Punkte. Bei der Videowiedergabe nur beim Kalibrieren und in der Feinkorrektur.
@@ -788,6 +835,7 @@ api.onStateUpdate(async (msg) => {
     st.dark = new Set(msg.dark || []);
     st.activePointId = msg.activePointId;
     st.play = msg.play || null;
+    st.black = msg.black || null;
     st.warpEdit = !!msg.warpEdit;
     st.markers = msg.markers ?? true;
     st.activeHandle = msg.activeHandle ?? null;
@@ -812,6 +860,6 @@ api.onStateUpdate(async (msg) => {
   }
 });
 
-window.__out = { get video() { return video; }, player, stills, patterns, currentEntry, st, thumb, thumbGap };
+window.__out = { get video() { return video; }, player, stills, patterns, currentEntry, st, thumb, thumbGap, comps, get mixing() { return mixing; } };
 resize();
 api.sendOutputEvent({ type: 'ready', outputId });

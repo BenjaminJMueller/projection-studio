@@ -20,6 +20,7 @@ Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter
 - Gesamtausgleich: mehrere Projektoren gleichzeitig messen, Überlappungen mitmessen.
 - Verzeichnung von Kamera und Projektor-Objektiv wird mitgerechnet. *Kontrollfehler* zeigt, wie gut die Lösung im Raum passt.
 - Überlappungen mit der Kamera nachmessen, Projektoren vorab planen.
+- *Tagesabgleich*: gleicht mit der Kamera aus, was seit der Kalibrierung verrutscht ist. Einmal Referenz aufnehmen, danach täglich abgleichen.
 
 **Überblenden**
 
@@ -29,6 +30,7 @@ Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter
 **Ausgabe**
 
 - Standbilder: über 60 mitgelieferte Prüfbilder, Farbflächen und Motive, eigene Bilder (PNG, JPG, WebP, AVIF, BMP) in der Playlist mit einstellbarer Standzeit.
+- Übergänge zwischen Videos, Bildern und Mustern (ineinander oder über Schwarz, auch beim Ton), Gesamthelligkeit und *Schwarz* für alle Projektoren (Taste 0).
 - Generative Muster in der Playlist: 12 mitgelieferte mit Farben und Reglern, dazu eigene Shader (ISF und Shadertoy).
 - Zeitleiste, Endlosschleife je Video, Anzeige von Codec und Hardware-Dekodierung, Ton bis 32 Kanäle.
 - Projektoren über Netzwerk ein-, aus- und dunkel schalten (PJLink), mit Zustand und Lampenstunden.

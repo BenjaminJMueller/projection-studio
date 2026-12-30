@@ -102,6 +102,7 @@ export function rewriteState(msg, local, offset) {
     out.project = { ...msg.project, playback: { ...pb, items } };
   }
   if (msg.play && msg.play.startedAt != null) out.play = { ...msg.play, startedAt: msg.play.startedAt - offset };
+  if (msg.black) out.black = { ...msg.black, at: msg.black.at - offset };
   return out;
 }
 

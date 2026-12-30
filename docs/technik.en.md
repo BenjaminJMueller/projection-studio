@@ -35,6 +35,12 @@ A pattern is a shader that the graphics card computes once per frame into a squa
 
 Custom shaders: ISF with the controls `float`, `bool`, `long`, `color` and `point2D`, or Shadertoy code with `mainImage` (`iTime`, `iResolution`, `iFrame`; `iMouse` is always 0). Before a shader is added it is compiled as a test, and errors are reported with their line number.
 
+### Transitions, brightness, black
+
+During a transition two playlist entries overlap on the shared clock: the next one starts earlier by the fade time, and both videos keep running. The duration is limited to half the length of the shorter video. Each output derives the progress from the clock, so all outputs and computers stay in step. Mixing happens on the graphics card before the image is mapped onto the model, proportionally in signal values (*Crossfade*) or one after the other (*Through black*). If the new video is not loaded yet, the old one stays and the fade runs in the remaining time. With *Crossfade* the sound fades at constant power. A single video, an endless loop and two entries with the same file continue without a transition.
+
+*Brightness* and *Black* are a factor on the signal values after blending and masks, so the overlaps stay even. Black level compensation comes afterwards and stays active on black. *Brightness* applies to playback only, *Black* to test images as well, but not to the camera's measuring patterns. The lights follow both.
+
 ## Precise sync
 
 Each output measures for every video frame when it actually reaches the screen and corrects from that instead of estimating. Measured in the test VM (`test/e2e/sync-measure.mjs`): the offset to the clock varies between about 7 and 24 ms without, and stays within about 2 ms with; not yet measured on real hardware.
@@ -68,6 +74,14 @@ Every additional camera position solves all positions together again, and that m
 Under *Camera* → *Global adjustment* → *Adjust all …*, all calibrated projectors are improved at once. Rough solutions by hand are enough to start. At each camera position, the assistant first finds out which projectors the camera can see and then measures only those. Ideally the camera sees parts of several projectors and their overlaps. Then all projectors and all positions are solved together. Overlaps then fit each other exactly, and errors no longer carry over from one projector to the next. The result shows, per projector, the error, how far the image moved and how much of it was measured. Hand-set points that do not fit the solution are deselected on *Apply*. In the simulation with four projectors, 5 rough points each (15 to 32 px error) and four positions, the error afterwards was about 1 px for all of them.
 
 In the window, *Measurement* selects whether the projectors are measured *One by one* or *Simultaneously*. With *Simultaneously* the camera can point anywhere: a short pass (white once per projector) finds out which projectors it sees and where. Projectors whose images do not touch in the camera image then show their stripe patterns together, overlapping ones take turns, and projectors the camera cannot see stay dark. Each camera pixel is only attributed to the projector whose area it lies in, so the measured points are the same as when measuring one by one. In the simulation with four projectors in view it took 272 instead of 408 patterns. *Measure overlaps too* uses the same captures to also re-measure the overlaps after the adjustment (see fine correction); on *Apply* the result goes into the fine correction. Both settings apply to the computer; without a choice of your own, measurement is one by one and without overlaps, as before. Choosing *Simultaneously* also turns on *Measure overlaps too*, as long as you have not set that switch yourself.
+
+### Daily alignment
+
+Daily alignment compares two measurements instead of solving again. For each camera position the reference stores the camera's pose at the model and, for up to 600 spots per projector, which projector pixel (a0) lands where in the camera image. The alignment measures the same again and finds the pixel that hits each of these spots today (a1). The content of a0 has to move to a1, so the offset a1 − a0 is the correction. Deviations between room and model, calibration remainders and corrections by hand are part of both measurements and cancel out.
+
+The camera may stand slightly differently. Its new pose is found robustly so that as many projectors as possible have stayed in place, with a weak assumption that it is near the old position. If the old pose fits almost as well, the camera counts as unmoved. The app finds out by itself which reference position belongs to a measurement. If all projectors have moved, it cannot be separated which part of it was the camera: the images then fit each other, but the overall picture may drift by a few pixels.
+
+For each projector a smooth model with eight values is fitted first (shift, rotation, size, keystone), the rest as a soft field (control points every 120 projector pixels). This way the correction also holds where the camera does not look; at least 10 % of the projector image must be measured for this. More than about 100 px no longer counts as a daily change. In the simulation (four projectors deviating from the model): a projector shifted by 8 to 9 px was within 0.3 px afterwards, even with the camera 7 cm off. With four shifted projectors and a camera moved by 12 cm, the offset in the overlaps dropped from 6.7 to 0.5 px, while the overall picture stayed shifted by 2 to 3 px.
 
 ### Phone as camera
 

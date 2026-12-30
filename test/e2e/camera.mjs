@@ -1,13 +1,13 @@
 // Kamera-Kalibrierung mit simulierter Kamera: ein Projektor an mehreren Standorten (Teil „einzeln“),
-// Gesamtausgleich P1–P4, Überlappungen nachmessen und „Gleichzeitig“ (Teil „gesamt“). Eigenes Skript, damit
+// Gesamtausgleich P1–P4, Überlappungen nachmessen und „Gleichzeitig“ (Teil „gesamt“), Tagesabgleich (Teil „tag“). Eigenes Skript, damit
 // es in der CI neben smoke.mjs auf eigenen Rechnern läuft; die Messungen brauchen den größten Teil der Zeit.
-// Aufruf: xvfb-run -a node test/e2e/camera.mjs [ausgabeordner] [einzeln|gesamt]  (ohne Teil: beide)
+// Aufruf: xvfb-run -a node test/e2e/camera.mjs [ausgabeordner] [einzeln|gesamt|tag]  (ohne Teil: alle)
 import path from 'node:path';
 import fs from 'node:fs';
 import { root, launchApp, skipOnboarding, calibrateDemo, openOutputA, finish } from './lib/app.mjs';
 const outDir = process.argv[2] || path.join(root, 'test-output');
 const part = process.argv[3] || 'alle';
-if (!['alle', 'einzeln', 'gesamt'].includes(part)) throw new Error('Teil unbekannt: ' + part);
+if (!['alle', 'einzeln', 'gesamt', 'tag'].includes(part)) throw new Error('Teil unbekannt: ' + part);
 fs.mkdirSync(outDir, { recursive: true });
 
 const { app, win, errors } = await launchApp();
@@ -22,7 +22,7 @@ const solverIdle = async () => {
   await win.waitForTimeout(300);
 };
 
-if (part !== 'gesamt') {
+if (part === 'alle' || part === 'einzeln') {
   // Kamera-Kalibrierung mit simulierter Kamera
   await win.click('#modes button[data-mode=calibrate]');
   // Kamera, die beim Feststellen der Belichtung nicht mehr antwortet (so unter macOS gesehen):
@@ -180,7 +180,7 @@ if (part !== 'gesamt') {
   if (!(self2 < 3 && self3 < 3 && self2 < rough3 / 3 && selfInfo.points > 30 && selfInfo.mirror === selfInfo.truthMirror)) errors.push(`error: Kamera-Kalibrierung grob ${rough3} → ${self1} → ${self2} → ${self3} ` + JSON.stringify(selfInfo));
 }
 
-if (part !== 'einzeln') {
+if (part === 'alle' || part === 'gesamt') {
   await win.click('#modes button[data-mode=calibrate]');
   // Gesamtausgleich: P1–P4 nur grob (4 Punkte ±25 px, keine Kamera-Punkte), Kamera an 4 Standorten
   await win.evaluate(async (simUrl) => {
@@ -419,6 +419,81 @@ if (part !== 'einzeln') {
     if (always.skipped?.length !== 1 || /P2/.test(always.views) || !always.views || !always.ok || !/ausgelassen|left out/.test(always.tip)) errors.push('error: Schnell messen „Immer“ ' + JSON.stringify(always));
     await win.evaluate(() => { window.__app.camcal.close(); localStorage.removeItem('kalib.fastMeasure'); });
   }
+}
+
+if (part === 'alle' || part === 'tag') {
+  // Tagesabgleich: Referenz aufnehmen, P2 verrutscht über Nacht, die Kamera steht nicht genau am alten Platz.
+  // Danach muss der Inhalt von P2 wieder an seiner Stelle liegen, Lösungen und Feinkorrektur bleiben unverändert.
+  await win.click('#modes button[data-mode=calibrate]');
+  const place = (shift, offset, fast) => win.evaluate(async ([simUrl, shift, offset, fast]) => {
+    const { makeSimSource, withLatency } = await import(simUrl);
+    const { rodrigues, matMul } = await import('../core/linalg.js');
+    const { S, camcal } = window.__app;
+    const ps = S.project.projectors.slice(0, 4);
+    window.__dayTruth ||= Object.fromEntries(ps.map((p) => [p.id, JSON.parse(JSON.stringify(p.solution))]));
+    const now = { ...window.__dayTruth };
+    if (shift) { const t = now.P2, D = rodrigues([0.005, -0.004, 0.003]); now.P2 = { ...t, R: matMul(D, t.R), t: D.map((r) => r[0] * t.t[0] + r[1] * t.t[1] + r[2] * t.t[2]) }; }
+    window.__dayNow = now;
+    const src = makeSimSource(S.model, Object.fromEntries(ps.map((p) => [p.id, { solution: now[p.id], resolution: p.resolution }])), { w: 560, h: 315, hfov: 95, offset });
+    src.aimAtPoint([2, 1.8, -1.8]);
+    camcal.useSource(fast ? withLatency(src) : src);
+  }, [new URL('./simCamera.js', import.meta.url).href, shift, offset, fast]);
+  /** Abstand zwischen heutigem Pixel und dem, auf das die Tageskorrektur den alten Inhalt legt (px). */
+  const dayError = (id) => win.evaluate(async (id) => {
+    const { projectPoint } = await import('../core/solver.js');
+    const { makeWarp } = await import('../shared/warp.js');
+    const p = window.__app.S.project.projectors.find((x) => x.id === id), pos = window.__app.S.model.geometry.attributes.position.array, w = makeWarp(p.warp);
+    let se = 0, n = 0;
+    for (let i = 0; i < pos.length; i += 3 * 29) {
+      const X = [pos[i], pos[i + 1], pos[i + 2]], a = projectPoint(window.__dayTruth[id], X), b = projectPoint(window.__dayNow[id], X);
+      if (a.z <= 0 || a.u < 60 || a.v < 60 || a.u > 1860 || a.v > 1020) continue;
+      const [u, v] = w.forward(a.u / 1920, a.v / 1080);
+      se += (u * 1920 - b.u) ** 2 + (v * 1080 - b.v) ** 2; n++;
+    }
+    return Math.sqrt(se / n);
+  }, id);
+  const run = async (button) => {
+    await win.click(button);
+    await win.waitForSelector('#camSheet:not(.hidden) #btnCamMeasure:not([disabled])', { timeout: 20000 });
+    await win.waitForTimeout(400);
+    await win.screenshot({ path: path.join(outDir, `20-tag-${button.slice(4)}-1.png`) });
+    await win.click('#btnCamMeasure');
+    await win.waitForSelector('#btnCamApply:not([disabled])', { timeout: 300000 });
+    await win.waitForTimeout(300);
+    await win.screenshot({ path: path.join(outDir, `20-tag-${button.slice(4)}-2.png`) });
+  };
+  const take = async () => { await win.click('#btnCamApply'); await win.waitForSelector('#camSheet.hidden', { state: 'attached' }); };
+  const solutions = () => win.evaluate(() => JSON.stringify(window.__app.S.project.projectors.map((p) => p.solution)));
+  const before = await solutions();
+  await place(false, [0.3, 4, 0.2]);
+  await run('#btnDayRef');
+  await take();
+  const ref = await win.evaluate(() => { const r = window.__app.S.project.dayRef; return { views: r?.sites[0].views.map((v) => v.id).sort().join(), image: r?.sites[0].image?.length, size: JSON.stringify(r).length }; });
+  if (ref.views !== 'P1,P2,P3,P4' || !(ref.image > 1000) || ref.size > 200000) errors.push('error: Referenz ' + JSON.stringify(ref));
+  await place(true, [0.36, 3.97, 0.23], true);
+  const was = await dayError('P2');
+  await run('#btnDay');
+  const ghost = await win.evaluate(() => window.__app.camcal.state.lastMode);
+  await take();
+  const err = Object.fromEntries(await Promise.all(['P1', 'P2', 'P3', 'P4'].map(async (id) => [id, +(await dayError(id)).toFixed(2)])));
+  console.log('Tagesabgleich:', JSON.stringify(ref), `P2 ${was.toFixed(1)} px →`, JSON.stringify(err), ghost);
+  if (!(was > 5) || !Object.values(err).every((e) => e < 1.5)) errors.push('error: Tagesabgleich ' + JSON.stringify({ was, err }));
+  if ((await solutions()) !== before) errors.push('error: Tagesabgleich hat eine Lösung verändert');
+  await win.locator('#swDay').scrollIntoViewIfNeeded();
+  await win.screenshot({ path: path.join(outDir, '20-tag-danach.png') });
+  await outWin.waitForTimeout(800);
+  await outWin.screenshot({ path: path.join(outDir, '20-tag-ausgang.png') });
+  // Ausschalten, Entfernen, Rückgängig
+  const days = () => win.evaluate(() => window.__app.S.project.projectors.filter((p) => p.warp?.day && !p.warp.day.off).length);
+  await win.click('#swDay');
+  if (await days()) errors.push('error: Tageskorrektur lässt sich nicht ausschalten');
+  await win.click('#swDay');
+  await win.click('#btnDayClear');
+  if (await win.evaluate(() => window.__app.S.project.projectors.some((p) => p.warp?.day))) errors.push('error: Tageskorrektur nicht entfernt');
+  await win.keyboard.press('ControlOrMeta+z');
+  await win.waitForTimeout(200);
+  if ((await days()) !== 4) errors.push('error: Entfernen der Tageskorrektur nicht rückgängig: ' + (await days()));
+  await solverIdle();
 }
 
 await finish(app, errors);

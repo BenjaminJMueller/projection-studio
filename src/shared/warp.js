@@ -6,6 +6,8 @@
 //  3. Überlappungs-Korrektur (fix, optional): mit der Kamera gemessenes, feines Versatzfeld (bilinear), nur in
 //     den Überlappungen und weich auslaufend. Kommt zu Gitter und Pins hinzu und ist getrennt davon
 //     ein-/ausschaltbar und entfernbar (siehe core/overlap.js).
+//  4. Tageskorrektur (day, optional): Versatzfeld über das ganze Bild, das einen seit der Referenz verrutschten
+//     Projektor ausgleicht (siehe core/daily.js). Gleicher Aufbau wie fix, wird zu ihm addiert.
 // Koordinaten: normiert, u nach rechts, v nach unten (0..1). Bildinhalt an Stelle p erscheint bei p + off(p).
 // Für die Ausgabe wird umgekehrt gesucht: zu jedem Ausgabepixel q die Quelle p mit p + off(p) = q.
 
@@ -23,14 +25,13 @@ export function isIdentity(w) {
   return t && w.offsets.every(z) && (w.pins || []).every((p) => z(p.off)) && !fixActive(w);
 }
 
-/** Überlappungs-Korrektur vorhanden und eingeschaltet? */
-export const fixActive = (w) => !!(w?.fix && !w.fix.off && w.fix.d?.some((x) => Math.abs(x) > 1e-7));
+const layerOn = (l) => !!(l && !l.off && l.d?.some((x) => Math.abs(x) > 1e-7));
 
-/** Versatz der Überlappungs-Korrektur an (u, v), bilinear. Ohne aktive Korrektur [0, 0]. */
-export function fixOffset(w, u, v, out = [0, 0]) {
-  out[0] = 0; out[1] = 0;
-  if (!fixActive(w)) return out;
-  const { cols, rows, d } = w.fix;
+/** Gemessenes Versatzfeld (Überlappungs- oder Tageskorrektur) vorhanden und eingeschaltet? */
+export const fixActive = (w) => layerOn(w?.fix) || layerOn(w?.day);
+
+/** Feld { cols, rows, d } an (u, v), bilinear. */
+export function sampleField({ cols, rows, d }, u, v, out = [0, 0]) {
   const gx = Math.min(1, Math.max(0, u)) * (cols - 1), gy = Math.min(1, Math.max(0, v)) * (rows - 1);
   const ix = Math.min(cols - 2, Math.floor(gx)), iy = Math.min(rows - 2, Math.floor(gy));
   const tx = gx - ix, ty = gy - iy;
@@ -41,7 +42,26 @@ export function fixOffset(w, u, v, out = [0, 0]) {
   return out;
 }
 
-/** Feinkorrektur ohne Überlappungs-Korrektur (Gitter und Pins, wie von Hand gesetzt). */
+/** Summe der eingeschalteten Felder fix und day auf einem Gitter, null ohne aktive Korrektur. */
+export function fixField(w) {
+  const a = layerOn(w?.fix) ? w.fix : null, b = layerOn(w?.day) ? w.day : null;
+  if (!a || !b) return a || b;
+  const { cols, rows } = a, d = new Array(2 * cols * rows), o = [0, 0];
+  for (let j = 0, k = 0; j < rows; j++) for (let i = 0; i < cols; i++, k += 2) {
+    sampleField(b, i / (cols - 1), j / (rows - 1), o);
+    d[k] = a.d[k] + o[0]; d[k + 1] = a.d[k + 1] + o[1];
+  }
+  return { cols, rows, d };
+}
+
+/** Versatz der gemessenen Korrekturen (fix und day) an (u, v). Ohne aktive Korrektur [0, 0]. */
+export function fixOffset(w, u, v, out = [0, 0]) {
+  out[0] = 0; out[1] = 0;
+  const F = fixField(w);
+  return F ? sampleField(F, u, v, out) : out;
+}
+
+/** Feinkorrektur ohne Überlappungs-Korrektur (Gitter und Pins von Hand, dazu die Tageskorrektur). */
 export function withoutFix(w) {
   if (!w?.fix) return w;
   const { fix, ...rest } = w;
@@ -181,10 +201,10 @@ export function makeWarp(w) {
     buckets.get(key).push(i);
   });
   const tmp = [0, 0], fx = [0, 0];
-  const hasFix = fixActive(w);
+  const field = fixField(w);
   const offsetInto = (u, v, out) => {
     gridOffset(w, u, v, D, out);
-    if (hasFix) { fixOffset(w, u, v, fx); out[0] += fx[0]; out[1] += fx[1]; }
+    if (field) { sampleField(field, u, v, fx); out[0] += fx[0]; out[1] += fx[1]; }
     if (!pins.length) return out;
     const cu = Math.floor((u * A) / R), cv = Math.floor(v / R);
     for (let du = -1; du <= 1; du++) for (let dv = -1; dv <= 1; dv++) {
@@ -275,6 +295,7 @@ export function resizeWarp(w, cols, rows) {
   n.pins = (w.pins || []).map((p) => ({ at: [...p.at], off: [...p.off] }));
   n.radius = w.radius ?? 0.25;
   if (w.fix) n.fix = w.fix;
+  if (w.day) n.day = w.day;
   return n;
 }
 
@@ -292,13 +313,14 @@ export const gridBase = (w, i) => [(i % w.cols) / (w.cols - 1), Math.floor(i / w
 
 const f6 = (x) => x.toFixed(6);
 
-/** GLSL der Überlappungs-Korrektur: vec2 warpFix(vec2 p), bilinear wie fixOffset(). */
+/** GLSL der gemessenen Korrekturen (Überlappungen und Tag, zusammengezählt): vec2 warpFix(vec2 p), bilinear wie fixOffset(). */
 function fixGLSL(w) {
-  if (!fixActive(w)) return 'vec2 warpFix(vec2 p) { return vec2(0.0); }';
-  const { cols, rows, d } = w.fix;
+  const F = fixField(w);
+  if (!F) return 'vec2 warpFix(vec2 p) { return vec2(0.0); }';
+  const { cols, rows, d } = F;
   const v = [];
   for (let i = 0; i < cols * rows; i++) v.push(`vec2(${f6(d[2 * i])}, ${f6(d[2 * i + 1])})`);
-  return `// Überlappungs-Korrektur (Kamera), bilinear
+  return `// Mit der Kamera gemessene Korrektur, bilinear
 const int FIX_COLS = ${cols};
 const int FIX_ROWS = ${rows};
 const vec2 WARP_FIX[${cols * rows}] = vec2[](${v.join(', ')});

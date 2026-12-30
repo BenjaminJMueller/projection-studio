@@ -592,6 +592,7 @@ function buildMenu() {
         // bewusst ohne Esc: das bricht überall nur ab, es darf nie die Projektoren ausschalten
         { label: tr('Projektoren ein- oder ausschalten'), accelerator: 'CmdOrCtrl+Shift+O', click: send('toggleOutputs') },
         { label: tr('Video abspielen oder anhalten'), click: send('togglePlay') },
+        { label: tr('Alle Projektoren schwarz/wieder an'), click: send('toggleBlack') },
       ],
     },
     {

@@ -72,7 +72,7 @@ test('clockAt: einzelnes Video der Liste in Endlosschleife', async () => {
   const items = [{ src: 'a', duration: 10 }, { src: 'b', duration: 5, loop: true }, { src: 'c', duration: 20 }];
   // von vorn gestartet: a läuft, dann b, b wiederholt sich statt c zu spielen
   const play = { playing: true, startedAt: 0, pausedAt: 0, loop: true };
-  assert.deepEqual(clockAt(items, play, 3000), { t: 3, index: 0, local: 3, start: 0, looping: false });
+  assert.partialDeepStrictEqual(clockAt(items, play, 3000), { t: 3, index: 0, local: 3, start: 0, looping: false, from: null, mix: 1 });
   assert.equal(clockAt(items, play, 12000).index, 1);
   assert.equal(clockAt(items, play, 12000).looping, true);
   let c = clockAt(items, play, 17000);
@@ -100,4 +100,79 @@ test('clockAt: einzelnes Video der Liste in Endlosschleife', async () => {
   // einzelnes Video: nur der Schalter „Schleife“ zählt
   assert.equal(clockAt([{ src: 'a', duration: 10, loop: true }], { ...play, loop: false }, 25000).t, 10);
   assert.equal(clockAt([{ src: 'a', duration: 10 }], play, 25000).t, 5);
+});
+
+import { clockAt, fadeOf, totalDuration, startOf, locate, seekState, fadeTo, keepFade, blackLevel, toggleBlack, fadeWeights } from '../src/shared/playback.js';
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
+const abc = () => [{ src: 'a', duration: 10 }, { src: 'x', error: true }, { src: 'b', duration: 6 }, { src: 'c', duration: 8 }];
+
+test('Übergang: alte Projekte schneiden hart, Dauer begrenzt', () => {
+  const old = newProject();
+  for (const k of ['transition', 'fadeS', 'master']) delete old.playback[k];
+  const pb = migrateProject(JSON.parse(JSON.stringify(old))).playback;
+  assert.equal(pb.transition, 'cut'); assert.equal(fadeOf(pb), 0); assert.equal(pb.master, 1);
+  assert.equal(fadeOf({ transition: 'fade', fadeS: 2 }), 2);
+  // höchstens die halbe Länge; gleiche Datei und Endlosschleife ohne Übergang
+  assert.equal(totalDuration([{ src: 'a', duration: 10 }, { src: 'b', duration: 2 }], 5), 11);
+  assert.equal(totalDuration([{ src: 'a', duration: 10 }, { src: 'a', duration: 10 }], 2), 20);
+  assert.equal(totalDuration([{ src: 'a', duration: 10, loop: true }, { src: 'b', duration: 10 }], 2), 20);
+});
+
+test('Übergang: Einträge überlappen sich, beide laufen weiter', () => {
+  const items = abc();
+  assert.equal(totalDuration(items, 2), 20);
+  assert.equal(totalDuration(items, 2, true), 18);
+  assert.equal(startOf(items, 2, 2), 8);
+  assert.deepEqual(locate(items, 7.9, 2), { index: 0, local: 7.9, start: 0 });
+  assert.deepEqual(locate(items, 9, 2), { index: 2, local: 1, start: 8 });
+  const play = { playing: true, startedAt: 0, pausedAt: 0, loop: true };
+  let c = clockAt(items, play, 7500, 2);
+  assert.equal(c.from, null); near(c.left, 0.5);
+  c = clockAt(items, play, 9000, 2);
+  assert.equal(c.index, 2); near(c.mix, 0.5); assert.equal(c.from.index, 0); near(c.from.local, 9);
+  assert.equal(clockAt(items, play, 10100, 2).from, null);
+  // Listenanfang: beim Start keiner, nach dem Umlauf vom letzten Video
+  assert.equal(clockAt(items, play, 500, 2).from, null);
+  c = clockAt(items, play, 18500, 2);
+  assert.equal(c.index, 0); near(c.mix, 0.25); assert.equal(c.from.index, 3); near(c.from.local, 6.5);
+  // ohne Wiederholen bleibt das letzte Bild stehen
+  c = clockAt(items, { ...play, loop: false }, 99000, 2);
+  assert.equal(c.index, 3); assert.equal(c.local, 8); assert.equal(c.from, null);
+});
+
+test('Übergang von Hand: Sprung blendet, Pause hält ihn an, Zeitleiste schneidet', () => {
+  const items = abc();
+  const play = { playing: true, startedAt: 0, pausedAt: 0, loop: true };
+  // Sprung auf den Anfang von c ohne fadeTo: kein Rest vom Ende von b
+  assert.equal(clockAt(items, seekState(play, startOf(items, 3, 2), 3000), 3100, 2).from, null);
+  let s = fadeTo(play, clockAt(items, play, 3000, 2), startOf(items, 3, 2), 3000);
+  let c = clockAt(items, s, 4000, 2);
+  assert.equal(c.index, 3); near(c.mix, 0.5); near(c.local, 1); assert.equal(c.from.index, 0); near(c.from.local, 4);
+  s = keepFade(playState(s, 'pause', 20, 4000, c.t), c);
+  c = clockAt(items, s, 90000, 2);
+  near(c.mix, 0.5); near(c.from.local, 4);
+  s = keepFade(playState(s, 'play', 20, 90000, c.t), c);
+  c = clockAt(items, s, 90500, 2);
+  near(c.mix, 0.75); near(c.from.local, 4.5);
+  assert.equal(clockAt(items, s, 91100, 2).from, null);
+  assert.equal(seekState(s, 5).from, undefined);
+});
+
+test('Übergang nach dem Listenende lässt sich anhalten', () => {
+  const items = abc();
+  const play = { playing: true, startedAt: 0, pausedAt: 0, loop: true };
+  let c = clockAt(items, play, 18500, 2);
+  const s = keepFade(playState(play, 'pause', 18, 18500, c.t), c);
+  c = clockAt(items, s, 50000, 2);
+  near(c.mix, 0.25); assert.equal(c.from.index, 3); near(c.from.local, 6.5);
+});
+
+test('Schwarz: weich ab und auf, Umkehr mitten in der Blende ohne Sprung', () => {
+  assert.equal(blackLevel(null), 1);
+  let b = toggleBlack(null, 2, 1000);
+  near(blackLevel(b, 1000), 1); near(blackLevel(b, 2000), 0.5); assert.equal(blackLevel(b, 9000), 0);
+  b = toggleBlack(b, 2, 2000);
+  assert.equal(b.on, false); near(blackLevel(b, 2000), 0.5); near(blackLevel(b, 3000), 0.75); assert.equal(blackLevel(b, 5000), 1);
+  assert.equal(blackLevel(toggleBlack(null, 0, 1000), 1000), 0);
+  assert.deepEqual(fadeWeights('black', 0.5), [0, 0]); assert.deepEqual(fadeWeights('fade', 0.25), [0.75, 0.25]);
 });

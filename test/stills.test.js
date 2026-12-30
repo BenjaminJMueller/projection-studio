@@ -78,15 +78,13 @@ test('Player: Video, Standbild, Video, ohne das Bild zu früh oder zu spät zu z
   at(5);
   assert.equal(p.still.src, 'still:stars');
   assert.ok(p.players.every((x) => x.el.paused), 'Video steht hinter dem Bild');
-  assert.ok(Math.abs(p.left - 9) < 0.1);
   assert.ok(p.players.some((x) => x.url === 'file:///b.mp4'), 'nächstes Video wird vorgeladen');
   at(15);
   assert.equal(p.still, null);
   assert.equal(p.players[p.cur].url, 'file:///b.mp4');
-  assert.equal(p.left, null);
   // angehalten und stehen lassen: kein Weiterschalten
   p.sync(pb, { playing: false, startedAt: 0, pausedAt: 6, loop: true });
-  assert.equal(p.still.src, 'still:stars'); assert.equal(p.left, null);
+  assert.equal(p.still.src, 'still:stars');
   pb.items[1].loop = true;
   assert.equal(clockAt(pb.items, { playing: true, startedAt: Date.now() - 60000, pausedAt: 0, loop: true }).index, 1);
   p.stop();

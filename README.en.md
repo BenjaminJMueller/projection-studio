@@ -106,6 +106,7 @@ Almost everything can be undone: points, camera calibration, fine correction, ma
 | 1 to 9 | Select projector |
 | ⇧⌘O or Ctrl+⇧+O | Projectors on/off |
 | B, ⇧B | Projector image off/on, show only this projector |
+| 0 | fade all projectors to black and back |
 | Space | Play or pause the video |
 | ⌘Z, ⇧⌘Z or Ctrl+Z, Ctrl+⇧+Z | Undo, redo |
 | Arrow keys (*Calibrate* only) | Move point by 1 px, with ⇧ 10 px, with Alt 0.25 px |
@@ -136,6 +137,15 @@ How measurement and computation work is described under [Calibration with a came
 With *Simultaneously*, projectors whose images do not touch show their patterns together, which saves time. *Measure overlaps too* uses the same captures for the fine correction of the overlaps.
 
 Limits: every projector needs at least 4 points set by hand, and on a flat surface (a single wall) the projector cannot be determined unambiguously this way. How far exposure and focus can be locked depends on camera and system (often limited on macOS); then darken the room.
+
+### Daily alignment
+
+Overnight, projectors or mirrors easily shift by a few pixels. *Daily alignment* (*Calibrate* → *Camera*) brings this back before opening, without calibrating again:
+
+1. Once, when everything fits after calibration and fine correction: *Capture reference …*. The camera should see as many projectors as possible (at least two). Capture more positions for the others.
+2. Every day: *Align …*. The reference image lies half transparent over the camera image, so the camera is quickly back in roughly the right place. Measure, check the result, *Apply*.
+
+The correction is a separate layer. Calibration and fine correction stay unchanged, it can be switched off and removed, and every alignment refers to the reference again. After calibrating a projector with the camera again, capture a new reference. If all projectors have shifted together, the camera cannot detect it.
 
 ### Phone as camera
 
@@ -235,9 +245,9 @@ For the live link, TouchDesigner needs an OSC In DAT on port 7000 with `osc_call
 | 3D model | OBJ only; materials and textures are ignored. The demo has about 16,000 triangles; much larger models are untested. |
 | Projector types | database of verified datasheet values (Epson EB-535W, BenQ MW632ST, Optoma GT1080HDR, Epson EB-L1050U, Panasonic PT-VMZ60), custom types from a datasheet (native resolution, throw ratio, zoom, fixed offset or lens shift), plus generic presets. Lens distortion is included when calibrating with a camera; fine correction compensates the rest. |
 | Calibration | by hand from 4 point pairs (6 well-spread points are ideal), then optionally more precisely with a camera and test patterns, see below. Possible points (corners and ridges of the model) are shown in the 3D model. Optionally set the projector's location with a tolerance and the projector's image mode (Normal/16:9, Zoom, Native). |
-| Fine correction | grid of 2 to 33 control points per direction, optional Bézier handles, up to 200 free points per projector, overlap correction measured by camera |
+| Fine correction | grid of 2 to 33 control points per direction, optional Bézier handles, up to 200 free points per projector, overlap correction and daily alignment measured by camera |
 | Masks | automatic blending with precedence for the nearer projector, painted or polygon masks, neighbour takes over hidden spots |
-| Video | playlist, play/pause with the space bar, *Loop* or *Repeat list*, single playlist videos on an endless loop (repeat symbol in the list, runs until another video is chosen), adjustable frame rate (free, 24, 25, 30, 50, 60), display of the current frame rate. Formats Chromium can play: H.264 and AAC in MP4/MOV, VP8, VP9 and AV1 in WebM/MKV. H.265/HEVC only where the system decodes it in hardware. ProRes, HAP, DXV and image sequences are not supported. A frame may hold briefly between two playlist videos. The achievable resolution depends on decoder and graphics card. The playlist shows each video's codec and a tag *HW* (decoded by the GPU) or *CPU* (software, may stutter), details in the tooltip. *Show media info* overlays codec, resolution, frame rate, data rate and decoding above the 3D view, plus frame rate and dropped frames per output. Recommended: H.264 or HEVC, 8 bit, 4:2:0, constant 30 fps. |
+| Video | playlist, play/pause with the space bar, *Loop* or *Repeat list*, single playlist videos on an endless loop (repeat symbol in the list, runs until another video is chosen), transitions between videos, images and patterns as cut, crossfade or through black with adjustable fade time (also when clicking a video, and for the sound), master brightness, *Black* for all projectors (moon symbol at the top or key 0, sound keeps running), adjustable frame rate (free, 24, 25, 30, 50, 60), display of the current frame rate. Formats Chromium can play: H.264 and AAC in MP4/MOV, VP8, VP9 and AV1 in WebM/MKV. H.265/HEVC only where the system decodes it in hardware. ProRes, HAP, DXV and image sequences are not supported. With *Cut*, a frame may hold briefly between two playlist videos. During a transition two videos are decoded at the same time. The achievable resolution depends on decoder and graphics card. The playlist shows each video's codec and a tag *HW* (decoded by the GPU) or *CPU* (software, may stutter), details in the tooltip. *Show media info* overlays codec, resolution, frame rate, data rate and decoding above the 3D view, plus frame rate and dropped frames per output. Recommended: H.264 or HEVC, 8 bit, 4:2:0, constant 30 fps. |
 | Still images | more than 60 built-in images, your own as PNG, JPG, WebP, AVIF or BMP, on the model with at most 4096 pixels per edge (larger ones are scaled down). Transparent areas turn black, animated images do not move. |
 | Patterns | 12 generative patterns as playlist items, with colours, controls, duration and resolution (1024, 2048 or 4096 pixels square). Custom shaders as an ISF file (.fs) or Shadertoy code with `mainImage`; image or audio inputs and multiple passes are not supported. |
 | Audio | the video's soundtrack on up to 32 speakers, up to 32 channels per video, automatic routing (channel 1 to speaker 1 and so on, stereo alternating L/R) or free choice, master and per-channel levels with meters, selectable audio device, sample rate and buffer size. No ASIO: WASAPI on Windows, Core Audio on macOS. |
@@ -314,7 +324,7 @@ npm run test:e2e   # click through the whole app once, screenshots go to test-ou
 npm run dist       # build an installer for the current system
 ```
 
-On Linux without a display, run the E2E test with `xvfb-run -a npm run test:e2e`. It consists of `test/e2e/smoke.mjs` (click path) and `test/e2e/camera.mjs` (camera calibration with a simulated camera, parts `einzeln` and `gesamt`), which can also be started on their own. `node test/e2e/ui.mjs` checks the controls: protection against accidental changes, undo, keyboard and cut-off texts in both languages. In CI, unit tests and the E2E parts run at the same time on separate machines.
+On Linux without a display, run the E2E test with `xvfb-run -a npm run test:e2e`. It consists of `test/e2e/smoke.mjs` (click path) and `test/e2e/camera.mjs` (camera calibration with a simulated camera, parts `einzeln`, `gesamt` and `tag`), which can also be started on their own. `node test/e2e/ui.mjs` checks the controls: protection against accidental changes, undo, keyboard and cut-off texts in both languages, `node test/e2e/fade.mjs` transitions, brightness and *Black* at the output. In CI, unit tests and the E2E parts run at the same time on separate machines.
 
 Main folders:
 
