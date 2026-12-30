@@ -28,6 +28,12 @@ For output the mapping is inverted: for every output pixel its source position, 
 
 One full-screen window per output. Each projector is rendered into its own multisampled render target and then placed into its cell in a single pass together with fine correction and mask. Video is mapped onto the model (top view or model UVs) and can be rotated in 90° steps. All windows follow a shared clock and correct small drift via playback rate, larger drift by seeking.
 
+### Generative patterns
+
+A pattern is a shader that the graphics card computes once per frame into a square texture. That texture then lies on the model like a video image, with the same mapping, rotation, blending and fine correction. The image depends only on the shared clock, not on the previous frame, so all outputs and computers show the same thing without any syncing. In a loop, the last 2 seconds (at most a quarter of the duration) are mixed with the start to avoid a jump. Drawing follows the frame rate setting, otherwise at most 60 frames per second. The source of custom shaders is stored in the project file, nothing has to be copied to output computers. For DMX lights, the main window computes the same pattern at a small size (320 × 320).
+
+Custom shaders: ISF with the controls `float`, `bool`, `long`, `color` and `point2D`, or Shadertoy code with `mainImage` (`iTime`, `iResolution`, `iFrame`; `iMouse` is always 0). Before a shader is added it is compiled as a test, and errors are reported with their line number.
+
 ## Precise sync
 
 Each output measures for every video frame when it actually reaches the screen and corrects from that instead of estimating. Measured in the test VM (`test/e2e/sync-measure.mjs`): the offset to the clock varies between about 7 and 24 ms without, and stays within about 2 ms with; not yet measured on real hardware.
