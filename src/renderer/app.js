@@ -88,9 +88,9 @@ const undoStack = [], redoStack = [];
 const active = () => S.project.projectors.find((p) => p.id === S.activeId);
 const activePoint = () => active()?.points.find((x) => x.id === S.activePointId);
 
-// Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
 // Muster und Bilder haben eigene Einstellungen, bei Videos ändert sich nur die Endlosschleife
 const itemState = (it) => [it, !!it.loop, isVideo(it) ? '' : JSON.stringify(it)];
+// Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
 const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution', 'address'];
 // Einstellungen des Projekts, die ein Rückgängig-Schritt zurückholt. An/aus (Ton, Licht, Live senden) und Gerätewahl
 // gehören nicht dazu: Rückgängig soll nichts am laufenden Betrieb schalten.
@@ -2645,7 +2645,7 @@ window.addEventListener('pointerdown', () => { tabFocus = false; }, true);
 window.addEventListener('keydown', (e) => {
   if (!$('#tuneSheet').classList.contains('hidden')) { if (e.key === 'Escape') tuning.close(); return; }
   if (!$('#patternSheet').classList.contains('hidden')) { if (e.key === 'Escape') patterns.close(); return; }
-  if (!$('#lightsSheet').classList.contains('hidden')) { 
+  if (!$('#lightsSheet').classList.contains('hidden')) {
     const f = document.activeElement, typing = f?.tagName === 'SELECT' || (f?.tagName === 'INPUT' && !['checkbox', 'range'].includes(f.type));
     if (typing) return;
     if (e.key === 'Escape') return lights.close();
