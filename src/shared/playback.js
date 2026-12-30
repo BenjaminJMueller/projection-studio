@@ -62,6 +62,9 @@ export function playlistOf(pb) {
   return pb?.src ? [{ src: pb.src, name: pb.name || pb.src.split(/[\\/]/).pop() }] : [];
 }
 
+/** Eintrag mit Videodatei? kind: 'pattern' = generatives Muster (patterns.js), ohne kind = Video. */
+export const isVideo = (it) => !it?.kind;
+
 /** Gesamtlänge in Sekunden (nur Einträge mit bekannter Länge). */
 export function totalDuration(items) {
   let t = 0;
