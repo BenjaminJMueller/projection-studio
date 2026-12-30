@@ -20,7 +20,7 @@ const SAMPLE_W = 160;
 const UI_COLORS = ['#0a84ff', '#ff9f0a', '#30d158', '#bf5af2', '#ff375f', '#64d2ff', '#ffd60a', '#ac8e68'];
 
 export function createLights(h) {
-  const { el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more } = h;
+  const { el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more, pushUndo, undoToast } = h;
   const L = () => (S.project.lights ||= DEFAULT_LIGHTS());
 
   // ------------------------------------------------------------ Messung und Senden
@@ -202,6 +202,7 @@ export function createLights(h) {
     const lt = L();
     const n = Math.max(1, Math.min(64, Math.round(W.addCount) || 1));
     const prof = PROFILES[W.addType];
+    pushUndo();
     const lines = ringLines(n), rects = edgeRects(n, n > 8 ? 0.1 : 0.14);
     const first = lt.fixtures.length;
     const baseName = prof.pixels ? 'Tube' : W.addType.startsWith('apelabs') ? 'Spot' : 'Leuchte';
@@ -233,15 +234,19 @@ export function createLights(h) {
     const lt = L();
     const i = lt.fixtures.findIndex((f) => f.id === id);
     if (i < 0) return;
-    lt.fixtures.splice(i, 1);
+    pushUndo();
+    const [gone] = lt.fixtures.splice(i, 1);
     W.sel = lt.fixtures[Math.min(i, lt.fixtures.length - 1)]?.id || null;
     markDirty(); render(); refresh();
+    undoToast(`${gone.name} entfernt`);
   }
   /** Adressen aller Leuchten der Reihe nach neu vergeben (ab 1, ohne Lücken). */
   function renumber() {
+    pushUndo();
     let a = 1;
     for (const f of L().fixtures) { f.address = a; a += footprint(f); }
     markDirty(); render();
+    undoToast('Adressen neu vergeben.');
   }
 
   // ---- Bühne: Videobild mit Bereichen
@@ -386,6 +391,11 @@ export function createLights(h) {
     }
     const p = toNorm(e);
     const d = W.drag, fx = d.fx;
+    if (!d.moved) { // Rückgängig-Schritt erst, wenn wirklich gezogen wird
+      if (Math.hypot((p.x - d.start.x) * p.b.w, (p.y - d.start.y) * p.b.h) < 3) return;
+      d.moved = true;
+      pushUndo();
+    }
     const dx = p.x - d.start.x, dy = p.y - d.start.y;
     if (d.kind === 'new') {
       if (Math.hypot(dx * p.b.w, dy * p.b.h) < 4) return;
@@ -420,6 +430,29 @@ export function createLights(h) {
     drawStage();
   }
 
+  /** Tasten im Leuchten-Fenster: Pfeile verschieben die gewählte Leuchte (1 px, mit ⇧ 10 px), Entf löscht sie. */
+  let nudged = { id: null, at: 0 };
+  function key(e) {
+    const fx = fxById(W.sel);
+    if (!fx || e.ctrlKey || e.metaKey) return false;
+    if (e.key === 'Delete' || e.key === 'Backspace') { removeFixture(fx.id); return true; }
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d || !stage) return false;
+    const b = stageBox(), n = e.shiftKey ? 10 : 1, now = performance.now();
+    if (nudged.id !== fx.id || now - nudged.at > 1000) pushUndo(); // schnelle Folge ist ein Schritt
+    nudged = { id: fx.id, at: now };
+    const lim = (v, lo, hi) => Math.max(-lo, Math.min(1 - hi, v));
+    if (isPixel(fx)) {
+      const l = fx.line, dx = lim((d[0] * n) / b.w, Math.min(l.x1, l.x2), Math.max(l.x1, l.x2)), dy = lim((d[1] * n) / b.h, Math.min(l.y1, l.y2), Math.max(l.y1, l.y2));
+      fx.line = { x1: l.x1 + dx, y1: l.y1 + dy, x2: l.x2 + dx, y2: l.y2 + dy };
+    } else {
+      const q = fx.rect;
+      fx.rect = { ...q, x: q.x + lim((d[0] * n) / b.w, q.x, q.x + q.w), y: q.y + lim((d[1] * n) / b.h, q.y, q.y + q.h) };
+    }
+    markDirty(); drawStage();
+    return true;
+  }
+
   // ---- Liste und Details
   function addrText(fx) {
     const a = Math.round(fx.address || 1);
@@ -447,11 +480,11 @@ export function createLights(h) {
     const fx = fxById(W.sel);
     if (!fx) { host.replaceChildren(el('p', { class: 'muted lx-empty' }, 'Leuchten unten hinzufügen. Danach im Bild den Bereich aufziehen, aus dem die Leuchte ihre Farbe nimmt.')); return; }
     const groups = [...new Set(L().fixtures.map((f) => f.group).filter(Boolean))];
-    const upd = (fn, rebuild = true) => { fn(); markDirty(); if (rebuild) { renderList(); renderDetail(); } drawStage(); };
+    const upd = (fn, rebuild = true) => { pushUndo(); fn(); markDirty(); if (rebuild) { renderList(); renderDetail(); } drawStage(); };
     host.replaceChildren(group(
       r('Name', input(fx.name, (v) => upd(() => { fx.name = v.trim() || fx.name; }), 'text', { 'aria-label': 'Name der Leuchte', id: 'lxName' })),
       r('Gruppe', el('span', { class: 'combo' }, input(fx.group || '', (v) => upd(() => { fx.group = v.trim(); }), 'text', { list: 'lxGroups', 'aria-label': 'Gruppe', id: 'lxGroup' }),
-        el('datalist', { id: 'lxGroups' }, ...groups.map((g) => el('option', { value: g })))), { tip: 'Leuchten einer Gruppe haben einen gemeinsamen Dimmer unter „Ausgabe“.' }),
+        el('datalist', { id: 'lxGroups' }, ...groups.map((g) => el('option', { value: g })))), { tip: 'Leuchten einer Gruppe haben einen gemeinsamen Dimmer unter „Ausgabe → Licht“.' }),
       r('Typ', select(Object.entries(PROFILES).map(([k, p]) => [k, p.label]), fx.type, (v) => upd(() => {
         const wasPix = isPixel(fx);
         fx.type = v;
@@ -461,8 +494,8 @@ export function createLights(h) {
       r('DMX-Adresse', el('div', { style: 'display:flex;gap:6px;align-items:center' },
         input(Math.round(fx.address || 1), (v) => upd(() => { fx.address = Math.max(1, Math.min(512, Math.round(v) || 1)); }), 'number', { min: 1, max: 512, step: 1, style: 'width:76px', 'aria-label': 'DMX-Adresse' }),
         el('span', { class: 'muted' }, `bis ${Math.round(fx.address || 1) + footprint(fx) - 1}`)), { sub: `${footprint(fx)} Kanäle` }),
-      r('Helligkeit', rangeCtl(fx.dim ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { fx.dim = v; }, () => markDirty())),
-      isPixel(fx) ? r('Breite', rangeCtl(fx.width ?? 0.03, 0.005, 0.2, 0.005, (v) => `${nf(v * 100, 1)} %`, (v) => { fx.width = v; drawStage(); }, () => markDirty()),
+      r('Helligkeit', rangeCtl(fx.dim ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { fx.dim = v; }, () => markDirty(), 0, { def: 1, before: pushUndo })),
+      isPixel(fx) ? r('Breite', rangeCtl(fx.width ?? 0.03, 0.005, 0.2, 0.005, (v) => `${nf(v * 100, 1)} %`, (v) => { fx.width = v; drawStage(); }, () => markDirty(), 0, { def: 0.03, before: pushUndo }),
         { tip: 'Wie breit der Streifen im Bild ist, aus dem jeder Pixel seine Farbe nimmt.' }) : null,
       isPixel(fx) ? r('Richtung umkehren', switchCtl(!!fx.reverse, (on) => upd(() => { fx.reverse = on; }, false)), { tip: 'Punkt = Pixel 1' }) : null,
       r('Aktiv', switchCtl(fx.enabled !== false, (on) => upd(() => { fx.enabled = on; })), { tip: 'aus: Kanäle bleiben auf 0' }),
@@ -474,6 +507,7 @@ export function createLights(h) {
     const rt = root();
     if (!rt || rt.classList.contains('hidden')) return;
     const lt = L();
+    if (!fxById(W.sel)) W.sel = lt.fixtures[0]?.id || null; // nach Rückgängig evtl. weg
     stage = el('canvas', { class: 'lx-stage', 'aria-label': 'Videobild mit Bereichen der Leuchten' });
     stage.addEventListener('pointerdown', onDown);
     stage.addEventListener('pointermove', onMove);
@@ -530,8 +564,8 @@ export function createLights(h) {
         el('div', { class: 'r sw' },
           el('div', { class: 'lbl' }, el('span', {}, 'Licht ausgeben', statusNode)),
           el('div', { class: 'ctl' }, switchCtl(lt.enabled, (on) => { lt.enabled = on; markDirty(); sync(); refresh(); }, { id: 'swLights' }))),
-        r('Gesamthelligkeit', rangeCtl(lt.master ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { lt.master = v; }, () => markDirty())),
-        ...groups.map((g) => r(g, rangeCtl(lt.groupDim?.[g] ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { (lt.groupDim ||= {})[g] = v; }, () => markDirty()), { sub: `${lt.fixtures.filter((f) => f.group === g).length} Leuchten` })),
+        r('Gesamthelligkeit', rangeCtl(lt.master ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { lt.master = v; }, () => markDirty(), 0, { def: 1, before: pushUndo })),
+        ...groups.map((g) => r(g, rangeCtl(lt.groupDim?.[g] ?? 1, 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`, (v) => { (lt.groupDim ||= {})[g] = v; }, () => markDirty(), 0, { def: 1, before: pushUndo }), { sub: `${lt.fixtures.filter((f) => f.group === g).length} Leuchten` })),
         el('div', { class: 'r wide' }, el('div', { class: 'seg fill', role: 'radiogroup', 'aria-label': 'Farbe der Leuchten' },
           ...tests.map(([k, l]) => el('button', { class: (lt.test || '') === k ? 'on' : '', 'data-light-test': k, 'data-tip': k ? 'Alle Leuchten in dieser Farbe, zum Prüfen der Adressen' : 'Farbe aus dem Video', onclick: () => { lt.test = k; markDirty(); refresh(); } }, l)))),
         el('div', { class: 'r' },
@@ -541,26 +575,27 @@ export function createLights(h) {
       ),
       more('lightsColor', 'Farbe',
         group(
-          r('Sättigung', rangeCtl(lt.saturation ?? 1, 0, 2, 0.05, (v) => `${Math.round(v * 100)} %`, (v) => { lt.saturation = v; }, () => markDirty()),
+          r('Sättigung', rangeCtl(lt.saturation ?? 1, 0, 2, 0.05, (v) => `${Math.round(v * 100)} %`, (v) => { lt.saturation = v; }, () => markDirty(), 0, { def: 1, before: pushUndo }),
             { tip: 'Mittelwerte großer Bildbereiche wirken schnell grau. Über 100 % werden die Farben kräftiger.' }),
-          r('Trägheit', rangeCtl(lt.smoothing ?? 0.4, 0, 1, 0.05, (v) => (v <= 0 ? 'Aus' : `${Math.round(v * 100)} %`), (v) => { lt.smoothing = v; }, () => markDirty()),
+          r('Trägheit', rangeCtl(lt.smoothing ?? 0.4, 0, 1, 0.05, (v) => (v <= 0 ? 'Aus' : `${Math.round(v * 100)} %`), (v) => { lt.smoothing = v; }, () => markDirty(), 0, { def: 0.4, before: pushUndo }),
             { tip: 'Glättet schnelle Wechsel im Video, damit das Licht ruhig bleibt.' }),
-          r('Helligkeit aus dem Bild', switchCtl(lt.brightnessFromImage !== false, (on) => { lt.brightnessFromImage = on; markDirty(); }),
+          r('Helligkeit aus dem Bild', switchCtl(lt.brightnessFromImage !== false, (on) => { pushUndo(); lt.brightnessFromImage = on; markDirty(); }),
             { tip: 'An: Dunkle Bildbereiche dimmen die Leuchte. Aus: nur der Farbton kommt aus dem Bild.' }),
         )),
       more('lightsNet', 'DMX-Netzwerk',
         group(
           r('Protokoll', select([['artnet', 'Art-Net'], ['sacn', 'sACN (E1.31)']], lt.protocol, (v) => {
+            pushUndo();
             if (v !== lt.protocol) lt.universe = v === 'sacn' ? Math.max(1, (lt.universe || 0) + 1) : Math.max(0, (lt.universe || 1) - 1);
             lt.protocol = v; markDirty(); refresh();
           }, { id: 'selDmxProto' }), { tip: 'Am ENTTEC ODE Mk3 dasselbe Protokoll und Universum wählen und den Port auf Ausgang stellen.' }),
-          r('Ziel', input(lt.host || '', (v) => { lt.host = v.trim(); markDirty(); refresh(); }, 'text', { placeholder: lt.protocol === 'sacn' ? 'leer = Multicast' : 'leer = Broadcast', 'aria-label': 'IP-Adresse des Interfaces', id: 'inpDmxHost' }),
+          r('Ziel', input(lt.host || '', (v) => { pushUndo(); lt.host = v.trim(); markDirty(); refresh(); }, 'text', { placeholder: lt.protocol === 'sacn' ? 'leer = Multicast' : 'leer = Broadcast', 'aria-label': 'IP-Adresse des Interfaces', id: 'inpDmxHost' }),
             { tip: 'IP-Adresse des Interfaces, z. B. 192.168.0.10. Leer lassen, um an alle Geräte im Netz zu senden.' }),
-          r('Universum', input(lt.universe ?? 0, (v) => { lt.universe = Math.max(lt.protocol === 'sacn' ? 1 : 0, Math.round(v) || 0); markDirty(); refresh(); }, 'number', { min: lt.protocol === 'sacn' ? 1 : 0, step: 1, style: 'width:76px', 'aria-label': 'Universum' }),
+          r('Universum', input(lt.universe ?? 0, (v) => { pushUndo(); lt.universe = Math.max(lt.protocol === 'sacn' ? 1 : 0, Math.round(v) || 0); markDirty(); refresh(); }, 'number', { min: lt.protocol === 'sacn' ? 1 : 0, step: 1, style: 'width:76px', 'aria-label': 'Universum' }),
             { tip: lt.protocol === 'sacn' ? 'sACN zählt ab 1.' : 'Art-Net zählt ab 0 (Net, Subnet und Universum zusammen).' }),
         )),
     ];
   }
 
-  return { pane, open, close, render, sync, state: W, colors: () => smooth, isOpen: () => W.open };
+  return { pane, open, close, render, sync, key, state: W, colors: () => smooth, isOpen: () => W.open };
 }
