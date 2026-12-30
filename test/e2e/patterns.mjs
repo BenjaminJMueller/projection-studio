@@ -58,8 +58,10 @@ const frame = () => out.evaluate(() => {
   for (let i = 0; i < b.length; i++) { sum = (sum * 31 + b[i]) >>> 0; if (i % 4 < 3) m[i % 4] += b[i] / 4096; }
   return { sum, m };
 });
+/** Warten, bis die Bildmitte die Bedingung erfüllt (die Test-VM zeichnet nur wenige Bilder pro Sekunde). */
+const until = async (ok) => { let f = await frame(); for (const t0 = Date.now(); !(f && ok(f)) && Date.now() - t0 < 15000; f = await frame()) await out.waitForTimeout(200); return f; };
 await out.waitForFunction(() => window.__out.patterns.targets[0], null, { timeout: 15000 }).catch(() => errors.push('error: kein Muster am Ausgang'));
-const a = await frame(); await out.waitForTimeout(1500); const b = await frame();
+const a = await frame(), b = await until((f) => f.sum !== a.sum);
 check(a && b && a.sum !== b.sum, 'Muster bewegt sich am Ausgang nicht');
 await out.screenshot({ path: path.join(outDir, 'muster-3-ausgang.png') });
 const lit = await out.evaluate(() => new Promise((res) => requestAnimationFrame(() => {
@@ -71,7 +73,8 @@ console.log('Helle Bildpunkte am Ausgang (von 20736):', lit);
 await win.waitForTimeout(2500);
 console.log('Leistung:', await ev(() => document.getElementById('fpsBadge')?.textContent));
 await ev(() => window.__app.setPlay('pause'));
-await out.waitForTimeout(1200);
+// Pause ist am Ausgang angekommen und das stehende Bild gezeichnet
+await out.waitForFunction(() => { const { st, patterns } = window.__out; return st.play && !st.play.playing && patterns.targets[0].local === st.play.pausedAt; }, null, { timeout: 15000 }).catch(() => errors.push('error: Pause kommt am Ausgang nicht an'));
 const c = await frame(); await out.waitForTimeout(800); const d = await frame();
 check(c.sum === d.sum, 'Muster läuft trotz Pause weiter');
 
@@ -86,8 +89,7 @@ await ev((f) => window.__app.dropFiles([f]), toy);
 check((await list())[1]?.name === 'Rot', 'Eigener Shader nicht hinzugefügt');
 await ev(() => window.__app.jumpTo(1));
 await out.waitForFunction(() => window.__out.currentEntry()?.item.name === 'Rot', null, { timeout: 10000 }).catch(() => errors.push('error: Wechsel zum eigenen Shader fehlt'));
-await out.waitForTimeout(1200);
-const red = await frame();
+const red = await until((f) => f.m[0] > 250 && f.m[1] < 5);
 check(red.m[0] > 250 && red.m[1] < 5, `Eigener Shader zeigt falsche Farbe: ${red.m}`);
 // DMX-Licht folgt dem Muster (ohne Video)
 await ev(() => { const l = window.__app.S.project.lights; l.host = '127.0.0.1'; l.enabled = true; l.fixtures = [{ id: 'L1', name: 'Spot', type: 'apelabs-7', address: 1, dim: 1, enabled: true, rect: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 } }]; });
@@ -96,8 +98,7 @@ await win.waitForFunction(() => { const c = window.__app.lights.colors().L1?.[0]
 await ev(() => { window.__app.S.project.lights.enabled = false; });
 fs.writeFileSync(toy, 'void mainImage(out vec4 c, in vec2 p) { c = vec4(0.0, 1.0, 0.0, 1.0); }');
 await win.click('.pt-edit button:has-text("Neu laden")');
-await out.waitForTimeout(2000);
-const green = await frame();
+const green = await until((f) => f.m[1] > 250 && f.m[0] < 5);
 check(green.m[1] > 250 && green.m[0] < 5, `Neu laden wirkt nicht: ${green.m}`);
 await shot('4-eigener');
 
