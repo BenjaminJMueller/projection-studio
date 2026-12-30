@@ -12,7 +12,7 @@ Download: [macOS (.dmg, on the latest release page)](https://github.com/Benjamin
 
 The interface is in German by default. Switch to English under *View → Language* (Ansicht → Sprache) or in the help popover (?).
 
-Contents: [Installation](#installation) · [Workflow](#workflow) · [Calibration with a camera](#calibration-with-a-camera) · [Outputs and video wall controllers](#outputs-and-video-wall-controllers) · [Multiple computers](#multiple-computers) · [Lights via DMX](#lights-via-dmx) · [TouchDesigner](#touchdesigner) · [Features and limits](#features-and-limits) · [Background](#background) · [Development](#development) · [Technical notes](docs/technik.en.md)
+Contents: [Installation](#installation) · [Workflow](#workflow) · [Calibration with a camera](#calibration-with-a-camera) · [Outputs and video wall controllers](#outputs-and-video-wall-controllers) · [Multiple computers](#multiple-computers) · [Switching projectors](#switching-projectors-over-the-network) · [Lights via DMX](#lights-via-dmx) · [TouchDesigner](#touchdesigner) · [Features and limits](#features-and-limits) · [Background](#background) · [Development](#development) · [Technical notes](docs/technik.en.md)
 
 ## Installation
 
@@ -161,6 +161,18 @@ Under *Output → Playback → Frame rate and synchronization*, off by default. 
 ### Network and limits
 
 Without hardware genlock the computers can be up to about one frame apart, which can be visible at blend edges with fast motion. Sound only comes from the main computer. Wired LAN is recommended. The app uses TCP 47810, UDP 47811 and TCP 47812 and only accepts connections from the local network, without a password. On first start macOS asks on each computer whether the app may find devices on the local network: choose *Allow* (later under System Settings → Privacy & Security → Local Network). If the macOS firewall is on, the main computer shows an *Allow …* button. On Windows the firewall asks on first start. After an app update macOS may ask again, because the app is not notarised by Apple. Tested on Linux and on a macOS 26 machine at GitHub (two app instances over the LAN address, firewall on), not yet with two separate computers.
+
+## Switching projectors over the network
+
+*Output → Projectors over the network* turns projectors on and off and blanks their image, all together or one by one (blanking only together). This works with any projector that supports PJLink. Each projector shows its state, lamp hours and notes such as *Check air filter*.
+
+1. Connect each projector to the computer's network with a cable and set a fixed IP address in the projector menu.
+2. In the projector menu set *Standby Mode* to *Communication On* (Epson: *ECO* menu). Otherwise the projector cannot be reached while it is off and cannot be turned on.
+3. In the app, enter the IP addresses under *Addresses*. If a PJLink password is set in the projector, enter it below them.
+
+Turning off starts after 7 seconds and can be cancelled until then, because after cooling down it takes a while until there is an image again. If a projector does not accept a command, for example while cooling down, the app repeats it for up to 3 minutes. *Blank image* mutes image and sound in the projector, the lamp stays on. On Epson projectors the *A/V Mute Timer* can turn the projector off after 30 minutes of this; disable it in the projector menu for longer breaks.
+
+The addresses are part of the project file, the password is not: it is stored encrypted on the computer. The app connects via TCP 4352 and only queries the state while this section is visible or a projector is being switched. If a projector stays *Not reachable* on macOS, allow the app under System Settings → Privacy & Security → Local Network. So far only tested with simulated projectors, not with real ones.
 
 ## Lights via DMX
 
