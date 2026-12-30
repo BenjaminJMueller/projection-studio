@@ -28,6 +28,7 @@ Die Versionsnummer ist `1.0.<Nummer>`, jede Version steht mit Beschreibung unter
 **Ausgabe**
 
 - Standbilder: über 60 mitgelieferte Prüfbilder, Farbflächen und Motive, eigene Bilder (PNG, JPG, WebP, AVIF, BMP) in der Playlist mit einstellbarer Standzeit.
+- Generative Muster in der Playlist: 12 mitgelieferte mit Farben und Reglern, dazu eigene Shader (ISF und Shadertoy).
 - Zeitleiste, Endlosschleife je Video, Anzeige von Codec und Hardware-Dekodierung, Ton bis 32 Kanäle.
 - Licht per DMX passend zum Bild (Art-Net, sACN).
 - *Ausgänge live*, *Wände ausblenden*, einzelne Projektoren dunkel schalten, Schutz bei instabilem Bildschirmsignal.

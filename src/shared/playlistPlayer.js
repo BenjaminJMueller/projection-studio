@@ -37,18 +37,16 @@ export class PlaylistPlayer {
     this.still = still;
     this.onSwap(this.el, this.cur, still);
   }
-  /** Standbild an der Reihe: Medienelemente anhalten, Bild zeigen (sobald geladen), Nächstes vorladen. */
-  syncStill(items, index, local, looping, play) {
-    for (const pl of this.players) if (!pl.el.paused) pl.el.pause();
-    const it = items[index], still = this.stills?.get(it.src);
-    if (still) this.setStill(still);
-    this.left = !play.playing || looping || items.length < 2 ? null : Math.max(0, it.duration - local);
-    const next = items[(index + 1) % items.length];
-    if (next === it) return;
-    if (!isVideo(next)) { if (next.kind === 'image') this.stills?.get(next.src); return; }
-    const url = fileUrl(next.src), pl = this.players.find((p) => p.url === url);
-    if (!pl) this.setSrc(this.players[1 - this.cur], url);
-    else if (this.still && pl.el.currentTime > 0 && pl.el.readyState >= 1) pl.el.currentTime = 0;
+  /** Standbild rechtzeitig laden (Videos lädt der Aufrufer in das freie Medienelement). */
+  preload(it) { if (it.kind === 'image') this.stills?.get(it.src); }
+  /** Standbild oder Muster an der Reihe: Medienelemente ruhen, Bild zeigen (sobald geladen), Nächstes vorladen. */
+  syncOther(items, index, local, looping, play) {
+    const it = items[index], next = items[(index + 1) % items.length], image = it.kind === 'image';
+    const still = image ? this.stills?.get(it.src) : null;
+    if (still || !image) this.setStill(still);
+    this.left = !image || !play.playing || looping || next === it ? null : Math.max(0, it.duration - local);
+    this.preload(next);
+    this.idle(next);
   }
   stop() { this.left = null; this.setStill(null); for (const pl of this.players) { if (!pl.el.paused) pl.el.pause(); this.setSrc(pl, ''); } }
 
@@ -111,13 +109,23 @@ export class PlaylistPlayer {
     if (rate !== el.playbackRate) el.playbackRate = rate;
   }
 
+  /** Der laufende Eintrag ist kein Video: beide Elemente anhalten, ein folgendes Video schon laden. */
+  idle(next) {
+    for (const pl of this.players) if (!pl.el.paused) pl.el.pause();
+    const nu = isVideo(next) ? fileUrl(next.src) : '';
+    if (!nu) return;
+    let pl = this.players.find((x) => x.url === nu);
+    if (!pl) this.setSrc(pl = this.players[1 - this.cur], nu);
+    else if (pl.el.currentTime > 0 && pl.el.readyState >= 1 && !pl.el.seeking) pl.el.currentTime = 0;
+  }
+
   /** Abgleich: pb = project.playback, play = gemeinsame Uhr. lead = Sekunden Vorlauf (Ausgabelatenz des Tons). */
   sync(pb, play, lead = 0, delayMs = 0) {
     const now = Date.now() + lead * 1000 - delayMs;
     const items = playlistOf(pb);
     if (!items.length || !play) return this.stop();
     const { index, local, looping } = clockAt(items, play, now);
-    if (!isVideo(items[index])) return this.syncStill(items, index, local, looping, play);
+    if (!isVideo(items[index])) return this.syncOther(items, index, local, looping, play);
     this.left = null;
     const url = fileUrl(items[index].src);
     const found = this.players.findIndex((pl) => pl.url === url);
@@ -125,10 +133,9 @@ export class PlaylistPlayer {
     this.setStill(null);
     const spare = this.players[1 - this.cur];
     const nextIdx = items.length > 1 ? (index + 1) % items.length : -1;
-    if (nextIdx >= 0 && !isVideo(items[nextIdx])) {
-      if (items[nextIdx].kind === 'image') this.stills?.get(items[nextIdx].src);
-    } else if (nextIdx >= 0 && nextIdx !== index) {
-      const nu = fileUrl(items[nextIdx].src);
+    if (nextIdx >= 0 && nextIdx !== index) {
+      const nu = isVideo(items[nextIdx]) ? fileUrl(items[nextIdx].src) : '';
+      this.preload(items[nextIdx]);
       if (nu === url) { /* gleiche Datei: nichts vorzuladen */ } else if (spare.url !== nu) this.setSrc(spare, nu);
       else if (spare.el.paused && spare.el.currentTime > 0 && spare.el.readyState >= 1) spare.el.currentTime = 0;
     } else if (spare.url && spare.url !== url) this.setSrc(spare, '');

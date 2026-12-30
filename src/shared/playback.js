@@ -63,7 +63,7 @@ export function playlistOf(pb) {
   return pb?.src ? [{ src: pb.src, name: pb.name || pb.src.split(/[\\/]/).pop() }] : [];
 }
 
-/** Läuft der Eintrag über ein Medienelement? (Standbilder und Muster nicht) */
+/** Eintrag mit Videodatei? kind: 'image' = Standbild (stills.js), 'pattern' = generatives Muster (patterns.js), ohne kind = Video. */
 export const isVideo = (it) => !it?.kind;
 
 /** Gesamtlänge in Sekunden (nur Einträge mit bekannter Länge). */

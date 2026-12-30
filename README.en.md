@@ -74,7 +74,7 @@ In dark images, overlaps show as brighter rectangles because projectors emit som
 
 ![Output](docs/screenshots/en/08b-wiedergabe.webp)
 
-*Projectors on/off* (top right, ⇧⌘O or Ctrl+⇧+O) opens the outputs as borderless full-screen windows on the assigned displays. Esc does not turn them off, so nothing goes dark by accident while running. Test images (edges, grid, white, black, number) help with checking; *Still* offers many more (see below). *Hide walls* keeps all vertical surfaces of the model (walls, sides of the arches) black, in every test image and in the video, even without masks, so only the ceiling receives an image. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
+*Projectors on/off* (top right, ⇧⌘O or Ctrl+⇧+O) opens the outputs as borderless full-screen windows on the assigned displays. Esc does not turn them off, so nothing goes dark by accident while running. Test images (edges, grid, white, black, number) help with checking; *Still* offers many more (see below). *Hide walls* keeps all vertical surfaces of the model (walls, sides of the arches) black, in every test image and in the video, even without masks, so only the ceiling receives an image. Videos play as a playlist across all projectors, mapped from above onto the floor plan (top view) or via the model's texture coordinates. *Patterns …* adds moving patterns that the graphics card computes itself: the pencil icon in the playlist opens colours and controls. Custom shaders (ISF or Shadertoy) can be loaded there or dragged into the window, and refreshed with *Reload* after the file has changed. If the video is the wrong way round, it can be rotated in 90° steps under *Rotate*. Audio goes to up to 32 speakers; room tuning aligns delay, level and tone. For TouchDesigner there is an export and a live link (see [TouchDesigner](#touchdesigner)).
 
 <p>
   <img src="docs/screenshots/en/04-blending.webp" width="49%" alt="Blend">
@@ -83,14 +83,14 @@ In dark images, overlaps show as brighter rectangles because projectors emit som
 
 #### Still images
 
-*Still → Choose …* or *Still images …* below the playlist opens the window with the built-in images. A click shows the image on the projectors right away, *Add to playlist* appends it.
+*Still → Choose …* or *Images …* below the playlist opens the window with the built-in images. A click shows the image on the projectors right away, *Add to playlist* appends it.
 
 - **Alignment**: test card, grids, checkerboards, lines, registration marks, circles, rings and rays. Mapped onto the model, they show whether calibration and overlaps are right.
 - **Brightness and color**: white, gray steps, solid colors, ramps, black and white steps, also on the model.
 - **Projector image**: focus, frame and center, pixel grid, convergence, gamma. These go directly into each projector's signal, without model, fine correction and masks, so they work before calibrating too. Not for the playlist.
 - **Artwork**: starry sky, aurora, clouds, mosaic, stained glass, rose window, coffered ceiling and others for playback.
 
-Your own images (PNG, JPG, WebP, AVIF, BMP) go into the playlist like videos, via *Add …* or by dragging. Each image stays for 10 seconds; change it with the number in the list, or for all of them with *Hold time of all images*. The repeat symbol holds an image until another item is chosen.
+Your own images (PNG, JPG, WebP, AVIF, BMP) go into the playlist like videos, via *Files …* or by dragging. Each image stays for 10 seconds; change it with the number in the list, or for all of them with *Hold time of all images*. The repeat symbol holds an image until another item is chosen.
 
 Projects are saved automatically. On first launch an introduction explains the steps and offers to start with the demo. It can be reopened at any time via *Help* (?) and closed at the top right.
 
@@ -225,6 +225,7 @@ For the live link, TouchDesigner needs an OSC In DAT on port 7000 with `osc_call
 | Masks | automatic blending with precedence for the nearer projector, painted or polygon masks, neighbour takes over hidden spots |
 | Video | playlist, play/pause with the space bar, *Loop* or *Repeat list*, single playlist videos on an endless loop (repeat symbol in the list, runs until another video is chosen), adjustable frame rate (free, 24, 25, 30, 50, 60), display of the current frame rate. Formats Chromium can play: H.264 and AAC in MP4/MOV, VP8, VP9 and AV1 in WebM/MKV. H.265/HEVC only where the system decodes it in hardware. ProRes, HAP, DXV and image sequences are not supported. A frame may hold briefly between two playlist videos. The achievable resolution depends on decoder and graphics card. The playlist shows each video's codec and a tag *HW* (decoded by the GPU) or *CPU* (software, may stutter), details in the tooltip. *Show media info* overlays codec, resolution, frame rate, data rate and decoding above the 3D view, plus frame rate and dropped frames per output. Recommended: H.264 or HEVC, 8 bit, 4:2:0, constant 30 fps. |
 | Still images | more than 60 built-in images, your own as PNG, JPG, WebP, AVIF or BMP, on the model with at most 4096 pixels per edge (larger ones are scaled down). Transparent areas turn black, animated images do not move. |
+| Patterns | 12 generative patterns as playlist items, with colours, controls, duration and resolution (1024, 2048 or 4096 pixels square). Custom shaders as an ISF file (.fs) or Shadertoy code with `mainImage`; image or audio inputs and multiple passes are not supported. |
 | Audio | the video's soundtrack on up to 32 speakers, up to 32 channels per video, automatic routing (channel 1 to speaker 1 and so on, stereo alternating L/R) or free choice, master and per-channel levels with meters, selectable audio device, sample rate and buffer size. No ASIO: WASAPI on Windows, Core Audio on macOS. |
 | Room tuning | sweep over all speakers at several measuring spots, aligns delay, level and tone (up to 8 filters per speaker) for the whole lying area, can be switched on and off. Microphone: smartphone via QR code on the same Wi-Fi, or a measurement microphone on an audio interface. |
 | TouchDesigner | export (JSON, masks as PNG, GLSL shader, Python script) and live link via OSC |

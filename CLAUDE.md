@@ -12,7 +12,7 @@ Projection Studio: Electron 33 + three.js app (macOS + Windows) for calibrating 
 
 ## Commands
 - `npm ci` (Node 22), `npm test` (syntax check + unit tests), `npm start`
-- UI/E2E on Linux: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e` (= `smoke.mjs` + `camera.mjs`; camera part alone: `node test/e2e/camera.mjs out einzeln|gesamt`), `node test/e2e/ui.mjs` (misoperation, undo, keyboard, cut-off texts DE/EN), `node test/e2e/stills.mjs` (still images), `node test/e2e/open-file.mjs` and `node test/e2e/phone-camera.mjs` (second Electron plays the phone)
+- UI/E2E on Linux: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:e2e` (= `smoke.mjs` + `camera.mjs`; camera part alone: `node test/e2e/camera.mjs out einzeln|gesamt`), `node test/e2e/ui.mjs` (misoperation, undo, keyboard, cut-off texts DE/EN), `node test/e2e/stills.mjs` (still images), `node test/e2e/patterns.mjs` (generative patterns), `node test/e2e/open-file.mjs` and `node test/e2e/phone-camera.mjs` (second Electron plays the phone)
 
 ## Rules
 - Never break existing calibrations or project files (`.psproj`, legacy `.json`). New fields go through `migrateProject` with defaults that leave old projects unchanged. Only calibration writes `p.solution`.

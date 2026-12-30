@@ -8,7 +8,9 @@
 // willReadFrequently), zurückgelesen werden nur die kleinen Messbilder, nie das ganze Videobild.
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { StillCache } from '../shared/stillcache.js';
-import { playlistOf } from '../shared/playback.js';
+import { playlistOf, clockAt } from '../shared/playback.js';
+import { isPattern } from '../shared/patterns.js';
+import { PatternCanvas } from '../shared/patterngpu.js';
 import {
   PROFILES, DEFAULT_LIGHTS, profileOf, isPixel, pixelCount, footprint, processColor, buildUniverses, overlaps, nextAddress,
   integralImage, sampleFixtures, samplesOf, smoothFactor, ringLines, edgeRects, TEST_COLORS,
@@ -39,9 +41,17 @@ export function createLights(h) {
   let status = { error: '', frame: false };
   let running = false;
 
+  // Läuft gerade ein generatives Muster, rechnet ein kleines eigenes Canvas dessen Bild
+  let entry = null, pattern = null, patternCanvas = null;
+  function pickSource() {
+    const items = playlistOf(S.project.playback);
+    const c = items.length ? clockAt(items, S.play) : null;
+    entry = c && { ...c, item: items[c.index] };
+    pattern = isPattern(entry?.item) ? (patternCanvas ||= new PatternCanvas(SAMPLE_W * 2)) : null;
+  }
   /** Aktuelles Videobild so gedreht, wie es auf dem Modell liegt, in ein Canvas zeichnen. */
   function drawFrame(ctx, w, h) {
-    const v = source().img;
+    const v = pattern ? pattern.render(entry.item, entry.local, entry.looping) : source().img;
     const rot = ((S.project.playback.rotate || 0) % 360 + 360) % 360;
     ctx.save();
     ctx.translate(w / 2, h / 2);
@@ -52,18 +62,20 @@ export function createLights(h) {
   }
   /** Seitenverhältnis (Breite/Höhe) des Bilds, wie es auf dem Modell liegt. */
   function frameAspect() {
+    if (pattern) return 1;
     const v = source();
     const it = playlistOf(S.project.playback)[0];
     const w = v.w || it?.width || 16, h = v.h || it?.height || 9;
     const rot = ((S.project.playback.rotate || 0) % 180 + 180) % 180;
     return rot ? h / w : w / h;
   }
-  const hasFrame = () => !!player.still || player.el.readyState >= 2 && player.el.videoWidth > 0;
+  const hasFrame = () => !!pattern || !!player.still || player.el.readyState >= 2 && player.el.videoWidth > 0;
 
   function measure() {
     const lt = L();
     const fixtures = lt.fixtures.filter((f) => f.enabled !== false);
     let raw = null;
+    pickSource();
     if (hasFrame() && !lt.test) {
       const a = frameAspect();
       const w = a >= 1 ? SAMPLE_W : Math.max(8, Math.round(SAMPLE_W * a));
@@ -240,6 +252,7 @@ export function createLights(h) {
   }
   function drawStage() {
     if (!stage?.isConnected) return;
+    pickSource();
     const dpr = window.devicePixelRatio || 1;
     const W0 = stage.clientWidth, H0 = stage.clientHeight;
     if (stage.width !== Math.round(W0 * dpr) || stage.height !== Math.round(H0 * dpr)) { stage.width = Math.round(W0 * dpr); stage.height = Math.round(H0 * dpr); }

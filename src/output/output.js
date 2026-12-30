@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { buildModel, applySolutionToCamera, makeUvGridTexture, wallMaterial, makeOverlapCheckMaterial } from '../shared/scene.js';
 import { quadrantRect, cellName, cellCount } from '../shared/project.js';
 import { renderMaskCanvas, maskActive } from '../shared/masks.js';
+import { clockAt, playlistOf } from '../shared/playback.js';
+import { isPattern } from '../shared/patterns.js';
+import { PatternGPU } from '../shared/patterngpu.js';
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
 import { StillCache } from '../shared/stillcache.js';
 import { STILL_PREFIX, stillById, isBeamerStill } from '../shared/stills.js';
@@ -204,11 +207,40 @@ const player = new PlaylistPlayer(() => {
     v.requestVideoFrameCallback(cb);
   });
   return v;
-}, (v, i, still) => { video = v; mats.video.map = contentTexture(still); mats.video.needsUpdate = true; draw(false); }, stills);
+}, () => { video = player.el; draw(false); }, stills);
 let video = player.el;
 mats.video.map = textures.get(video);
-/** Textur des aktuellen Playlist-Eintrags: Standbild oder Videoelement. */
-function contentTexture(still) { return still ? still.tex : textures.get(video); }
+
+// ---------------- Generative Muster (shared/patterns.js): die Grafikkarte rechnet das Bild aus der gemeinsamen Uhr
+const patterns = new PatternGPU(renderer);
+/** Aktueller Eintrag der Playlist mit Position, null ohne Wiedergabe. */
+function currentEntry() {
+  if (st.project?.view.outputMode !== 'video' || !st.play) return null;
+  const items = playlistOf(st.project.playback);
+  if (!items.length) return null;
+  const c = clockAt(items, st.play, Date.now() - outputDelay());
+  return { ...c, item: items[c.index] };
+}
+/** Bild eines Eintrags als Textur: gerechnetes Muster, Standbild (sobald geladen) oder das laufende Video. */
+function textureOf({ item, local, looping }) {
+  return isPattern(item) ? patterns.texture(item, local, looping) : (item.kind === 'image' && player.still?.tex) || textures.get(video);
+}
+/** Textur des aktuellen Eintrags auf das Modell legen. Vor dem Zeichnen der Projektoren, einmal je Bild. */
+function updateContent() {
+  const e = currentEntry();
+  const tex = e ? textureOf(e) : textures.get(video);
+  if (mats.video.map !== tex) { mats.video.map = tex; mats.video.needsUpdate = true; }
+}
+// Muster haben keine Videobilder als Takt: solange eines läuft, zeichnet diese Schleife (höchstens 60 Bilder/s)
+let patternRaf = 0, lastPatternDraw = 0;
+const patternRunning = () => !!st.play?.playing && !st.pattern && isPattern(currentEntry()?.item);
+function patternLoop(now) {
+  patternRaf = 0;
+  if (!patternRunning()) return syncVideo(); // gleich weiter mit dem nächsten Eintrag
+  const cap = st.project.playback.fps || 60;
+  if (now - lastPatternDraw >= 1000 / cap - 4) { lastPatternDraw = now; draw(false); }
+  patternRaf = requestAnimationFrame(patternLoop);
+}
 
 /** Auf die gemeinsame Uhr abgleichen. Läuft alle 250 ms und bei jeder Zustandsänderung. */
 function syncVideo() {
@@ -217,6 +249,7 @@ function syncVideo() {
   // Standbild: pünktlich weiter, nicht erst beim nächsten Abgleich (Videos melden ihr Ende über die Bilder)
   clearTimeout(stillTimer);
   if (player.left != null && player.left < 0.3) stillTimer = setTimeout(syncVideo, player.left * 1000 + 1);
+  if (!patternRaf && patternRunning()) { patternRaf = requestAnimationFrame(patternLoop); draw(false); }
 }
 let stillTimer = 0;
 /** Verzögerung dieses Ausgangs in ms (Präzise Synchronisierung). */
@@ -510,6 +543,7 @@ function drawFrame(full = true) {
     if (still && mats.still.map !== still.tex) { mats.still.map = still.tex; mats.still.needsUpdate = true; }
   }
   const dpr = renderer.getPixelRatio();
+  if (mode === 'video') updateContent();
   for (const { p, rect } of myProjectors()) {
     const x = rect.x * Wc, y = rect.y * Hc, w = rect.w * Wc, h = rect.h * Hc;
     const active = p.id === st.activeId;
@@ -769,6 +803,7 @@ api.onStateUpdate(async (msg) => {
       // Die Anteile der Überblendung (Filter, Wände) verteilen die Anhebung: ihr Schlüssel gehört dazu
       st.blackKey = bk && `${blendGPU.gKey}|${bk}|${paramKey(st.project.blend || {}, st.project.view)}|${blendGPU.bref}|${blendGPU.mKey}|${blendGPU.wRev || 0}`;
     } else st.blackKey = '';
+    patterns.prepare(playlistOf(st.project.playback).filter(isPattern));
     syncVideo();
     draw();
   } else if (msg.type === 'pattern') {
@@ -777,6 +812,6 @@ api.onStateUpdate(async (msg) => {
   }
 });
 
-window.__out = { get video() { return video; }, player, stills, st, thumb, thumbGap };
+window.__out = { get video() { return video; }, player, stills, patterns, currentEntry, st, thumb, thumbGap };
 resize();
 api.sendOutputEvent({ type: 'ready', outputId });

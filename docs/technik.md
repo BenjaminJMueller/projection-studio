@@ -29,6 +29,11 @@ Für die Ausgabe wird die Abbildung umgekehrt: zu jedem Ausgabepixel die Quellpo
 Pro Ausgang ein Vollbildfenster. Jeder Projektor wird in ein eigenes Renderziel mit Multisampling gerendert und anschließend in einem Durchgang mit Feinkorrektur und Maske in sein Bildviertel gesetzt. Videos werden auf das Modell gelegt (Draufsicht oder Modell-UV) und lassen sich in 90°-Schritten drehen. Alle Fenster folgen einer gemeinsamen Uhr und gleichen kleine Abweichungen über die Abspielgeschwindigkeit aus, größere durch Springen.
 
 Standbilder in der Playlist sind Einträge mit fester Standzeit auf derselben Uhr. Die mitgelieferten Bilder liegen nicht als Dateien bei, sondern werden aus Formeln mit fester Zufallsfolge gezeichnet: jeder Rechner im Verbund erzeugt dasselbe Bild, ohne etwas zu kopieren. Zeichnen und Dekodieren laufen in einem Hintergrund-Thread, das nächste Bild wird vorab auf die Grafikkarte geladen (mit Mipmaps, höchstens drei Bilder gleichzeitig). Solange ein Bild steht, zeichnet die Ausgabe nicht neu. Bilder der Gruppe *Projektorbild* werden ohne Umweg über das Modell Pixel für Pixel in das Feld des Projektors gesetzt.
+### Generative Muster
+
+Ein Muster ist ein Shader, den die Grafikkarte je Bild einmal in eine quadratische Textur rechnet. Diese Textur liegt danach wie ein Videobild auf dem Modell, mit derselben Abbildung, Drehung, Überblendung und Feinkorrektur. Das Bild hängt nur von der gemeinsamen Uhr ab, nicht vom vorigen Bild. Alle Ausgänge und Rechner zeigen deshalb ohne Abgleich dasselbe. In einer Schleife werden die letzten 2 Sekunden (höchstens ein Viertel der Dauer) mit dem Anfang gemischt, damit kein Sprung entsteht. Gezeichnet wird mit der eingestellten Bildrate, sonst mit höchstens 60 Bildern pro Sekunde. Der Quelltext eigener Shader steht in der Projektdatei, auf Ausgaberechner muss nichts kopiert werden. Für DMX-Licht rechnet das Hauptfenster dasselbe Muster klein mit (320 × 320).
+
+Eigene Shader: ISF mit den Reglern `float`, `bool`, `long`, `color` und `point2D`, oder Shadertoy-Code mit `mainImage` (`iTime`, `iResolution`, `iFrame`; `iMouse` ist immer 0). Vor dem Hinzufügen wird der Shader zur Probe übersetzt, Fehler werden mit Zeilennummer gemeldet.
 
 ## Präzise Synchronisierung
 

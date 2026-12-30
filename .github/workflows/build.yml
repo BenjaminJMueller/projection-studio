@@ -54,6 +54,9 @@ jobs:
       - name: Standbilder (Auswahlfenster, Ausgabe, Playlist)
         if: matrix.part == 'app'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/stills.mjs test-output
+      - name: Generative Muster (Playlist, Ausgabe, eigene Shader)
+        if: matrix.part == 'app'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/patterns.mjs test-output
       - name: Projektdatei per Doppelklick öffnen (.psproj, alte .json)
         if: matrix.part == 'app'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" node test/e2e/open-file.mjs

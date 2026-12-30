@@ -20,6 +20,7 @@ import { decodeVerdict, codecLabel, fmtBitrate, fmtFps } from '../shared/mediain
 import { progressDetail } from '../shared/version.js';
 import { createTuning } from './tuning.js';
 import { createLights } from './lights.js';
+import { createPatterns, SHADER_EXT } from './patternui.js';
 import { createCamcal } from './camcal.js';
 import { peakingResponse } from '../shared/roomeq.js';
 import { AudioEngine, MAX_SPEAKERS, SOURCE_CHANNELS, LISTED_SOURCES, SAMPLE_RATES, BUFFER_SIZES, speakerAt, resolveRoute } from './audio.js';
@@ -87,8 +88,8 @@ const activePoint = () => active()?.points.find((x) => x.id === S.activePointId)
 
 // Felder je Projektor, die ein Rückgängig-Schritt zurückholt. solution gehört nicht dazu: die schreibt nur die Kalibrierung.
 const UNDO_FIELDS = ['points', 'masks', 'nextPointId', 'centerHint', 'warp', 'output', 'quadrant', 'positionPrior', 'imageMode', 'plan', 'ring', 'enabled', 'name', 'lens', 'mountMode', 'resolution'];
-/** Playlist-Eintrag für Rückgängig: Verweis und die einstellbaren Felder (Standzeit nur bei Bildern, bei Videos ist sie gemessen). */
-const itemSnap = (it) => [it, !!it.loop, isVideo(it) ? null : it.duration ?? null];
+// Muster und Bilder haben eigene Einstellungen, bei Videos ändert sich nur die Endlosschleife
+const itemState = (it) => [it, !!it.loop, isVideo(it) ? '' : JSON.stringify(it)];
 /** Zustand für Rückgängig: Einstellungen als Kopie, große unveränderliche Teile (Projektoren, Kamera-Punkte) als Verweis. */
 function capture() {
   const pr = S.project;
@@ -97,7 +98,7 @@ function capture() {
     projectors: [...pr.projectors],
     auto: pr.projectors.map((p) => [p.autoPoints, p.autoCal]),
     outputs: [...pr.outputs],
-    items: pr.playback.items.map(itemSnap),
+    items: pr.playback.items.map(itemState),
     activeId: S.activeId, activePointId: S.activePointId,
   };
 }
@@ -134,11 +135,15 @@ function restore(entry) {
   pr.groups = groups;
   // Bildschirm und Rechner je Ausgang bleiben, wie sie jetzt sind (Fenster sind evtl. offen)
   pr.outputs = entry.outputs.map((o, i) => Object.assign(pr.outputs.find((x) => x.id === o.id) || o, { layout: layouts[i][1] }));
-  if (!sameList(entry.items, pr.playback.items.map(itemSnap))) {
+  if (!sameList(entry.items, pr.playback.items.map(itemState))) {
     editPlaylist(() => {
-      for (const [it, loop, secs] of entry.items) { if (loop) it.loop = true; else delete it.loop; if (secs != null) it.duration = secs; }
+      for (const [it, loop, snap] of entry.items) {
+        if (snap) { for (const k of Object.keys(it)) delete it[k]; Object.assign(it, JSON.parse(snap)); }
+        if (loop) it.loop = true; else delete it.loop;
+      }
       pr.playback.items = entry.items.map(([it]) => it);
     });
+    probeNext(); // Bild, dessen Größe zum gesicherten Zeitpunkt noch nicht gelesen war
   }
   S.activeId = pr.projectors.some((p) => p.id === entry.activeId) ? entry.activeId : pr.projectors[0].id;
   S.activePointId = entry.activePointId;
@@ -1885,7 +1890,7 @@ metaVideo.preload = 'metadata';
 let probing = null;
 function probeNext() {
   if (probing) return;
-  probing = items().find((it) => it.duration == null && !it.error) || null;
+  probing = items().find((it) => it.kind !== 'pattern' && it.duration == null && !it.error) || null;
   // Bild: Größe lesen, Standzeit wie beim vorigen Bild der Liste
   if (probing?.kind === 'image') {
     const it = probing;
@@ -1947,6 +1952,7 @@ const fmtSize = (b) => (b >= 1e9 ? `${nf(b / 1e9, 1)} GB` : b >= 1e6 ? `${nf(b /
 const chromaOf = (v) => [v.bitDepth ? `${v.bitDepth} Bit` : '', v.chroma || ''].filter(Boolean).join(' ');
 /** Zeilen der Medien-Infos (schon übersetzt). */
 function mediaLines(m, it) {
+  if (it?.kind === 'pattern') return [`${tr('Muster')} · ${it.size} × ${it.size}`];
   if (it && !isVideo(it)) return [[tr('Standbild'), it.width && `${it.width} × ${it.height}`].filter(Boolean).join(' · ')];
   const i = m?.info;
   if (!i?.container) return [tr(m?.pending ? 'Wird untersucht …' : 'Format nicht erkannt')];
@@ -2031,10 +2037,13 @@ const secsField = (it, value) => el('span', { class: 'pl-secs' }, input(value, (
 const stills = createStills({ el, tr, icon, infoBtn, S, add: addStill,
   show(id) { S.project.view.outputMode = 'still'; S.project.view.still = id; markDirty(); refresh(); } });
 function addVideos(files) {
+  files.forEach((f) => { if (!isImageFile(f)) announce.add(f); });
+  addItems(files.map(itemOf));
+}
+function addItems(list) {
   const wasEmpty = !items().length;
   pushUndo();
-  files.forEach((f) => { if (!isImageFile(f)) announce.add(f); });
-  items().push(...files.map(itemOf));
+  items().push(...list);
   if (wasEmpty) S.play = { playing: false, startedAt: Date.now(), pausedAt: 0, loop: S.project.playback.loop };
   S.project.view.outputMode = 'video';
   loadVideoMeta();
@@ -2167,14 +2176,14 @@ function loopBtn(it, single) {
     onclick: () => { pushUndo(); S.play = seekState(S.play, clock().t); if (it.loop) delete it.loop; else it.loop = true; markDirty(); refresh(); }, html: icon('repeat', 14) });
 }
 function playlistRow(it, i, ci, single) {
-  const m = mediaOf(it), codec = m?.info?.video?.name;
-  const sub = it.error ? (codec && m.verdict.kind === 'no' ? `${codec} · ${tr('Lässt sich nicht abspielen')}` : 'Lässt sich nicht abspielen')
+  const pat = it.kind === 'pattern', m = mediaOf(it), codec = m?.info?.video?.name;
+  const sub = pat ? ['Muster', fmtTime(it.duration)].join(' · ') : it.error ? (codec && m.verdict.kind === 'no' ? `${codec} · ${tr('Lässt sich nicht abspielen')}` : 'Lässt sich nicht abspielen')
     : it.duration == null ? 'Lädt …' : isVideo(it) ? [codec, `${it.width} × ${it.height}`, fmtTime(it.duration)].filter(Boolean).join(' · ') : [tr('Standbild'), stillIdOf(it.src) ? '' : `${it.width} × ${it.height}`].filter(Boolean).join(' · ');
   const row = el('div', { class: `pl-row ${i === ci ? 'cur' : ''} ${it.error ? 'bad' : ''}`, draggable: 'true', 'data-i': i },
     el('span', { class: 'grip', 'aria-hidden': 'true', html: icon('grip', 14) }),
     el('span', { class: 'pl-n' }, String(i + 1)),
-    el('button', { class: 'pl-name', 'data-tip': stillIdOf(it.src) ? itemName(it) : it.src, onclick: () => jumpTo(i) }, el('b', {}, itemName(it)), el('span', { class: 'sub' }, sub)),
-    it.kind === 'image' && it.duration > 0 ? secsField(it, it.duration) : decodeTag(m) || el('span'),
+    el('button', { class: 'pl-name', 'data-tip': pat ? it.file || 'Abspielen' : stillIdOf(it.src) ? itemName(it) : it.src, onclick: () => jumpTo(i) }, el('b', {}, itemName(it)), el('span', { class: 'sub' }, sub)),
+    pat ? patterns.editBtn(it) : it.kind === 'image' && it.duration > 0 ? secsField(it, it.duration) : decodeTag(m) || el('span'),
     loopBtn(it, single),
     el('button', { class: 'icon-btn', 'data-tip': 'Aus der Liste entfernen', 'aria-label': 'Aus der Liste entfernen', onclick: () => removeVideo(i), html: icon('close', 14) }));
   row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-pl', String(i)); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
@@ -2203,7 +2212,7 @@ function playbackGroup() {
   clearInterval(playTicker);
   if (S.play.playing && S.mode === 'output') playTicker = setInterval(tickPlayPos, 250);
   const ci = currentIndex();
-  const pl = el('div', { id: 'playlist', class: 'playlist' }, ...list.map((it, i) => playlistRow(it, i, ci, list.length < 2)));
+  const pl = el('div', { id: 'playlist', class: 'playlist' }, ...list.flatMap((it, i) => [playlistRow(it, i, ci, list.length < 2), patterns.editing(it) ? patterns.editor(it) : null]).filter(Boolean));
   // Dateien aus dem Finder/Explorer in die Liste ziehen
   pl.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
   pl.addEventListener('drop', (e) => {
@@ -2213,8 +2222,11 @@ function playbackGroup() {
   return [
     group(
       list.length ? pl : el('div', { class: 'r' }, el('div', { class: 'lbl' }, el('span', {}, 'Playlist ist leer'))),
-      el('div', { class: 'r' }, el('div', { class: 'lbl' }, list.length > 1 ? el('span', { class: 'sub' }, `${list.length} ${list.every(isVideo) ? 'Videos' : 'Einträge'}`) : null),
-        el('div', { class: 'ctl' }, el('button', { class: 'btn', onclick: () => stills.open(), id: 'btnStills' }, 'Standbilder …'), el('button', { class: 'btn', onclick: chooseVideo, id: 'btnVideo' }, ic('plus', 14), 'Hinzufügen …'))),
+      el('div', { class: 'r sw' }, el('div', { class: 'lbl' }),
+        el('div', { class: 'ctl' },
+          el('button', { class: 'btn', onclick: () => stills.open(), id: 'btnStills' }, 'Bilder …'),
+          el('button', { class: 'btn', onclick: () => patterns.open(), id: 'btnPattern' }, 'Muster …'),
+          el('button', { class: 'btn', onclick: chooseVideo, id: 'btnVideo' }, ic('plus', 14), 'Dateien …'))),
     ),
     list.length ? group(
       el('div', { class: 'r sw' },
@@ -2337,6 +2349,9 @@ function audioGroup() {
 
 // Licht per DMX passend zum Bild (lights.js)
 const lights = createLights({ el, ic, icon, tr, nf, api, S, markDirty, refresh, toast, r, group, gtitle, infoBtn, switchCtl, rangeCtl, select, input, more });
+// Generative Muster (patternui.js)
+const patterns = createPatterns({ el, ic, icon, tr, nf, api, r, select, input, rangeCtl, switchCtl, infoBtn, toast, pushUndo, markDirty, refresh, broadcast, addItems, editPlaylist,
+  localTime: (it) => { const c = clock(); return items()[c.index] === it ? c.local : null; } });
 // Raumeinmessung (Assistent in tuning.js)
 const tuning = createTuning({ el, ic, icon, tr, nf, api, audio, A, markDirty, refresh, toast, peakingResponse, infoBtn });
 const camcal = createCamcal({ el, ic, tr, nf, api, S, active, displayName, lensFor, markDirty, refresh, toast, scheduleSolve, solveNow, infoBtn, pushUndo, ensureWarp, toggleOutputs: (v) => toggleOutputs(v), setPlay: (v) => setPlay(v),
@@ -2591,6 +2606,7 @@ let tabFocus = false; // Fokus zuletzt mit Tab bewegt
 window.addEventListener('pointerdown', () => { tabFocus = false; }, true);
 window.addEventListener('keydown', (e) => {
   if (!$('#tuneSheet').classList.contains('hidden')) { if (e.key === 'Escape') tuning.close(); return; }
+  if (!$('#patternSheet').classList.contains('hidden')) { if (e.key === 'Escape') patterns.close(); return; }
   if (!$('#lightsSheet').classList.contains('hidden')) { if (e.key === 'Escape' && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) lights.close(); return; }
   if (stills.isOpen) { if (e.key === 'Escape') stills.close(); return; }
   if (!$('#camSheet').classList.contains('hidden')) { if (e.key === 'Escape') camcal.close(); return; }
@@ -3024,8 +3040,10 @@ async function dropFiles(files) {
   const vids = files.filter((f) => VIDEO_EXT.includes(ext(f)) || isImageFile(f));
   if (proj) return openProject(proj);
   if (obj && (await loadModelFromPath(obj))) markDirty();
+  const shaders = files.filter((f) => SHADER_EXT.includes(ext(f)));
   if (vids.length) { addVideos(vids); goMode('output'); }
-  if (!obj && !vids.length) toast('Dieses Dateiformat kennt die App nicht.');
+  if (shaders.length && (await patterns.addShaders(shaders))) goMode('output');
+  if (!obj && !vids.length && !shaders.length) toast('Dieses Dateiformat kennt die App nicht.');
 }
 document.querySelectorAll('#viewMode button').forEach((b) => {
   b.onclick = () => {
@@ -3239,5 +3257,5 @@ function showUpdateProgress(m) {
   refresh();
   renderClusterSheet();
   if (!onboardingSeen() && S.cluster.role !== 'client') showOnboarding(0);
-  window.__app = { S, tuning, lights, stills, camcal, view, refresh, assignDisplay, setVideo, addVideos, jumpTo, audio, setPlay, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
+  window.__app = { S, tuning, lights, stills, camcal, view, refresh, assignDisplay, setVideo, addVideos, patterns, jumpTo, audio, setPlay, scheduleSolve, solvesPending, selectPoint, selectProjector, computeBlend, preview, undoDepth: () => undoStack.length, undo, redo, removeProjector, dropFiles, goMode, toggleOutputs, setDisplayGuard, setMode, showOnboarding, closeOnboarding, setClusterRole, ready: true };
 })();
