@@ -41,7 +41,10 @@ export async function skipOnboarding(win) {
 
 /** Demo: synthetische Kalibrierung für P1–P4 (aus bekannten Kameras erzeugt). */
 export async function calibrateDemo(win) {
-  const result = await win.evaluate(async () => {
+  const result = await win.evaluate(async (seed) => {
+    // Feste Zufallsfolge für das Rauschen der Punkte: sonst rechnet jeder Lauf mit anderen Eingaben
+    let rs = seed;
+    const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
     const { S, scheduleSolve, refresh } = window.__app;
     const { projectPoint } = await import('../core/solver.js');
     const V = S.model.featureVertices;
@@ -80,7 +83,7 @@ export async function calibrateDemo(win) {
       p.points = targets.map(([a, b], k) => {
         let best = vis[0], bd = 1e9;
         for (const v of vis) { const d = Math.hypot(v.q.u - a * 1920, v.q.v - b * 1080); if (d < bd) { bd = d; best = v; } }
-        return { id: k + 1, world: best.X, image: [best.q.u + (Math.random() - 0.5) * 2, best.q.v + (Math.random() - 0.5) * 2], enabled: true, snapped: true };
+        return { id: k + 1, world: best.X, image: [best.q.u + (rnd() - 0.5) * 2, best.q.v + (rnd() - 0.5) * 2], enabled: true, snapped: true };
       });
       p.nextPointId = 8;
       out[id] = { visible: vis.length };
@@ -89,7 +92,7 @@ export async function calibrateDemo(win) {
     S.activePointId = 3;
     refresh();
     return out;
-  });
+  }, Number(process.env.DEMO_SEED) || 1);
   await win.waitForFunction(() => window.__app.S.project.projectors.slice(0, 4).every((p) => p.solution), null, { timeout: 30000 });
   await win.waitForTimeout(800);
   return result;
