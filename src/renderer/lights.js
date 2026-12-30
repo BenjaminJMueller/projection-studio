@@ -7,7 +7,7 @@
 // sonst einmal pro Sekunde zum Halten. Das Videobild wird auf der GPU verkleinert (Canvas ohne
 // willReadFrequently), zurückgelesen werden nur die kleinen Messbilder, nie das ganze Videobild.
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
-import { playlistOf, clockAt } from '../shared/playback.js';
+import { playlistOf, clockAt, blackLevel, fadeOf } from '../shared/playback.js';
 import { isPattern } from '../shared/patterns.js';
 import { PatternCanvas } from '../shared/patterngpu.js';
 import {
@@ -38,22 +38,30 @@ export function createLights(h) {
   let running = false;
 
   // Läuft gerade ein generatives Muster, rechnet ein kleines eigenes Canvas dessen Bild
-  let entry = null, pattern = null, patternCanvas = null;
+  let entry = null, pattern = false, patternCanvas = null;
   function pickSource() {
     const items = playlistOf(S.project.playback);
-    const c = items.length ? clockAt(items, S.play) : null;
+    const c = items.length ? clockAt(items, S.play, Date.now(), fadeOf(S.project.playback)) : null;
     entry = c && { ...c, item: items[c.index] };
-    pattern = isPattern(entry?.item) ? (patternCanvas ||= new PatternCanvas(SAMPLE_W * 2)) : null;
+    pattern = isPattern(entry?.item);
   }
-  /** Aktuelles Videobild so gedreht, wie es auf dem Modell liegt, in ein Canvas zeichnen. */
-  function drawFrame(ctx, w, h) {
-    const v = pattern ? pattern.render(entry.item, entry.local, entry.looping) : player.el;
+  const layerReady = (l) => isPattern(l.item) || (l.el.readyState >= 2 && l.el.videoWidth > 0);
+  const layerImage = (l) => (isPattern(l.item) ? (patternCanvas ||= new PatternCanvas(SAMPLE_W * 2)).render(l.item, l.local, l.looping) : l.el);
+  /** Aktuelles Bild (im Übergang beide) so gedreht, wie es auf dem Modell liegt, in ein Canvas zeichnen. */
+  function drawFrame(ctx, w, h, level = 1) {
     const rot = ((S.project.playback.rotate || 0) % 360 + 360) % 360;
+    const layers = player.layers(S.project.playback, S.play).filter(layerReady);
     ctx.save();
     ctx.translate(w / 2, h / 2);
     ctx.rotate((rot * Math.PI) / 180);
     const sw = rot % 180 ? h : w, sh = rot % 180 ? w : h;
-    ctx.drawImage(v, -sw / 2, -sh / 2, sw, sh);
+    if (layers.length > 1 || layers.some((l) => l.w < 1) || level < 1) {
+      // Übergang oder gedimmt: Anteile auf Schwarz addieren
+      ctx.fillStyle = '#000';
+      ctx.fillRect(-sw / 2, -sh / 2, sw, sh);
+      ctx.globalCompositeOperation = 'lighter';
+    }
+    for (const l of layers) { ctx.globalAlpha = l.w * level; ctx.drawImage(layerImage(l), -sw / 2, -sh / 2, sw, sh); }
     ctx.restore();
   }
   /** Seitenverhältnis (Breite/Höhe) des Bilds, wie es auf dem Modell liegt. */
@@ -65,7 +73,7 @@ export function createLights(h) {
     const rot = ((S.project.playback.rotate || 0) % 180 + 180) % 180;
     return rot ? h / w : w / h;
   }
-  const hasFrame = () => !!pattern || player.el.readyState >= 2 && player.el.videoWidth > 0;
+  const hasFrame = () => player.layers(S.project.playback, S.play).some(layerReady);
 
   function measure() {
     const lt = L();
@@ -79,7 +87,7 @@ export function createLights(h) {
       if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; gv.width = w * 2; gv.height = hh * 2; }
       gx.imageSmoothingEnabled = true;
       gx.imageSmoothingQuality = 'medium';
-      drawFrame(gx, gv.width, gv.height);
+      drawFrame(gx, gv.width, gv.height, (S.project.playback.master ?? 1) * blackLevel(S.black));
       cx.imageSmoothingEnabled = true;
       cx.drawImage(gv, 0, 0, w, hh);
       const img = cx.getImageData(0, 0, w, hh);

@@ -151,7 +151,7 @@ export function newProject() {
     },
     view: { outputMode: 'edges', showPoints: true, showMask: true, mouseFollow: true, showVertices: true, hideWalls: false },
     td: { live: false, host: '127.0.0.1', port: 7000 },
-    playback: { items: [], mapping: 'uv', rotate: 0, loop: true, fps: 0 },
+    playback: { items: [], mapping: 'uv', rotate: 0, loop: true, fps: 0, transition: 'cut', fadeS: 1, master: 1 },
     audio: { enabled: false, deviceId: '', sampleRate: 0, buffer: 1024, speakers: 2, master: 0, channels: [] },
     dayRef: null, // Referenz für den Tagesabgleich (siehe core/daily.js), unveränderlich: nur als Ganzes ersetzen
     lights: DEFAULT_LIGHTS(), // DMX-Leuchten passend zum Bild (siehe core/dmx.js)

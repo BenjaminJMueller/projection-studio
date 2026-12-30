@@ -3,6 +3,7 @@
 //            → je Lautsprecher ein Pegel (Gesamt × Einzel) → Zusammenführung → Gerät.
 // Der AudioContext entsteht erst, wenn Ton eingeschaltet wird, und ruht bei Pause (spart CPU).
 import { PlaylistPlayer } from '../shared/playlistPlayer.js';
+import { fadeWeights, fileUrl, playlistOf } from '../shared/playback.js';
 import { logSweep, schedule, SWEEP } from '../shared/roomeq.js';
 
 export const MAX_SPEAKERS = 32;
@@ -56,6 +57,7 @@ export class AudioEngine {
       m.crossOrigin = 'anonymous';
       return m;
     });
+    this.player.onMix = (loc, pb, play) => this.mix(loc, pb, play);
     this.sources = new Map(); // Element → MediaElementSourceNode (geht pro Element nur einmal)
   }
 
@@ -119,8 +121,28 @@ export class AudioEngine {
   connectEl(el) {
     if (this.sources.has(el)) return;
     const src = this.ctx.createMediaElementSource(el);
-    src.connect(this.input);
+    src.fade = this.ctx.createGain(); // Übergang zwischen zwei Videos
+    src.connect(src.fade);
+    src.fade.connect(this.input);
     this.sources.set(el, src);
+  }
+  /** Übergang im Ton: Rampe bis zum nächsten Abgleich (alle 250 ms). „Überblendung“ mit gleicher Leistung. */
+  mix(loc, pb, play) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, items = playlistOf(pb);
+    // Element eines Eintrags; Einträge ohne Video haben keinen Ton
+    const elOf = (i) => { const u = fileUrl(items[i]?.src); return u && this.player.players.find((pl) => pl.url === u)?.el; };
+    const act = elOf(loc.index), old = loc.from ? elOf(loc.from.index) : null;
+    const at = (m) => (!loc.from ? [1, 1] : pb.transition === 'black' ? fadeWeights('black', m) : [Math.cos((m * Math.PI) / 2), Math.sin((m * Math.PI) / 2)]);
+    const h = play.playing && loc.from ? Math.min(0.3, loc.len * (1 - loc.mix)) : 0;
+    const now = at(loc.mix), then = at(loc.from ? Math.min(1, loc.mix + h / loc.len) : 1);
+    [old, act].forEach((el, k) => {
+      const g = this.sources.get(el)?.fade.gain;
+      if (!g) return;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(now[k], t);
+      if (h > 0) g.linearRampToValueAtTime(then[k], t + h);
+    });
   }
 
   /** Graph nur neu bauen, wenn sich Anzahl oder Zuordnung ändert; Pegel werden direkt gesetzt. */
